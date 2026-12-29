@@ -18,13 +18,31 @@ class WebHarnessReadinessTest {
             try {
                 val dataDir = root.resolve("not-created")
                 val failure = assertFailsWith<IllegalArgumentException> {
-                    UploadServer("127.0.0.1", 0, dataDir, redactionEnvironment = mapOf(name to value))
+                    UploadServer("127.0.0.1", 0, dataDir, environment = mapOf(name to value))
                 }
                 assertEquals(decompengine.acp.AcpHarnessFactory.OBSOLETE_ROUTE_MESSAGE, failure.message)
                 assertFalse(failure.message.orEmpty().contains(secret))
                 assertFalse(java.nio.file.Files.exists(dataDir))
             } finally { root.toFile().deleteRecursively() }
         }
+    }
+
+    @Test
+    fun `one server environment decides startup and readiness`() {
+        // The process running this test has no model route; the server reports the one it was given.
+        val directory = java.nio.file.Files.createTempDirectory(java.nio.file.Path.of("build").toAbsolutePath(), "web-one-environment-")
+        try {
+            val environment = mapOf("BASE_URL" to "https://example.invalid/v1", "MODEL" to "fixture-model",
+                "API_KEY_FILE" to directory.resolve("absent").toString())
+            for ((settings, expected) in listOf(emptyMap<String, String>() to "HARNESS_NOT_CONFIGURED",
+                environment to "HARNESS_CONFIGURATION_INVALID", mapOf("ACP_HARNESS" to "acp") to "HARNESS_UNSUPPORTED")) {
+                val projector = WebHarnessReadinessProjector(settings)
+                try {
+                    assertEquals(expected, projector.current().reasonCode)
+                    assertEquals(expected, projector.inspect().reasonCode)
+                } finally { projector.close() }
+            }
+        } finally { directory.toFile().deleteRecursively() }
     }
 
     @Test

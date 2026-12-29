@@ -371,7 +371,7 @@ class WebApiControllerTest {
         }
         val server = UploadServer("127.0.0.1", 0, root, JobAnalyzer { _, _ -> error("Unexpected analysis") },
             JobReconstructor { _, _ -> error("Unexpected reconstruction") }, uiMode = WebUiMode.SPA, basePath = "/workbench/",
-            redactionEnvironment = mapOf("API_TOKEN" to "LogCanary0123456789abcdef"))
+            environment = mapOf("API_TOKEN" to "LogCanary0123456789abcdef"))
         server.start()
         try {
             val path = "/workbench/api/v1/jobs/${job.id}/runs/${run.runId}/logs/build"

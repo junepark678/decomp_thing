@@ -48,7 +48,15 @@ import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 import java.util.Locale
 
+/** Commands that use the model route. Each one refuses settings of the removed routes before reading anything else. */
+private val MODEL_ROUTE_COMMANDS = setOf("doctor", "patch", "reconstruct", "repair", "web")
+
 fun main(args: Array<String>) {
+    if (selectsObsoleteRoute(args.asList(), System.getenv())) {
+        // The fixed text stands alone, so neither the old value nor another argument is repeated.
+        System.err.println(AcpHarnessFactory.OBSOLETE_ROUTE_MESSAGE)
+        kotlin.system.exitProcess(2)
+    }
     when (args.firstOrNull()) {
         "doctor" -> runDoctor(args.drop(1))
         "patch" -> runPatch(args.drop(1))
@@ -73,6 +81,11 @@ fun main(args: Array<String>) {
         }
     }
 }
+
+/** Any position counts: an option parser must not take `--harness` as the value of the option before it. */
+internal fun selectsObsoleteRoute(args: List<String>, environment: Map<String, String>): Boolean =
+    args.firstOrNull() in MODEL_ROUTE_COMMANDS &&
+        (args.any { it == "--harness" || it.startsWith("--harness=") } || AcpHarnessFactory.hasObsoleteSettings(environment))
 
 /** Reject an unknown selector without exposing its raw argument before workflow dispatch. */
 internal fun renderUnknownCommand(
@@ -224,7 +237,6 @@ private fun runReconstruct(args: List<String>) {
                     ?: reconstructUsageError("--max-context-chars must be a number")
                 index += 2
             }
-            "--harness" -> reconstructUsageError(AcpHarnessFactory.OBSOLETE_ROUTE_MESSAGE)
             else -> {
                 if (args[index].startsWith("-") || binary != null) reconstructUsageError("unexpected argument: ${args[index]}")
                 binary = Path.of(args[index]); index++
@@ -233,11 +245,6 @@ private fun runReconstruct(args: List<String>) {
     }
     if (binary == null || output == null) reconstructUsageError("reconstruct requires an input binary and output directory")
     val environment = System.getenv()
-    try {
-        AcpHarnessFactory.rejectObsoleteSettings(environment)
-    } catch (failure: IllegalArgumentException) {
-        reconstructUsageError(failure.message ?: AcpHarnessFactory.OBSOLETE_ROUTE_MESSAGE)
-    }
     val sensitiveValues = environmentSensitiveValues(environment)
     val exitCode = runReconstructionCliAction(sensitiveValues) { redactor ->
         val resolvedHarness = if (evidenceOnly) null else try {
@@ -433,7 +440,6 @@ private fun runRepair(args: List<String>) {
                 index += 2
             }
             "--explore" -> { exploreInputs = true; index++ }
-            "--harness" -> repairUsageError(AcpHarnessFactory.OBSOLETE_ROUTE_MESSAGE)
             else -> {
                 if (args[index].startsWith("-")) repairUsageError("unexpected argument: ${args[index]}")
                 if (original == null) original = Path.of(args[index])
@@ -448,11 +454,6 @@ private fun runRepair(args: List<String>) {
     val projectDirectory: Path = project
     val reportsDir = decompengine.repair.repairReportsDirectory(projectDirectory, reports)
     val environment = System.getenv()
-    try {
-        AcpHarnessFactory.rejectObsoleteSettings(environment)
-    } catch (failure: IllegalArgumentException) {
-        repairUsageError(failure.message ?: AcpHarnessFactory.OBSOLETE_ROUTE_MESSAGE)
-    }
     val sensitiveValues = environmentSensitiveValues(environment)
     val exitCode = runRepairCliAction(sensitiveValues) { redactor ->
         val configuration = prepareRepairCliConfiguration(
@@ -743,7 +744,6 @@ private fun runPatch(args: List<String>) {
                 caseSelected = true
                 index += 2
             }
-            "--harness" -> patchUsageError(AcpHarnessFactory.OBSOLETE_ROUTE_MESSAGE)
             "--profile" -> {
                 if (profileSelected || index + 1 >= args.size) patchUsageError("--profile requires one registered profile ID")
                 profile = try {
@@ -849,7 +849,6 @@ private fun runnerUsageError(message: String): Nothing {
 private fun runDoctor(args: List<String>) {
     val environment = System.getenv()
     val invocation = try {
-        AcpHarnessFactory.rejectObsoleteSettings(environment)
         val defaultOutput = Path.of(environment["OUTPUT_DIR"] ?: if (Files.isDirectory(Path.of("/output"))) "/output" else "output")
         parseDoctorInvocation(args, defaultOutput)
     } catch (failure: IllegalArgumentException) {
@@ -924,7 +923,6 @@ internal fun renderDoctorUsageError(
     val usage = "usage: llm_bin_patch doctor --tools-only [--output <directory>] [--profile <id>]\n" +
         "   or: llm_bin_patch doctor [--output <directory>] [--profile <id>]\n"
     val detail = when {
-        message == AcpHarnessFactory.OBSOLETE_ROUTE_MESSAGE -> message
         toolsOnly -> "invalid doctor configuration; check the options below"
         message.length > 16_384 - usage.length - 1 -> redactor.text(message, 0)
         else -> message
@@ -940,12 +938,6 @@ private fun doctorUsageError(message: String, toolsOnly: Boolean): Nothing {
 }
 
 private fun runWeb(args: List<String>) {
-    try {
-        AcpHarnessFactory.rejectObsoleteSettings(System.getenv())
-    } catch (failure: IllegalArgumentException) {
-        System.err.println(failure.message ?: AcpHarnessFactory.OBSOLETE_ROUTE_MESSAGE)
-        kotlin.system.exitProcess(2)
-    }
     var host = "127.0.0.1"
     var port = 8000
     var listenBacklog = 64
@@ -956,10 +948,6 @@ private fun runWeb(args: List<String>) {
     var gitImportRoot: Path? = null
     var index = 0
     while (index < args.size) {
-        if (args[index] == "--harness") {
-            System.err.println(AcpHarnessFactory.OBSOLETE_ROUTE_MESSAGE)
-            kotlin.system.exitProcess(2)
-        }
         require(index + 1 < args.size) { "${args[index]} requires a value; see llm_bin_patch --help" }
         when (args[index]) {
             "--host" -> {

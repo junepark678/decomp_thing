@@ -83,6 +83,25 @@ class SourceTreeJobReconstructorTest {
     }
 
     @Test
+    fun `an evidence-only job with a removed setting stops before its progress journal`() {
+        val store = JobStore(createTempDirectory("web-reconstruction-obsolete-"))
+        val job = store.createFromUpload("fixture.elf", elfFixture())
+        val reports = store.reportsDirectory(job.id)
+        val before = java.nio.file.Files.list(reports).use { it.toList() }
+        for (mode in listOf("evidence-only", "agent")) for (name in listOf("ACP_HARNESS", "ACP_CONFIG_FILE")) {
+            val environment = mapOf("WEB_RECONSTRUCTION_MODE" to mode, name to "PRIVATE_JOB_ROUTE_VALUE")
+            for (attempt in listOf<() -> Any>(
+                { SourceTreeJobReconstructor(environment).reconstruct(job, reports) },
+                { selectWebReconstructionStrategy(environment) },
+            )) {
+                val failure = assertFailsWith<IllegalArgumentException> { attempt() }
+                assertEquals(decompengine.acp.AcpHarnessFactory.OBSOLETE_ROUTE_MESSAGE, failure.message)
+            }
+        }
+        assertEquals(before, java.nio.file.Files.list(reports).use { it.toList() })
+    }
+
+    @Test
     fun `web evidence-only reconstruction is explicit and does not resolve a harness`() {
         val environment = object : AbstractMap<String, String>() {
             override val entries: Set<Map.Entry<String, String>>
@@ -91,6 +110,12 @@ class SourceTreeJobReconstructorTest {
             override fun get(key: String): String? =
                 if (key == "WEB_RECONSTRUCTION_MODE") "evidence-only" else {
                     error("evidence-only web reconstruction must not read $key")
+                }
+
+            // The two removed settings are looked up by name; no value is read.
+            override fun containsKey(key: String): Boolean =
+                if (key in setOf("ACP_HARNESS", "ACP_CONFIG_FILE")) false else {
+                    error("evidence-only web reconstruction must not look for $key")
                 }
         }
 

@@ -86,6 +86,11 @@ sys.exit(1 if case=='02' or mode=='unsupported-weakness' else 0)
                    REASONING_EFFORT="medium", API_USER_LABEL="test-label", MARKER=str(marker), PIDFILE=str(pidfile))
         cmd = [sys.executable, str(RUNNER), "--cli", str(cli), "--input-dir", str(inputs), "--output-dir", str(out),
                "--programs", "01", "02", "--repeats", "2", "--timeout-seconds", "5"]
+        # Settings of a removed route stop the run by presence, before the report folder exists.
+        for name, value in (("ACP_HARNESS", ""), ("ACP_CONFIG_FILE", "private-route-value")):
+            obsolete = call(cmd, dict(env, **{name: value}))
+            assert obsolete.returncode == 2 and "removed routes" in obsolete.stderr
+            assert "private-route-value" not in obsolete.stdout + obsolete.stderr and not out.exists()
         first = subprocess.Popen(cmd, cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         deadline = time.monotonic() + 8
         while not (pidfile.exists() and pidfile.read_text()) and time.monotonic() < deadline: time.sleep(.02)

@@ -21,9 +21,12 @@ services:
       BASE_URL: ${BASE_URL:?set BASE_URL}
       MODEL: ${MODEL:?set MODEL}
       API_KEY_FILE: /run/decomp-engine/api-key
-      REASONING_EFFORT: ${REASONING_EFFORT:-}
+      # No value: passed on only when it is set, because a blank effort is refused.
+      REASONING_EFFORT:
     tmpfs:
       - /tmp:size=512m,nosuid,nodev,mode=1777
+      # Ghidra keeps its settings here; the image itself stays read-only.
+      - /home/llm-bin-patch:size=64m,nosuid,nodev,mode=1777
     volumes:
       - ${INPUT_DIR:-./input}:/input:ro
       - ${OUTPUT_DIR:-./output}:/output

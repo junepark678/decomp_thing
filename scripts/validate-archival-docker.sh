@@ -162,9 +162,10 @@ run_reconstruction() {
 }
 
 # Same key mount, user and hardening as compose.yaml. Doctor must accept the private file and send no request.
-(umask 077 && printf '%s\n' 'offline placeholder' > "$validation_root/model-key")
+(umask 077 && printf '%s\n' 'offline-placeholder-key-0123456789' > "$validation_root/model-key")
 docker run --rm --init --network none --read-only --cap-drop ALL --security-opt no-new-privileges:true \
   --user "$(id -u):$(id -g)" --tmpfs /tmp:size=512m,nosuid,nodev,mode=1777 \
+  --tmpfs /home/llm-bin-patch:size=64m,nosuid,nodev,mode=1777 --env HOME=/home/llm-bin-patch \
   --env BASE_URL=https://example.invalid/v1 --env MODEL=offline-model --env API_KEY_FILE=/run/decomp-engine/api-key \
   --volume "$validation_root/model-key:/run/decomp-engine/api-key:ro" \
   --volume "$validation_root/output:/output" \

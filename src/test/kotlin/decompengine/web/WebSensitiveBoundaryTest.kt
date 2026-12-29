@@ -48,7 +48,7 @@ class WebSensitiveBoundaryTest {
         val diagnostics = CopyOnWriteArrayList<String>()
         val server = UploadServer("127.0.0.1", 0, root, JobAnalyzer { _, _ -> error("unexpected") },
             JobReconstructor { _, _ -> error("unexpected") }, uiMode = WebUiMode.SPA, basePath = "/workbench/",
-            sensitiveValues = listOf(canary), redactionEnvironment = mapOf("DECOMP_TEST_API_TOKEN" to canary),
+            sensitiveValues = listOf(canary), environment = mapOf("DECOMP_TEST_API_TOKEN" to canary),
             requestDiagnosticOutput = { diagnostics += it })
         val observed = mutableListOf<String>()
         fun record(response: HttpResponse<String>): HttpResponse<String> = response.also {
@@ -166,7 +166,7 @@ class WebSensitiveBoundaryTest {
         val root = Files.createTempDirectory(Files.createDirectories(Path.of("build/test-tmp/web-sensitive").toAbsolutePath()), "bounded-")
         val server = UploadServer("127.0.0.1", 0, root, JobAnalyzer { _, _ -> error("unexpected") },
             JobReconstructor { _, _ -> error("unexpected") }, uiMode = WebUiMode.SPA, basePath = "/workbench/",
-            sensitiveValues = listOf("shortish9"), redactionEnvironment = mapOf("TEST_TOKEN" to "shortish9"))
+            sensitiveValues = listOf("shortish9"), environment = mapOf("TEST_TOKEN" to "shortish9"))
         try {
             server.start()
             val session = establish(server)
@@ -217,7 +217,7 @@ class WebSensitiveBoundaryTest {
         val root = Files.createTempDirectory(Files.createDirectories(Path.of("build/test-tmp/web-sensitive").toAbsolutePath()), "preconditions-")
         val server = UploadServer("127.0.0.1", 0, root, JobAnalyzer { _, _ -> error("unexpected") },
             JobReconstructor { _, _ -> error("unexpected") }, uiMode = WebUiMode.SPA, basePath = "/workbench/",
-            sensitiveValues = listOf(canary), redactionEnvironment = mapOf("TEST_TOKEN" to canary))
+            sensitiveValues = listOf(canary), environment = mapOf("TEST_TOKEN" to canary))
         try {
             server.start()
             val session = establish(server)
@@ -252,7 +252,7 @@ class WebSensitiveBoundaryTest {
         val root = Files.createTempDirectory(Files.createDirectories(Path.of("build/test-tmp/web-sensitive").toAbsolutePath()), "legacy-")
         val server = UploadServer("127.0.0.1", 0, root, JobAnalyzer { _, _ -> error("unexpected") },
             JobReconstructor { _, _ -> error("unexpected") }, sensitiveValues = listOf(canary),
-            redactionEnvironment = mapOf("DECOMP_TEST_API_TOKEN" to canary))
+            environment = mapOf("DECOMP_TEST_API_TOKEN" to canary))
         try {
             server.start()
             val origin = "http://127.0.0.1:${server.serverPort}"

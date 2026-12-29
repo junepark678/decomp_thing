@@ -41,7 +41,7 @@ class WebArtifactReportProjectionTest {
         Files.createDirectories(root.resolve(job.id).resolve("reports/runs/${run.runId}"))
         val server = UploadServer("127.0.0.1", 0, root, JobAnalyzer { _, _ -> error("unexpected analysis") },
             JobReconstructor { _, _ -> error("unexpected reconstruction") }, uiMode = WebUiMode.SPA,
-            sensitiveValues = listOf(canary), redactionEnvironment = mapOf("DECOMP_TEST_API_TOKEN" to canary, "DECOMP_PUNCT_TOKEN" to punctuation))
+            sensitiveValues = listOf(canary), environment = mapOf("DECOMP_TEST_API_TOKEN" to canary, "DECOMP_PUNCT_TOKEN" to punctuation))
         server.start()
         try {
             val origin = "http://127.0.0.1:${server.serverPort}"
@@ -66,7 +66,7 @@ class WebArtifactReportProjectionTest {
         fixture.server.stop()
         val legacy = UploadServer("127.0.0.1", 0, fixture.root, JobAnalyzer { _, _ -> error("unexpected analysis") },
             JobReconstructor { _, _ -> error("unexpected reconstruction") },
-            sensitiveValues = listOf(canary), redactionEnvironment = mapOf("DECOMP_TEST_API_TOKEN" to canary, "DECOMP_PUNCT_TOKEN" to punctuation))
+            sensitiveValues = listOf(canary), environment = mapOf("DECOMP_TEST_API_TOKEN" to canary, "DECOMP_PUNCT_TOKEN" to punctuation))
         legacy.start()
         try {
             return client.send(HttpRequest.newBuilder(URI("http://127.0.0.1:${legacy.serverPort}/jobs/${fixture.jobId}/artifacts/reports/runs/${fixture.runId}/$name"))

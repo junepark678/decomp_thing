@@ -274,6 +274,9 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if len(set(args.programs)) != len(args.programs): parser.error("duplicate programs are not allowed")
     if not 1 <= args.repeats <= 20 or args.timeout_seconds < 1: parser.error("invalid repeat or timeout")
+    # Presence alone counts, as in the application. Refuse here, before a report folder exists.
+    if any(k in os.environ for k in ("ACP_HARNESS", "ACP_CONFIG_FILE")):
+        parser.error("ACP_HARNESS and ACP_CONFIG_FILE belong to removed routes; unset them")
     if any(not os.environ.get(k) for k in ("BASE_URL", "API_KEY_FILE", "MODEL", "API_USER_LABEL")):
         parser.error("the built-in route requires BASE_URL, API_KEY_FILE, MODEL, and API_USER_LABEL")
     signal.signal(signal.SIGINT, on_signal); signal.signal(signal.SIGTERM, on_signal)

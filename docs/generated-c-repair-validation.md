@@ -157,8 +157,8 @@ construction. The production validation path has no host compiler fallback.
 
 `generatedCRepairQualification` runs a test-source CLI that first writes only data: audited runtime
 manifests, raw security-tool pins and the strict configuration document. The script installs the
-runtime/sandbox documents as root-owned immutable configuration, while the ACP factory document
-remains private to the application user. The CLI then calls `SecureRepairRuntime.open` and
+runtime/sandbox documents as root-owned immutable configuration, while the model settings name an
+offline placeholder key file that is private to the application user. The CLI then calls `SecureRepairRuntime.open` and
 `runRepair` through the registered production provider. It checks all retained stdin/argument
 cases, stderr, an ordinary nonzero exit and complete acceptance, then starts a separate process
 to reopen the graph and validate again while preserving the first receipt. It has no private

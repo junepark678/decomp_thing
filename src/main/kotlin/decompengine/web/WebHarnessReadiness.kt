@@ -174,11 +174,12 @@ internal class WebHarnessProbeAdmission {
  * and environment values are never copied into the projection.
  */
 internal class WebHarnessReadinessProjector(
-    private val probe: () -> WebHarnessReadiness = ::passiveEnvironment,
+    environment: Map<String, String> = System.getenv(),
+    private val probe: () -> WebHarnessReadiness = { passiveEnvironment(environment) },
     private val timeoutMillis: Long = 5_000,
     private val ttlNanos: Long = TimeUnit.SECONDS.toNanos(10),
     private val nanoTime: () -> Long = System::nanoTime,
-    private val inspectionProbe: () -> WebHarnessReadiness = ::inspectEnvironment,
+    private val inspectionProbe: () -> WebHarnessReadiness = { inspectEnvironment(environment) },
     private val sandboxProbe: () -> WebPrerequisite = ::inspectSandboxHelpers,
 ) {
     private var executor: ExecutorService = newExecutor()
@@ -226,6 +227,14 @@ internal class WebHarnessReadinessProjector(
             result.prerequisites?.sandbox?.let { rememberSandboxResult(it) }
         }
         return result
+    }
+
+    /** Forgets every observation, so that settings which stopped being valid cannot keep an earlier answer. */
+    @Synchronized
+    fun invalidate() {
+        cached = null
+        sandboxRefusal = null
+        inspected = null
     }
 
     /**
@@ -313,9 +322,7 @@ internal class WebHarnessReadinessProjector(
     @Synchronized
     fun close() {
         closed = true
-        cached = null
-        sandboxRefusal = null
-        inspected = null
+        invalidate()
         executor.shutdownNow()
     }
 
@@ -350,15 +357,15 @@ internal class WebHarnessReadinessProjector(
             bindObservation = true, repairValidatorQualified)
 
         /** Configuration and file metadata only; a page load cannot launch a helper or agent. */
-        private fun passiveEnvironment(): WebHarnessReadiness = environmentReadiness(
-            System.getenv(), BUBBLEWRAP, TIMEOUT, { null }, ::bundledGhidraPresent, bindObservation = true)
+        private fun passiveEnvironment(environment: Map<String, String>): WebHarnessReadiness = environmentReadiness(
+            environment, BUBBLEWRAP, TIMEOUT, { null }, ::bundledGhidraPresent, bindObservation = true)
 
         private fun inspectSandboxHelpers(): WebPrerequisite =
             if (Files.isExecutable(BUBBLEWRAP) && Files.isExecutable(TIMEOUT) && BwrapCapability.inspectJsonStatusSupported(BUBBLEWRAP))
                 WebPrerequisite.AVAILABLE else WebPrerequisite.SANDBOX_MISSING
 
-        private fun inspectEnvironment(): WebHarnessReadiness = environmentReadiness(
-            System.getenv(), BUBBLEWRAP, TIMEOUT, BwrapCapability::inspectJsonStatusSupported,
+        private fun inspectEnvironment(environment: Map<String, String>): WebHarnessReadiness = environmentReadiness(
+            environment, BUBBLEWRAP, TIMEOUT, BwrapCapability::inspectJsonStatusSupported,
             ::bundledGhidraPresent, bindObservation = true)
 
         private fun environmentReadiness(

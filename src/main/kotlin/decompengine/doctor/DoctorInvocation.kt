@@ -21,7 +21,6 @@ internal fun parseDoctorInvocation(args: List<String>, defaultOutput: Path): Doc
                 toolsOnly = true
                 index++
             }
-            "--harness" -> throw IllegalArgumentException(decompengine.acp.AcpHarnessFactory.OBSOLETE_ROUTE_MESSAGE)
             "--output" -> {
                 output = Path.of(nextValue("--output requires a directory"))
                 index += 2

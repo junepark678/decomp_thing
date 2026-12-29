@@ -161,10 +161,12 @@ object AcpHarnessFactory {
     }
 
     fun rejectObsoleteSettings(environment: Map<String, String>) {
-        if (environment.containsKey(ACP_HARNESS_ENVIRONMENT) || environment.containsKey(ACP_CONFIG_FILE_ENVIRONMENT)) {
-            throw IllegalArgumentException(OBSOLETE_ROUTE_MESSAGE)
-        }
+        if (hasObsoleteSettings(environment)) throw IllegalArgumentException(OBSOLETE_ROUTE_MESSAGE)
     }
+
+    /** Presence alone counts, so a blank or familiar value of a removed setting is refused too. */
+    internal fun hasObsoleteSettings(environment: Map<String, String>): Boolean =
+        environment.containsKey(ACP_HARNESS_ENVIRONMENT) || environment.containsKey(ACP_CONFIG_FILE_ENVIRONMENT)
 
     const val OBSOLETE_ROUTE_MESSAGE = "The acp and legacy-openai routes were removed. Remove --harness, ACP_HARNESS and " +
         "ACP_CONFIG_FILE, and set BASE_URL, API_KEY_FILE and MODEL (optional: REASONING_EFFORT)."

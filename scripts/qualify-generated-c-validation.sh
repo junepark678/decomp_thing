@@ -42,7 +42,7 @@ sudo -n install --owner=root --group=root --mode=0444 \
 
 export GENERATED_C_REPAIR_CONFIG_FILE=/opt/decomp-generated-c-validation-ci/runtime.json
 qualification_key="$qualification_root/dummy-api-key"
-(umask 077 && printf '%s\n' 'offline qualification placeholder' > "$qualification_key")
+(umask 077 && printf '%s\n' 'offline-qualification-placeholder-key' > "$qualification_key")
 export BASE_URL=https://example.invalid/v1
 export MODEL=offline-qualification-model
 export API_KEY_FILE="$qualification_key"

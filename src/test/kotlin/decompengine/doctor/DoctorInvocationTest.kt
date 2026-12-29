@@ -296,7 +296,6 @@ class DoctorInvocationTest {
     @Test
     fun `missing values report the relevant option`() {
         val messages = mapOf(
-            "--harness" to decompengine.acp.AcpHarnessFactory.OBSOLETE_ROUTE_MESSAGE,
             "--output" to "--output requires a directory",
             "--profile" to "--profile requires a profile id",
         )

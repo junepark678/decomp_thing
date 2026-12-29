@@ -147,20 +147,26 @@ internal class WebAgentPreflight(
 
 /**
  * Explicit inspection of the configured model route: its settings and private key file first, then host readiness.
- * It never contacts the model. An invalid setting fails the inspection, and only a public identity is retained.
+ * It never contacts the model. An invalid setting fails the inspection and withdraws earlier readiness answers;
+ * only a public identity is retained.
  */
 internal class WebAgentRouteInspection(
     private val environment: Map<String, String>,
-    private val inspectReadiness: () -> Unit,
+    private val readiness: WebHarnessReadinessProjector,
 ) : (AgentCancellation) -> Unit {
     private class Selected(val identity: String, val summary: WebAgentRouteSummary)
     @Volatile private var selected: Selected? = null
 
     override fun invoke(cancellation: AgentCancellation) {
         selected = null
-        val selection = AcpHarnessFactory.fromEnvironment(environment)
+        val selection = try {
+            AcpHarnessFactory.fromEnvironment(environment)
+        } catch (failure: Exception) {
+            readiness.invalidate()
+            throw failure
+        }
         selected = Selected(selection.provenance.stableDescriptor, WebAgentRouteSummary.from(selection))
-        if (!cancellation.isCancellationRequested()) inspectReadiness()
+        if (!cancellation.isCancellationRequested()) readiness.inspect()
     }
 
     fun configurationIdentity(): String? = selected?.identity

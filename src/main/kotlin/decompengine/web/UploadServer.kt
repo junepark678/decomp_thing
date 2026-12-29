@@ -131,9 +131,11 @@ internal data class WebReconstructionStrategy(
 )
 
 /** The agent route of an agent-mode reconstruction; null when the configured mode uses no agent. */
-private fun selectWebReconstructionHarness(environment: Map<String, String>): AcpHarnessSelection? =
-    if ((environment[WEB_RECONSTRUCTION_MODE_ENVIRONMENT] ?: WebReconstructionMode.AGENT.configurationValue) ==
-        WebReconstructionMode.AGENT.configurationValue) AcpHarnessFactory.fromEnvironment(environment) else null
+private fun selectWebReconstructionHarness(environment: Map<String, String>): AcpHarnessSelection? {
+    AcpHarnessFactory.rejectObsoleteSettings(environment)
+    val mode = environment[WEB_RECONSTRUCTION_MODE_ENVIRONMENT] ?: WebReconstructionMode.AGENT.configurationValue
+    return if (mode == WebReconstructionMode.AGENT.configurationValue) AcpHarnessFactory.fromEnvironment(environment) else null
+}
 
 /** Resolves exactly one web reconstruction mode without credential-based fallbacks. */
 internal fun selectWebReconstructionStrategy(
@@ -143,6 +145,8 @@ internal fun selectWebReconstructionStrategy(
     usageContext: BuiltinUsageContext? = null,
     harnessSelection: AcpHarnessSelection? = null,
 ): WebReconstructionStrategy {
+    // Either mode refuses settings of the removed routes; an evidence-only run would otherwise ignore them silently.
+    AcpHarnessFactory.rejectObsoleteSettings(environment)
     val configuredMode = environment[WEB_RECONSTRUCTION_MODE_ENVIRONMENT] ?: WebReconstructionMode.AGENT.configurationValue
     return when (configuredMode) {
         WebReconstructionMode.AGENT.configurationValue -> {
@@ -215,15 +219,17 @@ class UploadServer(
     port: Int,
     dataDir: Path,
     analyzer: JobAnalyzer = AutomaticJobAnalyzer(),
-    reconstructor: JobReconstructor = SourceTreeJobReconstructor(),
+    // Null selects the source tree reconstruction with this server's environment.
+    reconstructor: JobReconstructor? = null,
     executor: Executor? = null,
     uiMode: WebUiMode = WebUiMode.LEGACY,
     basePath: String = "/",
     devFrontendOrigin: String? = null,
     sourceProfiles: List<ReconstructionProfile> = defaultWebSourceProfiles(),
-    sensitiveValues: Collection<String> = System.getenv().values,
-    // Credential-named variables are redacted from every public representation (see WebRedactionPolicy).
-    redactionEnvironment: Map<String, String> = System.getenv(),
+    // The one source of settings for startup, reconstruction, workflows, readiness and inspection. Its
+    // credential-named variables are redacted from every public representation (see WebRedactionPolicy).
+    environment: Map<String, String> = System.getenv(),
+    sensitiveValues: Collection<String> = environment.values,
     private val listenBacklog: Int = 64,
     private val requestShutdownTimeoutMs: Long = 1000,
     private val requestDiagnosticOutput: (String) -> Unit = System.err::println,
@@ -240,7 +246,7 @@ class UploadServer(
     uploadAvailableBytes: (() -> Long)? = null,
 ) {
     init {
-        AcpHarnessFactory.rejectObsoleteSettings(redactionEnvironment)
+        AcpHarnessFactory.rejectObsoleteSettings(environment)
         require(listenBacklog in 1..4096) { "HTTP listen backlog must be between 1 and 4096" }
         require(requestShutdownTimeoutMs in 0..5000) { "HTTP request shutdown wait must be between zero and five seconds" }
         check(!Thread.currentThread().isInterrupted && !startupCancellation()) { "Web server startup cancelled" }
@@ -249,7 +255,7 @@ class UploadServer(
     internal val capacity = WebCapacityMetrics()
     internal val logDownloadPhases = WebLogDownloadPhases()
     private val lastOverloadLog = java.util.concurrent.atomic.AtomicLong(Long.MIN_VALUE)
-    internal val redaction = WebRedactionPolicy.create(redactionEnvironment, sensitiveValues,
+    internal val redaction = WebRedactionPolicy.create(environment, sensitiveValues,
         WebRedactionPolicy.defaultPrivateRoots(dataDir))
     // Verify trusted application bytes before binding a listening socket.
     private val spaAssets = when (uiMode) {
@@ -285,14 +291,14 @@ class UploadServer(
     }
     private val store = JobStore(dataDir)
     private val admittedSourceProfiles = sourceProfiles.toList()
-    private val jobs = WebJobService(store, analyzer, reconstructor, executor,
+    private val jobs = WebJobService(store, analyzer, reconstructor ?: SourceTreeJobReconstructor(environment), executor,
         attemptStoreFactory = { root ->
             // Storage creation is the upgrade point: claim the cross-JVM web lock as the root appears.
             ownership.ensureLockFile()
             WorkflowAttemptStore.open(root)
         },
         progressRetentionIntervalMs = if (uiMode == WebUiMode.SPA) 1000 else null,
-        durableAdapters = durableAdapters ?: if (uiMode == WebUiMode.SPA) productionDurableWebWorkflows(sensitiveValues = sensitiveValues) else emptyList(),
+        durableAdapters = durableAdapters ?: if (uiMode == WebUiMode.SPA) productionDurableWebWorkflows(environment, sensitiveValues) else emptyList(),
         shutdownTimeoutMs = 5000, failureDiagnostic = { diagnostic(it, "Background operation failed") },
         sourceProfiles = admittedSourceProfiles, listingRefusalDiagnosticOutput = requestDiagnosticOutput,
         uploadAvailableBytes = uploadAvailableBytes)
@@ -326,8 +332,8 @@ class UploadServer(
             System.err.println("Event stream cleanup did not release store ownership; recovery is required")
         }
     })
-    private val harnessReadiness = WebHarnessReadinessProjector()
-    private val agentInspection = WebAgentRouteInspection(redactionEnvironment) { harnessReadiness.inspect() }
+    private val harnessReadiness = WebHarnessReadinessProjector(environment)
+    private val agentInspection = WebAgentRouteInspection(environment, harnessReadiness)
     private val agentPreflight = WebAgentPreflight(agentInspection::configurationIdentity, agentInspection::routeSummary) { cancellation ->
         check(withActiveRequest {
             agentInspection { stopRequested.get() || cancellation.isCancellationRequested() }
