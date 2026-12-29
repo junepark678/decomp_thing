@@ -213,6 +213,8 @@ class Doctor(
                 AcpHarnessKind.BUILTIN -> {
                     val limits = checkNotNull(resolved.builtinLimits)
                     val reasoning = resolved.reasoningEffort?.let { "; reasoning effort=$it" }.orEmpty()
+                    val usage = resolved.usageLabel?.let { "; usage recording enabled for $it" }
+                        ?: "; usage recording disabled"
                     val route = DoctorCheck(
                         "agent harness",
                         true,
@@ -220,7 +222,7 @@ class Doctor(
                             "tool result=${limits.maxToolResultBytes} bytes, input=${limits.maxInputTokens} tokens, " +
                             "output=${limits.maxOutputTokens} tokens, request timeout=${limits.provider.requestTimeout.toMillis()} ms, " +
                             "stream idle=${limits.provider.streamIdleTimeout.toMillis()} ms, " +
-                            "overall timeout=${limits.provider.overallTimeout.toMillis()} ms.",
+                            "overall timeout=${limits.provider.overallTimeout.toMillis()} ms$usage.",
                     )
                     val noRequest = DoctorCheck("model preflight", true, "Configuration is valid; no model request was sent.")
                     if (showAuthMethods) listOf(route, noRequest, DoctorCheck(

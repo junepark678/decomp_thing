@@ -391,6 +391,10 @@ internal class WebHarnessReadinessProjector(
                 return WebHarnessReadiness("unavailable", "HARNESS_NOT_CONFIGURED", "No agent harness is configured.",
                     prerequisites = facts(WebPrerequisite.HARNESS_MISSING, null))
             }
+            if (selected == null && listOf("BASE_URL", "API_KEY_FILE", "MODEL").none(environment::containsKey)) {
+                return WebHarnessReadiness("unavailable", "HARNESS_NOT_CONFIGURED", "No agent harness is configured.",
+                    prerequisites = facts(WebPrerequisite.HARNESS_MISSING, null))
+            }
             val selection = try {
                 val configured = AcpHarnessFactory.fromEnvironment(environment)
                 configured.validateConfiguration()
@@ -425,11 +429,13 @@ internal class WebHarnessReadinessProjector(
             }
             val routeMessage = if (selection.kind == decompengine.acp.AcpHarnessKind.BUILTIN) {
                 val limits = checkNotNull(selection.builtinLimits)
+                val usage = selection.usageLabel?.let { " Usage recording enabled for $it." }
+                    ?: " Usage recording disabled."
                 "Configured builtin route for model ${selection.model}; context=${limits.maxContextBytes} bytes, " +
                     "tool result=${limits.maxToolResultBytes} bytes, input=${limits.maxInputTokens} tokens, " +
                     "output=${limits.maxOutputTokens} tokens, request timeout=${limits.provider.requestTimeout.toMillis()} ms, " +
                     "stream idle=${limits.provider.streamIdleTimeout.toMillis()} ms, " +
-                    "overall timeout=${limits.provider.overallTimeout.toMillis()} ms. "
+                    "overall timeout=${limits.provider.overallTimeout.toMillis()} ms.$usage "
             } else "An agent harness is configured. "
             return WebHarnessReadiness("supported", null,
                 "$routeMessage Sandbox helpers and bundled Ghidra are available.", identity, key,

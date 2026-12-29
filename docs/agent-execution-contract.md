@@ -58,12 +58,17 @@ behavior or release qualification.
 `AcpHarnessFactory` selects the built-in model route when `ACP_HARNESS` is omitted. It requires an HTTPS `BASE_URL`, a
 `MODEL`, and an absolute private `API_KEY_FILE`; the key is not accepted through `API_KEY`. Optional
 `REASONING_EFFORT` is validated, sent to the adapter when configured, and retained in provenance. The built-in route
-allows 10 minutes per request, 2 minutes between stream events, 20 minutes overall, and up to 128,000 output tokens,
+allows 10 minutes per request, 10 minutes between stream events, 20 minutes overall, and up to 128,000 output tokens,
 subject to the workflow's stricter limits. CLI reconstruction, repair and patch, web reconstruction,
 and doctor use this selection. `ACP_HARNESS=acp` selects the strict private `ACP_CONFIG_FILE` document and binds its
 identity into factory provenance. Missing or invalid configuration and unknown route names fail before model-driven
 work. See [operator provisioning](acp-v1-client.md#operator-provisioning-and-preflight) for ACP host and agent
 capabilities.
+
+Set `API_USER_LABEL` to enable private JSONL request usage recording for a workflow. `API_RUN_ID` optionally binds a
+caller-provided run identifier; otherwise one is generated for each workflow. The accounting file is stored under the
+user state directory, and its destination must stay outside the workflow's project and output folders. Doctor and web
+preflight report whether recording is enabled.
 
 `RepairClientAgentHarness` adapts the deprecated direct OpenAI-compatible one-shot client and requires the explicit
 `legacy-openai` selection. It interprets chat-returned replacement JSON, validates each target against the request, atomically

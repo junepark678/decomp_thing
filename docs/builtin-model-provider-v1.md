@@ -33,7 +33,7 @@ The publisher uses bounded demand and storage; raw response bytes and individual
 separate ceilings. Streams and the HTTP client close on every terminal path. There is no model
 subprocess or filesystem capability in this adapter.
 
-The production factory configures 10 minutes per request, 2 minutes between stream events, 20 minutes
+The production factory configures 10 minutes per request, 10 minutes between stream events, 20 minutes
 overall, and up to 128,000 output tokens for the built-in route. The workflow's own limits may be stricter.
 
 Only explicit HTTP 408, 429, 500, 502, 503 and 504 responses can be retried, with bounded exponential

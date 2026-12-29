@@ -15,6 +15,8 @@ class RepairRuntimeConfiguration(
     historyPath: Path,
     val resourceBudget: RepairResourceBudget = RepairResourceBudget(),
     harnessOverride: String? = null,
+    val usageWorkflow: String? = null,
+    usageProtectedRoots: List<Path> = emptyList(),
 ) {
     val profileId: String = profileId.also {
         require(it.matches(Regex("[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}"))) { "invalid repair profile ID" }
@@ -30,6 +32,14 @@ class RepairRuntimeConfiguration(
     val harnessOverride: String? = harnessOverride.also { selected ->
         require(selected == null || selected in setOf("builtin", "acp", "legacy-openai")) {
             "repair harness must be exactly builtin, acp or legacy-openai"
+        }
+    }
+
+    val usageProtectedRoots: List<Path> = usageProtectedRoots.map { it.toAbsolutePath().normalize() }.distinct()
+    init {
+        require(usageWorkflow == null || usageWorkflow in setOf("repair", "web")) { "invalid usage workflow" }
+        require(usageWorkflow == null || this.usageProtectedRoots.isNotEmpty()) {
+            "usage workflow requires protected project or output folders"
         }
     }
 }

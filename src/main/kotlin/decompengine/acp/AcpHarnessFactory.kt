@@ -3,6 +3,9 @@ package decompengine.acp
 import decompengine.agent.AGENT_EXECUTION_CONTRACT_VERSION
 import decompengine.agent.AgentHarness
 import decompengine.builtin.BuiltinLoopLimits
+import decompengine.builtin.ModelUsageAccountingConfiguration
+import decompengine.builtin.defaultModelUsageAccountingPath
+import decompengine.builtin.modelUsageAccountingObserver
 import decompengine.builtin.BuiltinProductionHarness
 import decompengine.builtin.provider.OpenAiCompatibleConfiguration
 import decompengine.builtin.provider.OpenAiCompatibleModelProvider
@@ -23,6 +26,7 @@ import java.nio.file.attribute.PosixFilePermission
 import java.security.MessageDigest
 import java.time.Duration
 import java.util.Collections
+import java.util.UUID
 
 enum class AcpHarnessKind { BUILTIN, ACP, LEGACY_OPENAI }
 
@@ -119,8 +123,9 @@ class AcpHarnessSelection internal constructor(
     private val configurationValidation: () -> Unit = {},
     internal val builtinConfiguration: BuiltinHarnessConfiguration? = null,
     val builtinLimits: BuiltinLoopLimits? = null,
-    private val repairHarnessProvider: (() -> AgentHarness)? = null,
-    private val harnessProvider: () -> AgentHarness,
+    private val repairHarnessProvider: ((BuiltinUsageContext?) -> AgentHarness)? = null,
+    val usageLabel: String? = null,
+    private val harnessProvider: (BuiltinUsageContext?) -> AgentHarness,
 ) {
     val model: String? get() = builtinConfiguration?.model
     val reasoningEffort: String? get() = builtinConfiguration?.reasoningEffort
@@ -128,10 +133,20 @@ class AcpHarnessSelection internal constructor(
     /** Validate frozen settings without constructing an execution adapter. */
     fun validateConfiguration() = configurationValidation()
 
-    fun createHarness(): AgentHarness = harnessProvider()
+    fun createHarness(usageContext: BuiltinUsageContext? = null): AgentHarness = harnessProvider(usageContext)
 
     /** Repair owns a captured staging authority and needs its matching harness adapter. */
-    fun createRepairHarness(): AgentHarness = repairHarnessProvider?.invoke() ?: createHarness()
+    fun createRepairHarness(usageContext: BuiltinUsageContext? = null): AgentHarness =
+        repairHarnessProvider?.invoke(usageContext) ?: createHarness(usageContext)
+}
+
+/** Workflow and protected publication folders required for optional local usage recording. */
+class BuiltinUsageContext(workflow: String, protectedRoots: List<Path>) {
+    val workflow: String = workflow.also { require(it in setOf("reconstruct", "repair", "patch", "web")) }
+    val protectedRoots: List<Path> = protectedRoots.map { it.toAbsolutePath().normalize() }.distinct().also {
+        require(it.isNotEmpty()) { "usage recording requires protected project or output folders" }
+    }
+    override fun toString() = "BuiltinUsageContext(redacted)"
 }
 
 /** Frozen provider settings. Its key and base URL are never rendered or included in provenance. */
@@ -187,6 +202,14 @@ object AcpHarnessFactory {
         require(reasoningEffort == null || reasoningEffort in REASONING_EFFORTS) {
             "REASONING_EFFORT must be one of low, medium, high, xhigh or max"
         }
+        val usageLabel = environment["API_USER_LABEL"]
+        require(usageLabel == null || usageLabel.matches(Regex("[A-Za-z0-9][A-Za-z0-9_.-]{0,63}"))) {
+            "API_USER_LABEL is invalid"
+        }
+        val requestedRunId = environment["API_RUN_ID"]
+        require(requestedRunId == null || requestedRunId.matches(Regex("[A-Za-z0-9][A-Za-z0-9_.-]{0,127}"))) {
+            "API_RUN_ID is invalid"
+        }
         val configuration = BuiltinHarnessConfiguration(
             baseUrl = validateBaseUrl(baseUrl),
             apiKey = readApiKeyFile(requiredSetting(environment, "API_KEY_FILE")),
@@ -196,7 +219,7 @@ object AcpHarnessFactory {
         val limits = BuiltinLoopLimits(
             provider = ModelCallLimits(
                 requestTimeout = Duration.ofMinutes(10),
-                streamIdleTimeout = Duration.ofMinutes(2),
+                streamIdleTimeout = Duration.ofMinutes(10),
                 overallTimeout = Duration.ofMinutes(20),
                 maxOutputTokens = 128_000,
             ),
@@ -222,31 +245,59 @@ object AcpHarnessFactory {
             model = configuration.model,
             reasoningEffort = configuration.reasoningEffort,
         )
-        fun provider(): ModelProvider = createBuiltinProvider(configuration)
+        fun provider(context: BuiltinUsageContext?): ModelProvider = createBuiltinProvider(
+            configuration,
+            usageLabel,
+            requestedRunId,
+            context,
+        )
         return AcpHarnessSelection(
             kind = AcpHarnessKind.BUILTIN,
             configuration = null,
             provenance = provenance,
             builtinConfiguration = configuration,
             builtinLimits = limits,
-            repairHarnessProvider = {
-                BuiltinProductionHarness.createCapturedRepair(provider(), limits, listOf(configuration.apiKey), provenance)
+            usageLabel = usageLabel,
+            repairHarnessProvider = { context ->
+                BuiltinProductionHarness.createCapturedRepair(provider(context), limits, listOf(configuration.apiKey), provenance)
             },
         ) {
-            BuiltinProductionHarness.create(provider(), limits, listOf(configuration.apiKey), provenance)
+            context -> BuiltinProductionHarness.create(provider(context), limits, listOf(configuration.apiKey), provenance)
         }
     }
 
-    /** The provider decorator for request accounting belongs at this single construction point. */
-    private fun createBuiltinProvider(configuration: BuiltinHarnessConfiguration): ModelProvider {
-        // Keep adapter configuration at this call site; #2176's accounting decorator wraps this provider.
+    /** Provider instrumentation belongs here so accounting can wrap or observe the adapter in one place. */
+    private fun createBuiltinProvider(
+        configuration: BuiltinHarnessConfiguration,
+        usageLabel: String?,
+        requestedRunId: String?,
+        context: BuiltinUsageContext?,
+    ): ModelProvider {
+        val observer = usageLabel?.let { label ->
+            val workflow = context ?: throw IllegalArgumentException(
+                "API_USER_LABEL requires workflow and protected folder context",
+            )
+            modelUsageAccountingObserver(
+                ModelUsageAccountingConfiguration(
+                    defaultModelUsageAccountingPath(),
+                    label,
+                    workflow.workflow,
+                    requestedRunId ?: UUID.randomUUID().toString(),
+                    configuration.reasoningEffort ?: "default",
+                    workflow.protectedRoots,
+                ),
+                configuration.model,
+            )
+        }
         return OpenAiCompatibleModelProvider(
             OpenAiCompatibleConfiguration(
                 baseUrl = configuration.baseUrl,
                 model = configuration.model,
                 apiKey = configuration.apiKey,
+                // #2175 carries the validated effort at the provider boundary.
                 reasoningEffort = configuration.reasoningEffort,
             ),
+            attemptObserver = observer,
         )
     }
 
@@ -272,7 +323,7 @@ object AcpHarnessFactory {
             deprecated = false,
         )
         return AcpHarnessSelection(AcpHarnessKind.ACP, configuration, provenance) {
-            AcpAgentHarness(configuration).bindFactoryProvenance(provenance)
+            _ -> AcpAgentHarness(configuration).bindFactoryProvenance(provenance)
         }
     }
 
@@ -294,7 +345,7 @@ object AcpHarnessFactory {
         return AcpHarnessSelection(AcpHarnessKind.LEGACY_OPENAI, null, provenance,
             configurationValidation = { HttpOpenAiCompatibleRepairClient.validateEnvironment(frozenEnvironment) },
         ) {
-            RepairClientAgentHarness(HttpOpenAiCompatibleRepairClient.fromEnvironment(frozenEnvironment))
+            _ -> RepairClientAgentHarness(HttpOpenAiCompatibleRepairClient.fromEnvironment(frozenEnvironment))
         }
     }
 }

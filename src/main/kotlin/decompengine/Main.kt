@@ -18,6 +18,7 @@ import decompengine.mvp.MvpPatchException
 import decompengine.mvp.BinaryRunnerService
 import decompengine.acp.AcpHarnessFactory
 import decompengine.acp.AcpHarnessSelection
+import decompengine.acp.BuiltinUsageContext
 import decompengine.project.GeneratedCMakeReconstructionProfile
 import decompengine.project.ReconstructionProfiles
 import decompengine.project.ReconstructionOutputWorkspace
@@ -246,6 +247,7 @@ private fun runReconstruct(args: List<String>) {
             val strategy = try {
                 selectReconstructionStrategy(
                     evidenceOnly, maximumContext, harnessOverride, environment, progress, profile, resolvedHarness,
+                    BuiltinUsageContext("reconstruct", listOf(output)),
                 )
             } catch (e: IllegalArgumentException) {
                 progress.phase(AgentWorkflowPhase.FAILED)
@@ -326,6 +328,7 @@ internal fun selectReconstructionStrategy(
     progress: AgentWorkflowProgress = AgentWorkflowProgress.NONE,
     profile: ReconstructionProfile = ReconstructionProfiles.default,
     resolvedHarness: AcpHarnessSelection? = null,
+    usageContext: BuiltinUsageContext? = null,
 ): ReconstructionStrategy {
     require(!evidenceOnly || harnessOverride == null) {
         "--harness cannot be used with --evidence-only"
@@ -340,7 +343,7 @@ internal fun selectReconstructionStrategy(
     val selection = resolvedHarness ?: AcpHarnessFactory.fromEnvironment(effectiveEnvironment)
     return ReconstructionStrategy(
         BoundedLlmModuleReconstructor(
-            selection.createHarness(),
+            selection.createHarness(usageContext),
             maximumContext,
             selection.provenance.stableDescriptor,
             progress = progress,
@@ -453,7 +456,10 @@ private fun runRepair(args: List<String>) {
     val reportsDir = decompengine.repair.repairReportsDirectory(projectDirectory, reports)
     val environment = System.getenv()
     val exitCode = runRepairCliAction(environment.values) { redactor ->
-        val configuration = prepareRepairCliConfiguration(reportsDir.resolve("repair_history.json"), harnessOverride)
+        val configuration = prepareRepairCliConfiguration(
+            reportsDir.resolve("repair_history.json"), harnessOverride,
+            listOf(projectDirectory, reportsDir),
+        )
         val result = SecureRepairRuntime.open(configuration).use { runtime ->
             renderWorkflowProvenance(WorkflowCliCommand.REPAIR, runtime.harnessProvenance, redactor, System.err)
             RepairCliProgress(reportsDir).use {
@@ -485,11 +491,17 @@ private fun runRepair(args: List<String>) {
 }
 
 /** Only validation of the CLI's data-only configuration can produce a usage failure. */
-internal fun prepareRepairCliConfiguration(historyPath: Path, harnessOverride: String?): RepairRuntimeConfiguration = try {
+internal fun prepareRepairCliConfiguration(
+    historyPath: Path,
+    harnessOverride: String?,
+    protectedRoots: List<Path> = emptyList(),
+): RepairRuntimeConfiguration = try {
     RepairRuntimeConfiguration(
         profileId = "generated-c-make-v1",
         historyPath = historyPath,
         harnessOverride = harnessOverride,
+        usageWorkflow = "repair".takeIf { protectedRoots.isNotEmpty() },
+        usageProtectedRoots = protectedRoots,
     )
 } catch (failure: IllegalArgumentException) {
     throw RepairCliConfigurationException(failure)
@@ -759,7 +771,10 @@ private fun runPatch(args: List<String>) {
     val environment = System.getenv()
     val exitCode = runPatchCliAction(environment.values) { redactor ->
         val strategy = try {
-            selectPatchStrategy(harnessOverride, environment)
+            selectPatchStrategy(
+                harnessOverride, environment,
+                BuiltinUsageContext("patch", listOf(input.toAbsolutePath().parent ?: input.toAbsolutePath(), output)),
+            )
         } catch (failure: IllegalArgumentException) {
             patchUsageError(failure.message ?: "invalid harness configuration")
         }
@@ -805,9 +820,10 @@ internal data class PatchStrategy(
 internal fun selectPatchStrategy(
     harnessOverride: String?,
     environment: Map<String, String>,
+    usageContext: BuiltinUsageContext? = null,
 ): PatchStrategy {
     val selection = AcpHarnessFactory.fromEnvironment(withHarnessOverride(environment, harnessOverride))
-    return PatchStrategy(selection.createHarness(), selection.provenance.stableDescriptor)
+    return PatchStrategy(selection.createRepairHarness(usageContext), selection.provenance.stableDescriptor)
 }
 
 private fun withHarnessOverride(
@@ -860,12 +876,19 @@ private fun runDoctor(args: List<String>) {
     } catch (failure: IllegalArgumentException) {
         doctorUsageError(failure.message ?: "invalid doctor configuration", "--tools-only" in args)
     }
-    val sensitiveValues = if (invocation.options.toolsOnly) emptyList() else environment.values
+    val sensitiveValues = if (invocation.options.toolsOnly) emptyList() else doctorSensitiveValues(environment)
     val exitCode = runDoctorCliAction(sensitiveValues, toolsOnly = invocation.options.toolsOnly) {
         Doctor(environment = environment, sensitiveValues = sensitiveValues).inspect(invocation.options, invocation.profile)
     }
     if (exitCode != 0) kotlin.system.exitProcess(exitCode)
 }
+
+internal fun doctorSensitiveValues(environment: Map<String, String>): List<String> = environment
+    .filter { (key, value) ->
+        key !in setOf("ACP_HARNESS", "MODEL", "REASONING_EFFORT", "API_USER_LABEL", "API_RUN_ID") &&
+            (value.length >= 4 || Regex("(?i).*(key|token|secret|password|credential).*").matches(key))
+    }
+    .values.toList()
 
 /** Doctor reports and escaping ordinary failures share the admitted terminal redactor. */
 internal fun runDoctorCliAction(

@@ -8,7 +8,7 @@ The built-in OpenAI-compatible route is selected when `ACP_HARNESS` is unset. Se
 `MODEL` to the model identifier, and `API_KEY_FILE` to an absolute private regular file owned by the current user
 with no group or other permissions. `API_KEY` is rejected; the key is read only from `API_KEY_FILE`. Optional
 `REASONING_EFFORT` accepts `low`, `medium`, `high`, `xhigh`, or `max`.
-The route allows 10 minutes per request, 2 minutes between stream events, 20 minutes overall, and up to 128,000 output tokens,
+The route allows 10 minutes per request, 10 minutes between stream events, 20 minutes overall, and up to 128,000 output tokens,
 subject to the selected workflow's stricter limits.
 
 ```bash
@@ -19,7 +19,8 @@ export API_KEY_FILE=/absolute/private/path/model-api-key
 build/install/llm_bin_patch/bin/llm_bin_patch doctor --workflow all --output ./output
 ```
 
-Doctor reports the selected route, model, and configured built-in limits without sending a model request. `ACP_HARNESS=acp`
+Doctor reports the selected route, model, configured built-in limits, and usage-recording status without sending a model request. Set
+`API_USER_LABEL` to record one private JSONL usage row per provider attempt; `API_RUN_ID` is optional. `ACP_HARNESS=acp`
 continues to select the strict ACP v1 provisioning path described in
 [docs/acp-v1-client.md](docs/acp-v1-client.md#operator-provisioning-and-preflight); `ACP_HARNESS=legacy-openai` selects
 the deprecated compatibility route. `doctor --tools-only` remains agent-free and does not read or resolve harness

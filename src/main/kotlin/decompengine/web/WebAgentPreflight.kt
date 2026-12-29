@@ -28,6 +28,8 @@ internal data class WebAgentRouteSummary(
     val maxRequestBytes: Int?,
     val maxResponseBytes: Int?,
     val maxProviderToolCalls: Int?,
+    val usageRecordingEnabled: Boolean = false,
+    val usageUserLabel: String? = null,
 ) {
     companion object {
         fun from(selection: decompengine.acp.AcpHarnessSelection): WebAgentRouteSummary {
@@ -46,6 +48,8 @@ internal data class WebAgentRouteSummary(
                 maxRequestBytes = limits?.provider?.maxRequestBytes,
                 maxResponseBytes = limits?.provider?.maxResponseBytes,
                 maxProviderToolCalls = limits?.provider?.maxToolCalls,
+                usageRecordingEnabled = selection.usageLabel != null,
+                usageUserLabel = selection.usageLabel,
             )
         }
     }
@@ -54,6 +58,8 @@ internal data class WebAgentRouteSummary(
         put("route", route)
         put("model", model?.let(::JsonPrimitive) ?: JsonNull)
         put("reasoningEffort", reasoningEffort?.let(::JsonPrimitive) ?: JsonNull)
+        put("usageRecordingEnabled", usageRecordingEnabled)
+        put("usageUserLabel", usageUserLabel?.let(::JsonPrimitive) ?: JsonNull)
         put("limits", buildJsonObject {
             put("maxContextBytes", maxContextBytes?.let(::JsonPrimitive) ?: JsonNull)
             put("maxToolResultBytes", maxToolResultBytes?.let(::JsonPrimitive) ?: JsonNull)
