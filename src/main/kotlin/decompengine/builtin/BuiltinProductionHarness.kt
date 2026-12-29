@@ -49,7 +49,7 @@ internal object BuiltinProductionHarness {
         control.checkpoint()
         val deadline = MonotonicDeadline(control.remaining())
         val snapshotBudget = WorkspaceSnapshotBudget(control.cancellation, deadline, honorCancellation = true)
-        val before = WorkspaceSnapshot.capture(request, snapshotBudget)
+        val before = snapshotOrStop(control::checkpoint) { WorkspaceSnapshot.capture(request, snapshotBudget) }
         val audit = AcpFilesystemAuditRecorder()
         val filesystem = AcpFilesystemBroker.open(request, AcpFilesystemLimits(), audit)
         val dispatcher = BuiltinFilesystemDispatcher(request, filesystem, limits.maxToolResultBytes)
@@ -69,8 +69,9 @@ internal object BuiltinProductionHarness {
                 snapshotBudget
             }
             if (closed.compareAndSet(false, true)) filesystem.close()
-            val after = WorkspaceSnapshot.capture(request, selectedBudget)
-            return before.diff(after, request, selectedBudget).changes.toList().also { finalChanges = it }
+            return snapshotOrStop(checkpoint) {
+                before.diff(WorkspaceSnapshot.capture(request, selectedBudget), request, selectedBudget).changes.toList()
+            }.also { finalChanges = it }
         }
 
         return object : BuiltinToolSession {
@@ -94,5 +95,13 @@ internal object BuiltinProductionHarness {
                 if (closed.compareAndSet(false, true)) filesystem.close()
             }
         }
+    }
+
+    /** A snapshot cut short by cancellation or the deadline reports that stop, not a tool failure. */
+    private inline fun <T> snapshotOrStop(checkpoint: () -> Unit, capture: () -> T): T = try {
+        capture()
+    } catch (failure: Exception) {
+        checkpoint()
+        throw failure
     }
 }

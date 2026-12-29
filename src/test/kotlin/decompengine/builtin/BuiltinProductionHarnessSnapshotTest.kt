@@ -8,6 +8,7 @@ import java.nio.file.Path
 import java.security.MessageDigest
 import java.time.Duration
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -44,9 +45,31 @@ class BuiltinProductionHarnessSnapshotTest {
         assertRecordedChange(receipt)
     }
 
+    @Test
+    @Timeout(value = 10, unit = TimeUnit.SECONDS)
+    fun `cancel during the completion snapshot is reported as cancelled and keeps the change receipt`() {
+        val writeDone = AtomicBoolean()
+        val cancelled = AtomicBoolean()
+        // Cancels from inside the snapshot that follows the final answer, after its own first checkpoint passed.
+        val cancellation = AgentCancellation {
+            if (writeDone.get() && Throwable().stackTrace.any { it.className.endsWith(".WorkspaceSnapshotBudget") }) {
+                cancelled.set(true)
+            }
+            cancelled.get()
+        }
+        val receipt = executeAfterWrite(cancellation, Duration.ofSeconds(5), finishAfterWrite = true) { call ->
+            if (call == 2) writeDone.set(true)
+            null
+        }
+        assertTrue(cancelled.get(), "the cancellation never reached the snapshot")
+        assertEquals(AgentStopReason.CANCELLED, receipt.requireResult().stopReason)
+        assertRecordedChange(receipt)
+    }
+
     private fun executeAfterWrite(
         cancellation: AgentCancellation,
         timeout: Duration,
+        finishAfterWrite: Boolean = false,
         afterWrite: (Int) -> Nothing?,
     ): AgentExecutionReceipt {
         val root = Files.createTempDirectory(Path.of("build"), "builtin-final-snapshot-")
@@ -61,6 +84,14 @@ class BuiltinProductionHarnessSnapshotTest {
             val provider = ModelProvider { _, emit ->
                 calls++
                 if (calls > 1) afterWrite(calls)
+                if (calls > 1 && finishAfterWrite) {
+                    return@ModelProvider ModelResponse("done", emptyList(), ModelFinishReason.STOP, ModelUsage(10, 5, false), 1)
+                        .also { response ->
+                            emit(ModelEvent.TextDelta(response.text))
+                            emit(ModelEvent.Usage(response.usage))
+                            emit(ModelEvent.Finished(response.finishReason))
+                        }
+                }
                 val tool = ModelToolCall("call_$calls", "write_text", buildJsonObject {
                     put("root", "project")
                     put("path", relativePath)

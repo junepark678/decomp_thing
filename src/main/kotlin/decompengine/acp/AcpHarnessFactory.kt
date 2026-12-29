@@ -294,7 +294,6 @@ object AcpHarnessFactory {
                 baseUrl = configuration.baseUrl,
                 model = configuration.model,
                 apiKey = configuration.apiKey,
-                // #2175 carries the validated effort at the provider boundary.
                 reasoningEffort = configuration.reasoningEffort,
             ),
             attemptObserver = observer,

@@ -22,15 +22,26 @@ import decompengine.mvp.BinaryIsolation
 import decompengine.mvp.MvpPatchOptions
 import decompengine.mvp.MvpPatchWorkflow
 import decompengine.project.ArchivalBundleVerifier
-import decompengine.project.ArchivalPackager
 import decompengine.project.ArchivalReconstructionService
+import decompengine.project.BuildException
 import decompengine.project.DeterministicModulePlanner
+import decompengine.project.ModuleReconstructionRevisionRejectedException
 import decompengine.project.ProgramModelAnalyzer
 import decompengine.project.RecoveredFunction
 import decompengine.project.RecoveredProgramModel
+import decompengine.project.SourceTreeGenerator
 import decompengine.project.sha256
-import decompengine.repair.RepairRuntimeConfiguration
-import decompengine.repair.SecureRepairRuntime
+import decompengine.project.GeneratedCRepairIndexProfile
+import decompengine.project.GeneratedCRepairValidationStrategy
+import decompengine.project.verifyAcpExecutionReceiptDocument
+import decompengine.repair.CapturedRepairStagingAuthority
+import decompengine.repair.RepairHistory
+import decompengine.repair.RepairIteration
+import decompengine.repair.TRACE_REPAIR_ACP_RECEIPT_KIND
+import decompengine.repair.TRACE_REPAIR_ACP_TASK_FIELD
+import decompengine.repair.TestOnlyGeneratedCRepairValidationBoundary
+import decompengine.repair.TraceGuidedRepairLoop
+import decompengine.repair.forTesting
 import decompengine.validation.ProcessInput
 import java.io.ByteArrayOutputStream
 import java.io.PrintStream
@@ -77,7 +88,6 @@ class BuiltinDefaultRouteIntegrationTest {
         val originalSsl = SSLContext.getDefault()
         var usagePath: Path? = null
         var usageBefore = 0
-        var repairCompleted = false
         try {
             System.setProperty("user.home", testRoot.resolve("home").toString())
             val activeUsagePath = testUsagePath(testRoot)
@@ -87,7 +97,7 @@ class BuiltinDefaultRouteIntegrationTest {
             SSLContext.setDefault(tls.client)
             FakeHttpsApi(tls.server).use { api ->
                 val reconstructed = reconstructThroughSelection(testRoot, api, activeUsagePath)
-                repairCompleted = repairThroughRuntime(api, activeUsagePath, reconstructed, tls.trustStore)
+                repairThroughSelection(api, activeUsagePath, reconstructed)
                 patchThroughSelection(testRoot, api, activeUsagePath)
             }
         } finally {
@@ -95,14 +105,13 @@ class BuiltinDefaultRouteIntegrationTest {
             if (oldHome == null) System.clearProperty("user.home") else System.setProperty("user.home", oldHome)
         }
         val rows = Files.readAllLines(checkNotNull(usagePath)).drop(usageBefore)
-        assertEquals(if (repairCompleted) 8 else 6, rows.size)
+        assertEquals(8, rows.size)
         val records = rows.map { Json.parseToJsonElement(it).jsonObject }
         assertEquals(2, records.count { it.getValue("workflow").jsonPrimitive.content == "reconstruct" })
-        assertEquals(if (repairCompleted) 2 else 0,
-            records.count { it.getValue("workflow").jsonPrimitive.content == "repair" })
+        assertEquals(2, records.count { it.getValue("workflow").jsonPrimitive.content == "repair" })
         assertEquals(4, records.count { it.getValue("workflow").jsonPrimitive.content == "patch" })
         assertTrue(records.all { it.getValue("user").jsonPrimitive.content == "integration-user" })
-        assertEquals(setOf("run-reconstruct-2174", "run-patch-2174"),
+        assertEquals(setOf("run-reconstruct-2174", "run-repair-2174", "run-patch-2174"),
             records.map { it.getValue("runId").jsonPrimitive.content }.toSet())
         assertTrue(records.all { it.getValue("effort").jsonPrimitive.content == "default" })
     }
@@ -127,13 +136,16 @@ class BuiltinDefaultRouteIntegrationTest {
                 rejectBrokenPatch(testRoot, api, activeUsagePath)
                 rejectRefusal(testRoot, api, activeUsagePath)
                 rejectUnownedWrite(testRoot, api, activeUsagePath)
+                rejectBrokenReconstruction(testRoot, api, activeUsagePath)
+                val accepted = reconstructThroughSelection(testRoot, api, activeUsagePath)
+                rejectBrokenAndUnownedRevisions(api, activeUsagePath, accepted)
+                rejectBrokenAndUnownedRepairs(api, activeUsagePath, accepted)
             }
         } finally {
             SSLContext.setDefault(originalSsl)
             if (oldHome == null) System.clearProperty("user.home") else System.setProperty("user.home", oldHome)
         }
         val rows = Files.readAllLines(checkNotNull(usagePath)).drop(usageBefore)
-        assertEquals(6, rows.size)
         val records = rows.map { Json.parseToJsonElement(it).jsonObject }
         assertEquals(5, records.count { it.getValue("workflow").jsonPrimitive.content == "patch" })
         assertEquals(1, records.count { it.getValue("workflow").jsonPrimitive.content == "web" })
@@ -147,10 +159,10 @@ class BuiltinDefaultRouteIntegrationTest {
         val output = caseRoot.resolve("output")
         api.enqueueTool("decompiled.c", VULNERABLE_SOURCE)
         api.enqueueStop()
-        api.enqueueTool("patched.c", "int main(void) { this is invalid C; }")
+        api.enqueueTool("patched.c", BROKEN_SOURCE)
         api.enqueueStop()
         val env = environment(api, caseRoot, "run-broken-patch-2174")
-        val selection = selectPatchStrategy(null, env, BuiltinUsageContext("patch", listOf(input.parent, output)))
+        val selection = selectPatchStrategy(null, env, BuiltinUsageContext("patch", listOf(output)))
         val captured = captureOutput {
             assertFailsWith<decompengine.mvp.MvpPatchException> {
                 MvpPatchWorkflow(
@@ -166,7 +178,7 @@ class BuiltinDefaultRouteIntegrationTest {
         assertEquals(originalHash, sha256(input.readBytes()))
         assertFalse(Files.exists(output.resolve("patched_binary/patched_binary")))
         assertTrue(output.resolve("evidence/patch-agent-execution-assessment.json").readText().contains("rejected"))
-        assertNoLeak(output, captured, usagePath, api.port)
+        assertClean(output, captured, usagePath, api)
     }
 
     private fun rejectRefusal(root: Path, api: FakeHttpsApi, usagePath: Path) {
@@ -175,7 +187,7 @@ class BuiltinDefaultRouteIntegrationTest {
         val output = caseRoot.resolve("output")
         api.enqueueRefusal()
         val env = environment(api, caseRoot, "run-refusal-2174")
-        val selection = selectPatchStrategy(null, env, BuiltinUsageContext("patch", listOf(input.parent, output)))
+        val selection = selectPatchStrategy(null, env, BuiltinUsageContext("patch", listOf(output)))
         val captured = captureOutput {
             val failure = assertFailsWith<decompengine.mvp.MvpPatchException> {
                 MvpPatchWorkflow(
@@ -190,7 +202,7 @@ class BuiltinDefaultRouteIntegrationTest {
             assertTrue(failure.message.orEmpty().contains("[agent-stop-refused]"))
         }
         assertFalse(Files.exists(output.resolve("patched_binary/patched_binary")))
-        assertNoLeak(output, captured, usagePath, api.port)
+        assertClean(output, captured, usagePath, api)
     }
 
     private fun rejectUnownedWrite(root: Path, api: FakeHttpsApi, usagePath: Path) {
@@ -220,13 +232,71 @@ class BuiltinDefaultRouteIntegrationTest {
         }
         assertFalse(Files.exists(project.resolve("outside.c")))
         assertTrue(original.contentEquals(owned.readBytes()))
-        assertNoLeak(project, captured, usagePath, api.port)
+        assertClean(project, captured, usagePath, api, unasked = 1)
     }
 
     private fun reconstructThroughSelection(root: Path, api: FakeHttpsApi, usagePath: Path): ReconstructedFixture {
-        val caseRoot = root.resolve("reconstruct").createDirectories()
-        val binary = caseRoot.resolve("input.bin").also { it.writeText("offline fixture") }
-        val output = caseRoot.resolve("output")
+        val fixture = reconstructionFixture(root.resolve("reconstruct"))
+        val accepted = moduleSource(fixture.moduleId, "wrong behavior")
+        api.enqueueTool(fixture.modulePath, accepted)
+        api.enqueueStop()
+        val strategy = reconstructionStrategy(api, fixture, "run-reconstruct-2174")
+        assertTrue(strategy.harnessProvenance.orEmpty().startsWith("agent-harness-v1:builtin:"))
+        val captured = captureOutput {
+            val result = reconstruct(fixture, strategy)
+            ArchivalBundleVerifier.extractAndVerify(
+                result.bundle.archivePath, fixture.caseRoot.resolve("verified-archive"), profile = strategy.profile,
+            )
+        }
+        assertEquals(accepted, fixture.project.resolve(fixture.modulePath).readText())
+        assertClean(fixture.output, captured, usagePath, api)
+        return fixture
+    }
+
+    /** The project build rejects a first answer that does not compile, and no archive is published. */
+    private fun rejectBrokenReconstruction(root: Path, api: FakeHttpsApi, usagePath: Path) {
+        val fixture = reconstructionFixture(root.resolve("reconstruct-broken"))
+        api.enqueueTool(fixture.modulePath, brokenModuleSource(fixture.moduleId))
+        api.enqueueStop()
+        val captured = captureOutput {
+            assertFailsWith<BuildException> {
+                reconstruct(fixture, reconstructionStrategy(api, fixture, "run-reconstruct-broken-2174"))
+            }
+        }
+        assertFalse(Files.exists(fixture.output.resolve("source-tree.zip")))
+        assertClean(fixture.output, captured, usagePath, api)
+    }
+
+    /** A later answer that is not accepted must leave the accepted tree as it was. */
+    private fun rejectBrokenAndUnownedRevisions(api: FakeHttpsApi, usagePath: Path, fixture: ReconstructedFixture) {
+        val before = sourceTree(fixture.project)
+        rejectedWrites(fixture).forEach { (name, path, content) ->
+            api.enqueueTool(path, content)
+            api.enqueueStop()
+            val strategy = reconstructionStrategy(api, fixture, "run-revision-$name-2174")
+            val captured = captureOutput {
+                assertFailsWith<ModuleReconstructionRevisionRejectedException>(name) {
+                    SourceTreeGenerator.generate(
+                        fixture.model, fixture.project,
+                        reconstructor = strategy.reconstructor,
+                        observedBehavior = "new evidence for $name",
+                        profile = strategy.profile,
+                    )
+                }
+            }
+            assertEquals(before, sourceTree(fixture.project), name)
+            // A denied write ends the run, so the scripted last answer is not requested.
+            assertClean(fixture.output, captured, usagePath, api, unasked = if (name == "unowned") 1 else 0)
+        }
+    }
+
+    private fun rejectedWrites(fixture: ReconstructedFixture) = listOf(
+        Triple("broken", fixture.modulePath, brokenModuleSource(fixture.moduleId)),
+        Triple("unowned", "Makefile", "all:\n\t@true\n"),
+    )
+
+    private fun reconstructionFixture(caseRoot: Path): ReconstructedFixture {
+        val binary = caseRoot.createDirectories().resolve("input.bin").also { it.writeText("offline fixture") }
         val model = RecoveredProgramModel(
             inputSha256 = sha256(binary.readBytes()),
             functions = listOf(RecoveredFunction(
@@ -234,93 +304,98 @@ class BuiltinDefaultRouteIntegrationTest {
             )),
         )
         val module = DeterministicModulePlanner().plan(model).modules.single()
-        api.enqueueTool(module.sourcePath,
-            "#include \"modules/${module.id}.h\"\n#include <stdio.h>\n/* fn_entry */\n" +
-                "int main(void) { puts(\"wrong behavior\"); return 0; }\n")
-        api.enqueueStop()
-        val environment = environment(api, caseRoot, "run-reconstruct-2174")
-        val strategy = selectReconstructionStrategy(
+        return ReconstructedFixture(model, binary, module.sourcePath, module.id, caseRoot)
+    }
+
+    private fun reconstructionStrategy(api: FakeHttpsApi, fixture: ReconstructedFixture, runId: String) =
+        selectReconstructionStrategy(
             evidenceOnly = false,
             maximumContext = 64_000,
             harnessOverride = null,
-            environment = environment,
-            usageContext = BuiltinUsageContext("reconstruct", listOf(binary.parent, output)),
+            environment = environment(api, fixture.caseRoot, runId),
+            usageContext = BuiltinUsageContext("reconstruct", listOf(fixture.output)),
         )
-        assertTrue(strategy.harnessProvenance.orEmpty().startsWith("agent-harness-v1:builtin:"))
-        val captured = captureOutput {
-            val result = ArchivalReconstructionService(
-                ProgramModelAnalyzer { _, _ -> model },
-                strategy.reconstructor,
-                profile = strategy.profile,
-            ).reconstruct(binary, output)
-            val extracted = caseRoot.resolve("verified-archive")
-            ArchivalBundleVerifier.extractAndVerify(result.bundle.archivePath, extracted, profile = strategy.profile)
-        }
-        assertEquals(2, api.requestCount)
-        assertNoLeak(output, captured, usagePath, api.port)
-        return ReconstructedFixture(output.resolve("source-tree"), module.sourcePath, module.id, caseRoot)
+
+    private fun reconstruct(fixture: ReconstructedFixture, strategy: decompengine.ReconstructionStrategy) =
+        ArchivalReconstructionService(
+            ProgramModelAnalyzer { _, _ -> fixture.model },
+            strategy.reconstructor,
+            profile = strategy.profile,
+        ).reconstruct(fixture.binary, fixture.output)
+
+    private fun repairThroughSelection(api: FakeHttpsApi, usagePath: Path, fixture: ReconstructedFixture) {
+        val repaired = moduleSource(fixture.moduleId, "correct behavior")
+        api.enqueueTool(fixture.modulePath, repaired)
+        api.enqueueStop()
+        var iterations = emptyList<RepairIteration>()
+        val captured = captureOutput { iterations = repair(api, fixture, "run-repair-2174") }
+
+        val iteration = iterations.single()
+        assertTrue(iteration.succeeded)
+        assertEquals("valid", iteration.after?.kind)
+        assertEquals(repaired, fixture.project.resolve(fixture.modulePath).readText())
+        val invocation = checkNotNull(iteration.agentInvocation)
+        assertEquals("returned-completed", invocation.terminalOutcome)
+        val receipt = fixture.project.resolve(invocation.receiptPath).readBytes()
+        assertEquals("builtin", receiptProvider(fixture, iteration))
+        assertTrue(verifyAcpExecutionReceiptDocument(
+            receipt, TRACE_REPAIR_ACP_RECEIPT_KIND, TRACE_REPAIR_ACP_TASK_FIELD, checkNotNull(iteration.revisionId),
+        ).releaseComplete)
+        assertClean(fixture.project, captured, usagePath, api)
     }
 
-    private fun repairThroughRuntime(
-        api: FakeHttpsApi,
-        usagePath: Path,
-        fixture: ReconstructedFixture,
-        trustStore: Path,
-    ): Boolean {
-        val reports = fixture.project.resolve("reports")
+    private fun rejectBrokenAndUnownedRepairs(api: FakeHttpsApi, usagePath: Path, fixture: ReconstructedFixture) {
+        val before = sourceTree(fixture.project)
+        rejectedWrites(fixture).forEachIndexed { index, (name, path, content) ->
+            api.enqueueTool(path, content)
+            api.enqueueStop()
+            val captured = captureOutput { runCatching { repair(api, fixture, "run-repair-$name-2174") } }
+            val history = RepairHistory(fixture.project.resolve("reports/repair_history.json")).all()
+            assertEquals(index + 1, history.size, name)
+            assertTrue(history.none { it.succeeded }, name)
+            assertEquals("builtin", receiptProvider(fixture, history.last()), name)
+            assertEquals(before, sourceTree(fixture.project), name)
+            // A denied write ends the run, so the scripted last answer is not requested.
+            assertClean(fixture.output, captured, usagePath, api, unasked = if (name == "unowned") 1 else 0)
+        }
+    }
+
+    private fun receiptProvider(fixture: ReconstructedFixture, iteration: RepairIteration): String {
+        val receipt = fixture.project.resolve(checkNotNull(iteration.agentInvocation).receiptPath).readText()
+        return Json.parseToJsonElement(receipt).jsonObject
+            .getValue("provider").jsonObject.getValue("id").jsonPrimitive.content
+    }
+
+    /** The real loop, staging and rollback; only the provisioned validation host is replaced, as in the ACP repair test. */
+    private fun repair(api: FakeHttpsApi, fixture: ReconstructedFixture, runId: String): List<RepairIteration> {
         val original = compileC(
             fixture.caseRoot,
             "repair-original",
             "#include <stdio.h>\nint main(void) { puts(\"correct behavior\"); return 0; }\n",
         )
-        api.enqueueTool(
-            fixture.modulePath,
-            "#include \"modules/${fixture.moduleId}.h\"\n#include <stdio.h>\n/* fn_entry */\n" +
-                "int main(void) { puts(\"correct behavior\"); return 0; }\n",
-        )
-        api.enqueueStop()
-        val environment = environment(api, fixture.caseRoot, "run-repair-2174")
-        val resultFile = fixture.caseRoot.resolve("repair-runtime-result")
-        val java = Path.of(System.getProperty("java.home"), "bin", "java").toString()
-        val processBuilder = ProcessBuilder(
-            java,
-            "-Djavax.net.ssl.trustStore=${trustStore.toAbsolutePath().normalize()}",
-            "-Djavax.net.ssl.trustStorePassword=$TLS_PASSWORD",
-            "-Djavax.net.ssl.trustStoreType=PKCS12",
-            "-cp", System.getProperty("java.class.path"),
-            BuiltinDefaultRouteIntegrationTest::class.java.name,
-            "repair", fixture.project.toString(), original.toString(), resultFile.toString(),
-        ).redirectErrorStream(true)
-        val childEnvironment = processBuilder.environment()
-        listOf(
-            "API_KEY", "BASE_URL", "API_KEY_FILE", "MODEL", "REASONING_EFFORT", "API_USER_LABEL", "API_RUN_ID",
-            "ACP_HARNESS", "ACP_CONFIG_FILE",
-        ).forEach(childEnvironment::remove)
-        childEnvironment.putAll(environment)
-        val before = snapshotTree(fixture.project)
-        val captured = captureOutput {
-            val child = processBuilder.start()
-            val childOutput = child.inputStream.bufferedReader().readText()
-            assertTrue(child.waitFor(180, TimeUnit.SECONDS), "repair runtime timed out")
-            assertFalse(childOutput.contains(SYNTHETIC_KEY))
-            print(childOutput)
-            when (resultFile.readText()) {
-                "complete" -> {
-                    assertEquals(0, child.exitValue(), "repair runtime child failed")
-                    val archive = ArchivalPackager.create(fixture.project, fixture.caseRoot.resolve("repair-project.zip"))
-                    ArchivalBundleVerifier.extractAndVerify(archive.archivePath, fixture.caseRoot.resolve("repair-verified"))
-                }
-                "SandboxUnavailableException" -> {
-                    assertTrue(child.exitValue() != 0)
-                    assertEquals(before, snapshotTree(fixture.project))
-                    api.clearReplies()
-                }
-                else -> assertEquals("complete", resultFile.readText(), "repair runtime did not complete")
-            }
-        }
-        assertNoLeak(fixture.project, captured, usagePath, api.port)
-        return resultFile.readText() == "complete"
+        val reports = fixture.project.resolve("reports")
+        val harness = AcpHarnessFactory.fromEnvironment(environment(api, fixture.caseRoot, runId))
+            .createRepairHarness(BuiltinUsageContext("repair", listOf(fixture.project, reports)))
+        return TraceGuidedRepairLoop.forTesting(
+            harness,
+            RepairHistory(reports.resolve("repair_history.json")),
+            GeneratedCRepairIndexProfile,
+            GeneratedCRepairValidationStrategy(TestOnlyGeneratedCRepairValidationBoundary),
+            CapturedRepairStagingAuthority,
+        ).use { it.runRepair(fixture.project, original, listOf(ProcessInput("default")), reports, 1).iterations }
     }
+
+    private fun moduleSource(moduleId: String, message: String): String =
+        "#include \"modules/$moduleId.h\"\n#include <stdio.h>\n/* fn_entry */\n" +
+            "int main(void) { puts(\"$message\"); return 0; }\n"
+
+    /** Keeps the include and the function marker, so only the compiler can reject it. */
+    private fun brokenModuleSource(moduleId: String): String =
+        moduleSource(moduleId, "never built").replace("return 0;", "return 0")
+
+    /** Every project file except the evidence and build output that a rejected attempt may add to. */
+    private fun sourceTree(project: Path): Map<String, String> = snapshotTree(project)
+        .filterKeys { !it.startsWith("reports/") && !it.startsWith("build/") }
 
     private fun snapshotTree(root: Path): Map<String, String> = Files.walk(root).use { paths ->
         paths.filter(Files::isRegularFile).sorted().toList().associate { path ->
@@ -341,7 +416,7 @@ class BuiltinDefaultRouteIntegrationTest {
         val strategy = selectPatchStrategy(
             null,
             environment,
-            BuiltinUsageContext("patch", listOf(input.parent, output)),
+            BuiltinUsageContext("patch", listOf(output)),
         )
         assertTrue(strategy.harness is decompengine.repair.CapturedRepairAgentHarness)
         val captured = captureOutput {
@@ -364,7 +439,7 @@ class BuiltinDefaultRouteIntegrationTest {
             assertEquals("builtin", receipt.getValue("provider").jsonObject.getValue("id").jsonPrimitive.content)
             assertTrue(receipt.getValue("lifecycle").jsonObject.getValue("releaseComplete").jsonPrimitive.content.toBoolean())
         }
-        assertNoLeak(output, captured, usagePath, api.port)
+        assertClean(output, captured, usagePath, api)
     }
 
     private fun environment(api: FakeHttpsApi, root: Path, runId: String): Map<String, String> {
@@ -381,9 +456,9 @@ class BuiltinDefaultRouteIntegrationTest {
     }
 
     private fun testUsagePath(root: Path): Path = defaultModelUsageAccountingPath().also {
-        if (System.getenv("XDG_STATE_HOME").isNullOrBlank()) {
-            assertTrue(it.startsWith(root.resolve("home").toAbsolutePath().normalize()))
-        }
+        // Gradle points XDG_STATE_HOME at the build folder; without it the overridden home applies.
+        val allowed = System.getenv("XDG_STATE_HOME")?.takeIf(String::isNotBlank)?.let(Path::of) ?: root.resolve("home")
+        assertTrue(it.startsWith(allowed.toAbsolutePath().normalize()))
     }
 
     private fun testExecutionBoundary() = BinaryExecutionBoundary { executable, directory, envMap ->
@@ -426,8 +501,10 @@ class BuiltinDefaultRouteIntegrationTest {
         return CapturedOutput(stdoutBytes.toString(StandardCharsets.UTF_8), stderrBytes.toString(StandardCharsets.UTF_8))
     }
 
-    private fun assertNoLeak(output: Path, captured: CapturedOutput, usage: Path, port: Int) {
-        val forbidden = listOf(SYNTHETIC_KEY, "127.0.0.1:$port")
+    /** No key or address in any output, and exactly the scripted requests. */
+    private fun assertClean(output: Path, captured: CapturedOutput, usage: Path, api: FakeHttpsApi, unasked: Int = 0) {
+        api.assertAnswered(unasked)
+        val forbidden = listOf(SYNTHETIC_KEY, "127.0.0.1:${api.port}")
         val files = Files.walk(output).use { paths -> paths.filter(Files::isRegularFile).toList() }
         val artifacts = files.map { Files.readAllBytes(it).toString(StandardCharsets.UTF_8) } +
             listOf(captured.stdout, captured.stderr) + if (Files.exists(usage)) Files.readAllLines(usage) else emptyList()
@@ -467,9 +544,7 @@ class BuiltinDefaultRouteIntegrationTest {
         }
         val clientTrust = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()).also { it.init(clientStore) }
         val clientContext = SSLContext.getInstance("TLS").also { it.init(null, clientTrust.trustManagers, null) }
-        val trustStorePath = root.resolve("client-trust.p12")
-        Files.newOutputStream(trustStorePath).use { clientStore.store(it, TLS_PASSWORD.toCharArray()) }
-        return TlsContexts(serverContext, clientContext, trustStorePath)
+        return TlsContexts(serverContext, clientContext)
     }
 
     private class FakeHttpsApi(serverContext: SSLContext) : AutoCloseable {
@@ -482,8 +557,7 @@ class BuiltinDefaultRouteIntegrationTest {
             start()
         }
         val port: Int get() = server.address.port
-        var requestCount: Int = 0
-            private set
+        @Volatile private var unscriptedRequests = 0
 
         fun enqueueTool(path: String, content: String, root: String = "project") {
             replies += ApiReply(200, sseTool(path, content, root), "text/event-stream")
@@ -497,12 +571,16 @@ class BuiltinDefaultRouteIntegrationTest {
             "application/json",
         ))
 
-        fun clearReplies() = replies.clear()
+        /** Keeps a leftover answer of one case from answering the next one. */
+        fun assertAnswered(unasked: Int) {
+            assertEquals(0, unscriptedRequests, "the harness sent a request that the case does not script")
+            assertEquals(unasked, replies.size, "scripted answers that were never requested")
+            replies.clear()
+        }
 
         private fun handle(exchange: HttpExchange) {
             exchange.requestBody.use { it.readAllBytes() }
-            val reply = replies.poll() ?: ApiReply(500, "{}", "application/json")
-            synchronized(this) { requestCount++ }
+            val reply = replies.poll() ?: ApiReply(500, "{}", "application/json").also { unscriptedRequests++ }
             val bytes = reply.body.toByteArray(StandardCharsets.UTF_8)
             exchange.responseHeaders.set("Content-Type", reply.contentType)
             exchange.sendResponseHeaders(reply.status, bytes.size.toLong())
@@ -516,44 +594,23 @@ class BuiltinDefaultRouteIntegrationTest {
     }
 
     private data class ApiReply(val status: Int, val body: String, val contentType: String)
-    private data class TlsContexts(val server: SSLContext, val client: SSLContext, val trustStore: Path)
+    private data class TlsContexts(val server: SSLContext, val client: SSLContext)
     private data class ReconstructedFixture(
-        val project: Path,
+        val model: RecoveredProgramModel,
+        val binary: Path,
         val modulePath: String,
         val moduleId: String,
         val caseRoot: Path,
-    )
+    ) {
+        val output: Path get() = caseRoot.resolve("output")
+        val project: Path get() = output.resolve("source-tree")
+    }
     private data class CapturedOutput(val stdout: String, val stderr: String)
 
     private companion object {
         const val SYNTHETIC_KEY = "synthetic-test-key-2174"
         const val TLS_PASSWORD = "test-store-password"
-
-        @JvmStatic
-        fun main(args: Array<String>) {
-            if (args.firstOrNull() != "repair") return
-            val project = Path.of(args[1])
-            val original = Path.of(args[2])
-            val resultFile = Path.of(args[3])
-            try {
-                val reports = project.resolve("reports")
-                val configuration = RepairRuntimeConfiguration(
-                    profileId = "generated-c-make-v1",
-                    historyPath = reports.resolve("repair_history.json"),
-                    usageWorkflow = "repair",
-                    usageProtectedRoots = listOf(project, reports),
-                )
-                SecureRepairRuntime.open(configuration).use { runtime ->
-                    val result = runtime.runRepair(project, original, listOf(ProcessInput("default")), reports, 1)
-                    check(result.iterations.any { it.succeeded })
-                }
-                Files.writeString(resultFile, "complete")
-            } catch (failure: Throwable) {
-                Files.writeString(resultFile, failure.javaClass.simpleName)
-                System.err.println(failure.javaClass.simpleName)
-                kotlin.system.exitProcess(1)
-            }
-        }
+        const val BROKEN_SOURCE = "int main(void) { this is invalid C; }\n"
 
         val VULNERABLE_SOURCE = """#include <stdio.h>
 int main(void) {

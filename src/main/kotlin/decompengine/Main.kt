@@ -773,7 +773,7 @@ private fun runPatch(args: List<String>) {
         val strategy = try {
             selectPatchStrategy(
                 harnessOverride, environment,
-                BuiltinUsageContext("patch", listOf(input.toAbsolutePath().parent ?: input.toAbsolutePath(), output)),
+                BuiltinUsageContext("patch", listOf(output)),
             )
         } catch (failure: IllegalArgumentException) {
             patchUsageError(failure.message ?: "invalid harness configuration")
