@@ -9,7 +9,7 @@ class EnvironmentSensitiveValuesTest {
 
     @Test
     fun `credential names hide every value whatever its shape`() {
-        listOf("API_KEY", "github_token", "ClientSecret", "PGPASSWORD", "DB_PASSWD", "DB_PASS", "GPG_PASSPHRASE", "AWS_CREDENTIALS",
+        listOf("API_KEY", "github_token", "ClientSecret", "PGPASSWORD", "DB_PASSWD", "DB_PASS", "MYSQL_PWD", "DB_PWD_OLD", "ADMIN_PW", "GPG_PASSPHRASE", "AWS_CREDENTIALS",
             "SESSION_COOKIE", "AUTH_PIN", "PIN", "OTP", "PROXY_AUTH", "odd\nname_TOKEN\n").forEach { name ->
             listOf("1", "x7!", "true", "493021", "1234", "a long value").forEach { value ->
                 assertEquals(setOf(value), hidden(name to value), name)
@@ -24,6 +24,8 @@ class EnvironmentSensitiveValuesTest {
         listOf("0", "1", "abc", "true", "FALSE", "none", "auto", "1000", "-12.5", "65535").forEach { value ->
             assertEquals(emptySet(), hidden("ORDINARY" to value), value)
         }
+        // The working directory of the shell is no password.
+        listOf("PWD", "OLDPWD").forEach { name -> assertEquals(emptySet(), hidden(name to "/x"), name) }
         listOf("abcd", "automatic", "493021", "/usr/bin").forEach { value -> assertEquals(setOf(value), hidden("ORDINARY" to value)) }
     }
 
