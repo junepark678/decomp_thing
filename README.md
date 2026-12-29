@@ -2,30 +2,29 @@
 
 LLM-assisted binary-to-C reconstruction tooling for Linux x86-64 ELF binaries.
 
-## ACP setup (default)
+## Built-in model route (default)
 
-ACP v1 is the standard agent path. Build the distribution, copy
-[`config/acp-v1.example.json`](config/acp-v1.example.json) to a private mode-`0600` absolute path, and replace every
-zero digest with a value measured during trusted provisioning. The credential-free template fixes the ordered agent
-argv, disables parent-environment inheritance, and bounds protocol, filesystem, process, memory, CPU, file, and
-runtime-closure use. Optional secret provenance is configured explicitly as described in the complete procedure at
-[docs/acp-v1-client.md](docs/acp-v1-client.md#operator-provisioning-and-preflight).
-Those bindings forward non-provider agent secrets; they do not provision provider connectivity. Provider credentials
-remain outside the agent under the [broker ownership boundary](docs/acp-v1-client.md#provider-credentials-and-current-availability).
+The built-in OpenAI-compatible route is selected when `ACP_HARNESS` is unset. Set `BASE_URL` to an HTTPS API base,
+`MODEL` to the model identifier, and `API_KEY_FILE` to an absolute private regular file owned by the current user
+with no group or other permissions. `API_KEY` is rejected; the key is read only from `API_KEY_FILE`. Optional
+`REASONING_EFFORT` accepts `low`, `medium`, `high`, `xhigh`, or `max`.
+The route allows 10 minutes per request, 10 minutes between stream events, 20 minutes overall, and up to 128,000 output tokens,
+subject to the selected workflow's stricter limits.
 
 ```bash
+export BASE_URL=https://example.invalid/v1
+export MODEL=your-model
+export API_KEY_FILE=/absolute/private/path/model-api-key
 ./gradlew installDist
-install -m 600 config/acp-v1.example.json /absolute/private/path/acp-v1.json
-# Provision the pinned local agent, runtime closure, helper, and tool digests first.
-export ACP_CONFIG_FILE=/absolute/private/path/acp-v1.json
 build/install/llm_bin_patch/bin/llm_bin_patch doctor --workflow all --output ./output
 ```
 
-Full `doctor` loads the same strict `AcpHarnessFactory` selection used by workflows, launches the production sandbox,
-negotiates stable ACP v1 and all configured plus selected-workflow capabilities, and proves process-tree cleanup. It
-does not create a session or send a model prompt. `doctor --tools-only` is explicitly agent-free and does not read or
-resolve ACP configuration. The deprecated direct `GET /models` probe exists only behind exact
-`--harness legacy-openai` opt-in.
+Doctor reports the selected route, model, configured built-in limits, and usage-recording status without sending a model request. Set
+`API_USER_LABEL` to record one private JSONL usage row per provider attempt; `API_RUN_ID` is optional. `ACP_HARNESS=acp`
+continues to select the strict ACP v1 provisioning path described in
+[docs/acp-v1-client.md](docs/acp-v1-client.md#operator-provisioning-and-preflight); `ACP_HARNESS=legacy-openai` selects
+the deprecated compatibility route. `doctor --tools-only` remains agent-free and does not read or resolve harness
+configuration.
 
 Doctor's `--profile generated-c-make-v1|generated-c-ninja-v1` selects the compiler
 and build-tool diagnostics and works with tools-only mode. The default Make
@@ -147,7 +146,9 @@ Ghidra 12.1.3 is a hash-locked, bundled dependency. `installDist`, ZIP/TAR distr
 Generate a buildable multi-file project and deterministic ZIP bundle with Ghidra evidence and optional bounded LLM reconstruction:
 
 ```bash
-export ACP_CONFIG_FILE=/absolute/private/path/acp-v1.json
+export BASE_URL=https://example.invalid/v1
+export MODEL=your-model
+export API_KEY_FILE=/absolute/private/path/model-api-key
 llm_bin_patch reconstruct ./input/program --output ./output/program-source
 ```
 

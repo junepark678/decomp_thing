@@ -23,6 +23,7 @@ services:
     depends_on:
       - binary-runner-acp
     environment:
+      ACP_HARNESS: acp
       ACP_CONFIG_FILE: /run/decomp-engine/acp/config.json
       BINARY_RUNNER_DIR: /runner
     tmpfs:

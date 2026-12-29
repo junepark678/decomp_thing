@@ -64,7 +64,7 @@ class MvpPatchWorkflow(
     private val binaryExecution: BinaryExecutionBoundary = BinaryExecutionBoundaryFactory.fromEnvironment(environment),
     private val harnessProvenance: String? = null,
     private val resourceBudget: RepairResourceBudget = RepairResourceBudget(),
-    private val agentLimits: AgentExecutionLimits = AgentExecutionLimits(
+    private val agentLimits: AgentExecutionLimits = harness.defaultLimits().copy(
         maxOutputBytes = resourceBudget.maximumResponseBytes,
     ),
     private val publicationMode: MvpPublicationMode = MvpPublicationMode.REQUIRE_ACP_RELEASE,
@@ -662,14 +662,18 @@ class GhidraDecompiler internal constructor(
         javaClass.getResourceAsStream("/ghidra_scripts/ExportDecompiledC.java")?.use {
             Files.copy(it, scripts.resolve("ExportDecompiledC.java"), StandardCopyOption.REPLACE_EXISTING)
         } ?: throw MvpPatchException("bundled Ghidra script is missing")
-        val projectDir = work.resolve("ghidra_project").createDirectories()
-        logger.command(
-            commandFactory(decompengine.analysis.GhidraInvocation(
-                projectDir, "mvp", input, scripts,
-                listOf(decompengine.analysis.GhidraPostScript("ExportDecompiledC.java", listOf(raw.toAbsolutePath().normalize().pathString))),
-            )), work, "Ghidra decompile",
-        )
-        require(Files.isRegularFile(raw) && Files.size(raw) > 0) { "Bundled Ghidra did not export decompiled C" }
+        val projectDir = Files.createTempDirectory(work.parent, "ghidra-project-")
+        try {
+            logger.command(
+                commandFactory(decompengine.analysis.GhidraInvocation(
+                    projectDir, "mvp", input, scripts,
+                    listOf(decompengine.analysis.GhidraPostScript("ExportDecompiledC.java", listOf(raw.toAbsolutePath().normalize().pathString))),
+                )), work, "Ghidra decompile",
+            )
+            require(Files.isRegularFile(raw) && Files.size(raw) > 0) { "Bundled Ghidra did not export decompiled C" }
+        } finally {
+            projectDir.toFile().deleteRecursively()
+        }
     }
 }
 

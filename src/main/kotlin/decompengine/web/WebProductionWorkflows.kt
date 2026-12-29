@@ -76,7 +76,10 @@ internal interface WebWorkflowEngines {
             override fun reconstruct(binary: Path, reportsDirectory: Path, mode: WebReconstructionMode, progress: AgentWorkflowProgress) {
                 // The explicit request mode replaces the legacy WEB_RECONSTRUCTION_MODE environment choice.
                 val selected = environment + (WEB_RECONSTRUCTION_MODE_KEY to mode.configurationValue)
-                val strategy = selectWebReconstructionStrategy(selected, progress)
+                val strategy = selectWebReconstructionStrategy(
+                    selected, progress,
+                    usageContext = decompengine.acp.BuiltinUsageContext("web", listOf(reportsDirectory)),
+                )
                 Files.createDirectories(reportsDirectory)
                 Files.writeString(reportsDirectory.resolve("reconstruction_harness_selection.json"), renderWebReconstructionHarnessSelection(strategy))
                 ArchivalReconstructionService(GhidraHeadlessProgramModelAnalyzer.bundled(), strategy.reconstructor,
@@ -85,8 +88,11 @@ internal interface WebWorkflowEngines {
 
             override fun repair(project: Path, binary: Path, reportsDirectory: Path, harness: String,
                 owner: RepairPublicationOwner?): WebRepairResult {
-                val configuration = RepairRuntimeConfiguration(repairIndexProfile.profileId(), reportsDirectory.resolve("repair_history.json"),
-                    harnessOverride = harness)
+                val configuration = RepairRuntimeConfiguration(
+                    repairIndexProfile.profileId(), reportsDirectory.resolve("repair_history.json"),
+                    harnessOverride = harness, usageWorkflow = "web",
+                    usageProtectedRoots = listOf(project, reportsDirectory),
+                )
                 return SecureRepairRuntime.open(configuration).use { runtime ->
                     val inputs = listOf(ProcessInput("default"))
                     val result = if (owner == null) runtime.runRepair(project, binary, inputs, reportsDirectory, REPAIR_ITERATIONS)
@@ -273,8 +279,10 @@ internal class RepairWorkflowAdapter(
         override fun verify(context: DurableWebWorkflowPublicationContext) = verifyRepairAcceptance(context, acceptanceLimits)
     }
     private val harness = when (harnessCapabilityId) {
+        "agent-builtin" -> "builtin"
+        "agent-acp" -> "acp"
         "agent-legacy-openai" -> "legacy-openai"
-        else -> "acp"
+        else -> throw IllegalArgumentException("unknown repair harness capability: $harnessCapabilityId")
     }
 
     override fun execute(context: DurableWebWorkflowContext): DurableWebWorkflowOutcome {

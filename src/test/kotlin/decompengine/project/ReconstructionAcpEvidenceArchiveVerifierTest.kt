@@ -35,7 +35,18 @@ import decompengine.agent.AgentStopReason
 import decompengine.agent.AgentUsage
 import decompengine.agent.AgentWorkspacePath
 import decompengine.agent.renderAgentPrompt
+import decompengine.builtin.BuiltinLoopLimits
+import decompengine.builtin.BuiltinProductionHarness
+import decompengine.builtin.provider.ModelEvent
+import decompengine.builtin.provider.ModelFinishReason
+import decompengine.builtin.provider.ModelProvider
+import decompengine.builtin.provider.ModelResponse
+import decompengine.builtin.provider.ModelToolCall
+import decompengine.builtin.provider.ModelUsage
+import decompengine.oracle.behavior.LlvmBehaviorCandidateAcpLineageIndexV2Exception
+import decompengine.oracle.behavior.LlvmBehaviorCandidateAcpLineageIndexV2Publisher
 import java.nio.file.Files
+import java.nio.file.attribute.PosixFilePermissions
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
@@ -53,6 +64,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
+import decompengine.oracle.core.OracleJson
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -287,6 +299,141 @@ class ReconstructionAcpEvidenceArchiveVerifierTest {
                 paths.sorted(java.util.Comparator.reverseOrder()).forEach { Files.deleteIfExists(it) }
             }
         }
+    }
+
+    @Test
+    fun `built-in archive binds its receipt to the reconstruction request accounting and audited tools`() {
+        val scratch = Path.of("build/test-tmp").toAbsolutePath().normalize()
+        Files.createDirectories(scratch)
+        val temp = Files.createTempDirectory(scratch, "builtin-archive-")
+        try {
+            val profile = GeneratedCMakeReconstructionProfile.descriptor
+            val baseline = createBuiltinProject(temp.resolve("baseline"), profile)
+            val contribution = verifyProject(baseline, profile).single()
+            assertEquals("reconstruction", contribution.workflow)
+            assertEquals(null, contribution.session)
+
+            fun JsonObject.edit(name: String, change: (JsonObject) -> JsonObject) =
+                JsonObject(this + (name to change(getValue(name).jsonObject)))
+            fun request(name: String, from: String): (JsonObject) -> JsonObject = { root ->
+                root.edit("request") { JsonObject(it + (name to it.getValue(from))) }
+            }
+            fun result(change: (JsonObject) -> JsonObject): (JsonObject) -> JsonObject = { root ->
+                root.edit("outcome") { outcome -> outcome.edit("result", change) }
+            }
+            val mutations = listOf<Triple<String, String, (JsonObject) -> JsonObject>>(
+                Triple("context", "ACP context input IDs", request("contextInputIds", "workspaceRootIds")),
+                Triple("roots", "ACP workspace root IDs", request("workspaceRootIds", "contextInputIds")),
+                Triple("policy", "built-in receipt request differs", request("accessPolicySha256", "promptSha256")),
+                Triple("turns", "call counts exceed") { root ->
+                    root.edit("provider") { JsonObject(it + ("modelCalls" to JsonPrimitive(65))) }
+                },
+                Triple("usage-missing", "usage", result { JsonObject(it + ("usage" to JsonNull)) }),
+                Triple("usage-differs", "usage differs from its provider accounting",
+                    result { value -> value.edit("usage") { JsonObject(it + ("inputTokens" to JsonPrimitive(1))) } }),
+                Triple("tool-event", "tool events differ from its audited operations") { root ->
+                    root.edit("events") { events ->
+                        JsonObject(events + ("records" to JsonArray(events.getValue("records").jsonArray.map { record ->
+                            val event = record.jsonObject
+                            if (event["status"] != JsonPrimitive("succeeded")) event
+                            else JsonObject(event + ("status" to JsonPrimitive("failed")))
+                        })))
+                    }
+                },
+                // Consistent evidence of a context tool, which the reconstruction agent does not have.
+                Triple("context-tool", "operations its tools do not offer", ::withContextToolCall),
+            )
+            for ((name, expected, change) in mutations) {
+                val project = temp.resolve(name)
+                copyTree(baseline, project)
+                rewriteEvidenceAndBindings(project) { change(Json.parseToJsonElement(it).jsonObject).toString() + "\n" }
+                val failure = assertFailsWith<IllegalArgumentException>(name) { verifyProject(project, profile) }
+                assertTrue(failure.message.orEmpty().contains(expected), "$name: ${failure.message}")
+            }
+
+            val historical = temp.resolve("identity")
+            copyTree(baseline, historical)
+            val checkpoint = Json.parseToJsonElement(historical.resolve(CHECKPOINT_PATH).readText()).jsonObject
+            val identity = checkpoint.getValue("reconstructorIdentity").jsonPrimitive.content
+            assertTrue(identity.endsWith(":v5"), identity)
+            rewriteCheckpointConfidenceAndManifest(historical, JsonObject(checkpoint +
+                ("reconstructorIdentity" to JsonPrimitive(identity.removeSuffix(":v5") + ":v3"))))
+            assertFailsWith<IllegalArgumentException> { verifyProject(historical, profile) }
+
+            val archive = temp.resolve("builtin.zip")
+            ArchivalPackager.create(baseline, archive, profile = profile)
+            val lineage = temp.resolve("lineage").createDirectories()
+            Files.setPosixFilePermissions(lineage, PosixFilePermissions.fromString("rwx------"))
+            val index = lineage.resolve("candidate-acp-lineage-index-v2.json")
+            val refused = assertFailsWith<LlvmBehaviorCandidateAcpLineageIndexV2Exception> {
+                LlvmBehaviorCandidateAcpLineageIndexV2Publisher.publish(archive, index)
+            }
+            assertTrue(refused.message.orEmpty().contains("without a verified ACP session"), refused.message)
+            assertFalse(index.exists())
+        } finally {
+            Files.walk(temp).use { paths ->
+                paths.sorted(java.util.Comparator.reverseOrder()).forEach { Files.deleteIfExists(it) }
+            }
+        }
+    }
+
+    private fun withContextToolCall(root: JsonObject): JsonObject {
+        fun JsonObject.with(name: String, value: JsonElement) = JsonObject(this + (name to value))
+        val calls = JsonPrimitive(2)
+        fun commitment(text: String) = buildJsonObject {
+            put("sha256", sha256(text.toByteArray())); put("encodedBytes", text.length); put("encoding", "utf-8")
+        }
+        val provider = root.getValue("provider").jsonObject
+        val audit = provider.getValue("toolAudit").jsonObject.with("context", JsonArray(listOf(buildJsonObject {
+            put("callIdSha256", sha256("context-call".toByteArray())); put("toolSha256", sha256("list_evidence".toByteArray()))
+            put("resultSha256", "0".repeat(64)); put("failed", false)
+        })))
+        val events = root.getValue("events").jsonObject
+        val records = events.getValue("records").jsonArray.map { it.jsonObject }
+        val template = records.first { it["type"] == JsonPrimitive("tool") }
+            .with("toolCallId", commitment("context-call")).with("title", commitment("list_evidence"))
+        val added = listOf("in-progress", "succeeded").map { template.with("status", JsonPrimitive(it)) }
+        val all = (added + records).mapIndexed { index, event -> event.with("sequence", JsonPrimitive(index)) }
+        val outcome = root.getValue("outcome").jsonObject
+        val result = outcome.getValue("result").jsonObject
+        return root
+            .with("provider", provider.with("toolCalls", calls).with("toolAudit", audit)
+                .with("toolAuditSha256", JsonPrimitive(sha256(OracleJson.canonicalBytes(audit)))))
+            .with("events", events.with("records", JsonArray(all)).with("observedEventCount", JsonPrimitive(all.size))
+                .with("retainedEventCount", JsonPrimitive(all.size)))
+            .with("outcome", outcome.with("result", result.with("usage",
+                result.getValue("usage").jsonObject.with("toolCalls", calls))))
+    }
+
+    private fun verifyProject(project: Path, profile: ReconstructionProfile): List<VerifiedCandidateAcpContribution> {
+        val manifest = SourceTreeManifestReader.read(project, profile)
+        return ReconstructionAcpEvidenceArchiveVerifier.verify(project,
+            manifest.files.associate { it.path to sha256(project.resolve(it.path).readBytes()) },
+            manifest.files.associate { it.path to Files.size(project.resolve(it.path)) }, manifest, profile)
+    }
+
+    /** The production built-in harness with a scripted model: one write of the module, then a normal stop. */
+    private fun createBuiltinProject(project: Path, profile: ReconstructionProfile): Path {
+        val provenance = AcpHarnessProvenance(
+            harness = "builtin", implementationId = "builtin-loop-v1", agentExecutionContractVersion = 1,
+            acpProtocolVersion = null, acpSdkVersion = null, configurationSha256 = "b".repeat(64),
+            deprecated = false, model = "fixture-model",
+        )
+        var calls = 0
+        val provider = ModelProvider { _, emit ->
+            val response = if (++calls == 1) ModelResponse("", listOf(ModelToolCall("call-1", "write_text", buildJsonObject {
+                put("root", "project"); put("path", SOURCE_PATH)
+                put("content", "#include \"modules/parse.h\"\n/* fn_0000000000401000 */\nint parse_input(void) { return 17; }\n")
+            })), ModelFinishReason.TOOL_CALLS, ModelUsage(10, 5, false), 1)
+            else ModelResponse("complete", emptyList(), ModelFinishReason.STOP, ModelUsage(10, 5, false), 1)
+            response.toolCalls.forEach { emit(ModelEvent.ToolCall(it)) }
+            if (response.text.isNotEmpty()) emit(ModelEvent.TextDelta(response.text))
+            emit(ModelEvent.Usage(response.usage))
+            emit(ModelEvent.Finished(response.finishReason))
+            response
+        }
+        return createAgentProject(project, profile,
+            BuiltinProductionHarness.create(provider, BuiltinLoopLimits(), listOf("fixture-secret"), provenance), provenance)
     }
 
     @Test
@@ -959,6 +1106,13 @@ class ReconstructionAcpEvidenceArchiveVerifierTest {
         accepted: Boolean,
         profile: ReconstructionProfile = GeneratedCMakeReconstructionProfile.descriptor,
         harness: ArchiveEvidenceHarness = ArchiveEvidenceHarness(accepted),
+    ): Path = createAgentProject(project, profile, harness, harness.factoryProvenance)
+
+    private fun createAgentProject(
+        project: Path,
+        profile: ReconstructionProfile,
+        harness: AgentHarness,
+        provenance: AcpHarnessProvenance,
     ): Path {
         SourceTreeGenerator.generate(
             RecoveredProgramModel(
@@ -975,7 +1129,7 @@ class ReconstructionAcpEvidenceArchiveVerifierTest {
             project,
             reconstructor = BoundedLlmModuleReconstructor(
                 harness,
-                harnessProvenanceDescriptor = harness.factoryProvenance.stableDescriptor,
+                harnessProvenanceDescriptor = provenance.stableDescriptor,
             ),
             profile = profile,
         )

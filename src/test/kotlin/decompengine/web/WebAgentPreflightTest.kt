@@ -1,9 +1,13 @@
 package decompengine.web
 
+import decompengine.builtin.BuiltinLoopLimits
+import decompengine.builtin.provider.ModelCallLimits
 import com.sun.net.httpserver.HttpServer
 import decompengine.jobs.JobStore
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.net.InetSocketAddress
@@ -38,13 +42,21 @@ class WebAgentPreflightTest {
         root.toFile().deleteRecursively()
     }
 
-    private inner class Harness(readiness: WebHarnessReadinessProjector = WebHarnessReadinessProjector(), storage: Path = root) {
+    private inner class Harness(
+        readiness: WebHarnessReadinessProjector = WebHarnessReadinessProjector(),
+        storage: Path = root,
+        selectionSummary: WebAgentRouteSummary? = null,
+    ) {
         val service = WebJobService(JobStore(storage), JobAnalyzer { _, _ -> error("unused") }, JobReconstructor { _, _ -> error("unused") })
             .also { it.initializeExistingStorage(); closeables += it }
         val server: HttpServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         val origin = "http://127.0.0.1:${server.address.port}"
         val access = LocalWebAccess(LocalWebAccessConfiguration(origin, basePath = "/w/"))
-        val preflight = WebAgentPreflight { calls.incrementAndGet(); behavior() }.also { closeables += it }
+        val preflight = WebAgentPreflight(
+            configurationIdentity = { null },
+            routeSummary = { selectionSummary },
+            inspect = { calls.incrementAndGet(); behavior() },
+        ).also { closeables += it }
         val api = WebApiController(access, EmbeddedWebAssets.load(basePath = "/w/"), service,
             WebJobMutationBoundary(access, service), WebStreamResources().also { closeables += it }, harnessReadiness = readiness.also { closeables += AutoCloseable { it.close() } },
             agentPreflight = preflight)
@@ -130,6 +142,30 @@ class WebAgentPreflightTest {
     }
 
     @Test
+    fun `preflight result includes selected route model and limits`() {
+        val h = Harness(selectionSummary = WebAgentRouteSummary(
+            route = "builtin", model = "fixture-model", reasoningEffort = "high",
+            limits = BuiltinLoopLimits(provider = ModelCallLimits(
+                requestTimeout = Duration.ofMinutes(10), streamIdleTimeout = Duration.ofMinutes(10),
+                overallTimeout = Duration.ofMinutes(20),
+            )),
+        ))
+        assertEquals(202, h.post().statusCode())
+        h.awaitStatus("ready")
+        val selection = h.data(h.get()).getValue("selection").jsonObject
+        assertEquals("builtin", selection.getValue("route").jsonPrimitive.content)
+        assertEquals("fixture-model", selection.getValue("model").jsonPrimitive.content)
+        assertEquals("high", selection.getValue("reasoningEffort").jsonPrimitive.content)
+        val limits = selection.getValue("limits").jsonObject
+        assertEquals(2 * 1024 * 1024, limits.getValue("maxContextBytes").jsonPrimitive.int)
+        assertEquals(128_000, limits.getValue("maxOutputTokens").jsonPrimitive.int)
+        assertEquals(600_000L, limits.getValue("requestTimeoutMillis").jsonPrimitive.longOrNull)
+        assertEquals(600_000L, limits.getValue("streamIdleTimeoutMillis").jsonPrimitive.longOrNull)
+        assertEquals(1_200_000L, limits.getValue("overallTimeoutMillis").jsonPrimitive.longOrNull)
+        assertEquals(1, calls.get())
+    }
+
+    @Test
     fun `a failing agent is a fixed code that never discloses exception text or configuration`() {
         val h = Harness()
         behavior = { throw IllegalStateException("token=$secret path=$root") }
@@ -165,8 +201,8 @@ class WebAgentPreflightTest {
         val helper = Files.createFile(root.resolve("sentinel-helper"))
         helper.toFile().setExecutable(true)
         val environments = listOf(
-            // Unreadable ACP configuration: the path and key must not be echoed.
-            mapOf("ACP_CONFIG_FILE" to sentinels[3], "API_KEY" to sentinels[0]),
+            // Unreadable explicitly selected ACP configuration: the path and key must not be echoed.
+            mapOf("ACP_HARNESS" to "acp", "ACP_CONFIG_FILE" to sentinels[3], "API_KEY" to sentinels[0]),
             // A valid legacy selection: support is reported without its endpoint, key or model.
             mapOf("ACP_HARNESS" to "legacy-openai", "BASE_URL" to "https://${sentinels[1]}/v1",
                 "API_KEY" to sentinels[0], "MODEL" to sentinels[2]),

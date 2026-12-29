@@ -41,7 +41,8 @@ internal class VerifiedCandidateAcpContribution(
     val requestSha256: String,
     val promptSha256: String,
     val resultChangesSha256: String,
-    val session: VerifiedAcpAgentSessionFacts,
+    /** ACP sessions are absent for the authenticated built-in provider route. */
+    val session: VerifiedAcpAgentSessionFacts?,
     changes: List<VerifiedCandidateAcpChange>,
     val parentSourceRevisionSha256: String?,
     val resultSourceRevisionSha256: String?,

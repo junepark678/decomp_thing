@@ -304,7 +304,7 @@ class RepairCliPresentationTest {
 
     @Test
     fun `repair usage diagnostics admit secrets before printing complete terminal framing`() {
-        val usage = "usage: llm_bin_patch repair <original-binary> <project-dir> [--reports <directory>] [--max-iterations <count>] [--explore] [--harness acp|legacy-openai]"
+        val usage = "usage: llm_bin_patch repair <original-binary> <project-dir> [--reports <directory>] [--max-iterations <count>] [--explore] [--harness builtin|acp|legacy-openai]"
         val bytes = ByteArrayOutputStream()
         PrintStream(bytes, true, Charsets.UTF_8).use { output ->
             val secret = "SYNTHETIC_REPAIR_KEY"

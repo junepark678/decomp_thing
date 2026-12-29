@@ -7,6 +7,8 @@ import java.util.concurrent.TimeUnit
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import decompengine.acp.AcpHarnessFactory
+import decompengine.acp.AcpHarnessSelection
+import decompengine.acp.BuiltinUsageContext
 import decompengine.acp.AcpHarnessProvenance
 import decompengine.exploration.AutomaticExplorer
 import decompengine.exploration.CandidateInput
@@ -88,9 +90,15 @@ class SourceTreeJobReconstructor(
     private val analyzer: decompengine.project.ProgramModelAnalyzer = GhidraHeadlessProgramModelAnalyzer.bundled(),
 ) : JobReconstructor {
     override fun reconstruct(job: Job, reportsDir: Path) {
+        // Missing or invalid agent settings fail before the job folder gains a progress journal.
+        val selection = selectWebReconstructionHarness(environment)
         BestEffortProgressJournal(reportsDir, "reconstruction", environment.values).use { progress ->
             try {
-                val strategy = selectWebReconstructionStrategy(environment, progress)
+                val strategy = selectWebReconstructionStrategy(
+                    environment, progress,
+                    usageContext = BuiltinUsageContext("web", listOf(reportsDir)),
+                    harnessSelection = selection,
+                )
                 java.nio.file.Files.createDirectories(reportsDir)
                 java.nio.file.Files.writeString(
                     reportsDir.resolve(WEB_RECONSTRUCTION_HARNESS_REPORT),
@@ -122,20 +130,27 @@ internal data class WebReconstructionStrategy(
     val profile: ReconstructionProfile,
 )
 
+/** The agent route of an agent-mode reconstruction; null when the configured mode uses no agent. */
+private fun selectWebReconstructionHarness(environment: Map<String, String>): AcpHarnessSelection? =
+    if ((environment[WEB_RECONSTRUCTION_MODE_ENVIRONMENT] ?: WebReconstructionMode.AGENT.configurationValue) ==
+        WebReconstructionMode.AGENT.configurationValue) AcpHarnessFactory.fromEnvironment(environment) else null
+
 /** Resolves exactly one web reconstruction mode without credential-based fallbacks. */
 internal fun selectWebReconstructionStrategy(
     environment: Map<String, String>,
     progress: AgentWorkflowProgress = AgentWorkflowProgress.NONE,
     profile: ReconstructionProfile = ReconstructionProfiles.default,
+    usageContext: BuiltinUsageContext? = null,
+    harnessSelection: AcpHarnessSelection? = null,
 ): WebReconstructionStrategy {
     val configuredMode = environment[WEB_RECONSTRUCTION_MODE_ENVIRONMENT] ?: WebReconstructionMode.AGENT.configurationValue
     return when (configuredMode) {
         WebReconstructionMode.AGENT.configurationValue -> {
-            val selection = AcpHarnessFactory.fromEnvironment(environment)
+            val selection = harnessSelection ?: AcpHarnessFactory.fromEnvironment(environment)
             WebReconstructionStrategy(
                 WebReconstructionMode.AGENT,
                 BoundedLlmModuleReconstructor(
-                    selection.createHarness(),
+                    selection.createHarness(usageContext),
                     harnessProvenanceDescriptor = selection.provenance.stableDescriptor,
                     progress = progress,
                 ),
@@ -168,6 +183,8 @@ internal fun renderWebReconstructionHarnessSelection(strategy: WebReconstruction
             put("harness", provenance.harness)
             put("implementationId", provenance.implementationId)
             put("agentExecutionContractVersion", provenance.agentExecutionContractVersion)
+            put("model", provenance.model?.let(::JsonPrimitive) ?: JsonNull)
+            put("reasoningEffort", provenance.reasoningEffort?.let(::JsonPrimitive) ?: JsonNull)
             put(
                 "acpProtocolVersion",
                 provenance.acpProtocolVersion?.let(::JsonPrimitive) ?: JsonNull,
@@ -318,6 +335,8 @@ class UploadServer(
     private val harnessReadiness = WebHarnessReadinessProjector()
     private val agentPreflight = WebAgentPreflight(configurationIdentity = {
         (authenticationInspector as? WebObservedAuthenticationInspector)?.configurationIdentity()
+    }, routeSummary = {
+        (authenticationInspector as? WebObservedAuthenticationInspector)?.routeSummary()
     }) { cancellation ->
         check(withActiveRequest {
             authenticationInspector(decompengine.agent.AgentCancellation {

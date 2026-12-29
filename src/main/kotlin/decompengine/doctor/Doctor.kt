@@ -107,6 +107,9 @@ class Doctor(
     ): DoctorReport {
         requireDoctorActive()
         val diagnostic = DoctorDiagnostics(sensitiveValues)
+        val harnessSelection = if (options.toolsOnly) null else runCatching {
+            AcpHarnessFactory.fromEnvironment(withHarnessOverride(options.harnessOverride))
+        }.onFailure { requireDoctorActive(it) }
         hostSafetyLimits.requireAllows(profile.budgets)
         val diagnostics = ReconstructionAdapters.resolve(profile).diagnostics.prepare(profile)
         val hostProbeLimits = CommandProbeLimits()
@@ -142,7 +145,7 @@ class Doctor(
         checks += capabilityChecks
         requireDoctorActive()
         checks += bubblewrapCheck().withToolsOnlyKind(DoctorToolKind.BUBBLEWRAP)
-        checks += outputCheck(options.outputDir).withToolsOnlyKind(DoctorToolKind.OUTPUT)
+        checks += outputCheck(options.outputDir, harnessSelection?.isFailure != true).withToolsOnlyKind(DoctorToolKind.OUTPUT)
         checks += DoctorCheck("reconstruction profile", true, "Selected ${profile.id}; sha256=${profile.sha256}")
             .withToolsOnlyKind(DoctorToolKind.PROFILE)
         checks += DoctorCheck("diagnostic limits", true,
@@ -154,16 +157,14 @@ class Doctor(
                 else "Injected command callbacks receive cooperative before/after checks only.")
             .withToolsOnlyKind(DoctorToolKind.LIMITS)
         if (!options.toolsOnly) {
-            val harnessSelection = runCatching {
-                AcpHarnessFactory.fromEnvironment(withHarnessOverride(options.harnessOverride))
-            }.onFailure { requireDoctorActive(it) }
+            val selection = checkNotNull(harnessSelection)
             checks += agentHarnessChecks(
-                harnessSelection,
+                selection,
                 options.workflowOverride ?: AcpPreflightWorkflow.ALL,
                 options.showAuthMethods,
                 diagnostic,
             )
-            if (harnessSelection.getOrNull()?.kind == AcpHarnessKind.LEGACY_OPENAI && !options.showAuthMethods) {
+            if (selection.getOrNull()?.kind == AcpHarnessKind.LEGACY_OPENAI && !options.showAuthMethods) {
                 checks += llmChecks(diagnostic)
             }
         }
@@ -209,6 +210,26 @@ class Doctor(
     ): List<DoctorCheck> = selection.fold(
         onSuccess = { resolved ->
             when (resolved.kind) {
+                AcpHarnessKind.BUILTIN -> {
+                    val limits = checkNotNull(resolved.builtinLimits)
+                    val reasoning = resolved.reasoningEffort?.let { "; reasoning effort=$it" }.orEmpty()
+                    val usage = resolved.usageLabel?.let { "; usage recording enabled for $it" }
+                        ?: "; usage recording disabled"
+                    val route = DoctorCheck(
+                        "agent harness",
+                        true,
+                        "Selected builtin model ${resolved.model}$reasoning; context=${limits.maxContextBytes} bytes, " +
+                            "tool result=${limits.maxToolResultBytes} bytes, input=${limits.maxInputTokens} tokens, " +
+                            "output=${limits.maxOutputTokens} tokens, request timeout=${limits.provider.requestTimeout.toMillis()} ms, " +
+                            "stream idle=${limits.provider.streamIdleTimeout.toMillis()} ms, " +
+                            "overall timeout=${limits.provider.overallTimeout.toMillis()} ms$usage.",
+                    )
+                    val noRequest = DoctorCheck("model preflight", true, "Configuration is valid; no model request was sent.")
+                    if (showAuthMethods) listOf(route, noRequest, DoctorCheck(
+                        "ACP authentication methods", false,
+                        "--auth-methods requires the ACP harness; no login attempted.",
+                    )) else listOf(route, noRequest)
+                }
                 AcpHarnessKind.ACP -> {
                     val selectionCheck = DoctorCheck(
                         "ACP harness",
@@ -252,7 +273,7 @@ class Doctor(
                     DoctorCheck(
                         "ACP harness",
                         true,
-                        "Selected ${resolved.provenance.stableDescriptor}; migrate to the default ACP harness.",
+                        "Selected ${resolved.provenance.stableDescriptor}; select builtin for the default route.",
                     ),
                 )
             }
@@ -261,9 +282,9 @@ class Doctor(
             requireDoctorActive(failure)
             listOf(
                 DoctorCheck(
-                    "ACP harness",
+                    "agent harness",
                     false,
-                    "ACP is the default agent harness and its provisioning is invalid: ${failure.message.orEmpty()}",
+                    "Agent harness configuration is invalid: ${failure.message.orEmpty()}",
                 ),
             )
         },
@@ -327,9 +348,16 @@ class Doctor(
         }
     }
 
-    private fun outputCheck(output: Path): DoctorCheck {
+    /** Refused agent settings must not have a workspace effect, so [mayWrite] is false and nothing is created. */
+    private fun outputCheck(output: Path, mayWrite: Boolean): DoctorCheck {
         requireDoctorActive()
         val normalized = output.toAbsolutePath().normalize()
+        if (!mayWrite) {
+            val usable = normalized.isDirectory() && Files.isWritable(normalized)
+            return DoctorCheck("output directory", usable,
+                if (usable) "writable at ${normalized.pathString}"
+                else "Not created at ${normalized.pathString} because the agent settings were refused; fix them and run doctor again.")
+        }
         return try {
             normalized.createDirectories()
             require(normalized.isDirectory()) { "path is not a directory" }

@@ -189,8 +189,8 @@ class BuiltinTerminalToolsTest {
             BuiltinProcessToolSession(workspace, fixture.open(control)).also { tools = it }
         })
         val receipt = harness.executeReceipt(fixture.request) {}
-        assertEquals(BuiltinStop.VALIDATION_REQUIRED, assertIs<BuiltinLoopEvidence>(receipt.providerEvidence).stop)
-        assertEquals(AgentStopReason.COMPLETED, receipt.requireResult().stopReason)
+        assertEquals(BuiltinStop.NO_CHANGE, assertIs<BuiltinLoopEvidence>(receipt.providerEvidence).stop)
+        assertEquals(AgentStopReason.NO_CHANGES, receipt.requireResult().stopReason)
         assertTrue(requireNotNull(tools).terminalAudit().any { it.reason == AcpTerminalAuditReason.RELEASED })
     }
 

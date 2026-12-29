@@ -5,6 +5,7 @@
   "data": {
     "status": "idle",
     "inspectionId": null,
-    "reasonCode": null
+    "reasonCode": null,
+    "selection": null
   }
 }

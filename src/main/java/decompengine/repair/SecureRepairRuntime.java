@@ -2,6 +2,7 @@ package decompengine.repair;
 
 import decompengine.acp.AcpHarnessFactory;
 import decompengine.acp.AcpHarnessSelection;
+import decompengine.acp.BuiltinUsageContext;
 import decompengine.agent.AgentHarness;
 
 import java.nio.file.Path;
@@ -68,7 +69,10 @@ public final class SecureRepairRuntime {
         AcpHarnessSelection harnessSelection = AcpHarnessFactory.INSTANCE.fromEnvironment(
             effectiveEnvironment
         );
-        AgentHarness harness = harnessSelection.createHarness();
+        BuiltinUsageContext usageContext = configuration.getUsageWorkflow() == null
+            ? null
+            : new BuiltinUsageContext(configuration.getUsageWorkflow(), configuration.getUsageProtectedRoots());
+        AgentHarness harness = harnessSelection.createRepairHarness(usageContext);
         RepairHistory history = new RepairHistory(
             configuration.getHistoryPath(),
             configuration.getResourceBudget().getMaximumProjectionBytes()

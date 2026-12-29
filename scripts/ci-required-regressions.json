@@ -4,7 +4,7 @@
   "partition": "core",
   "classes": {
     "decompengine.mvp.MvpTenCaseWorkflowTest": 3,
-    "decompengine.acp.AcpHarnessFactoryTest": 16,
+    "decompengine.acp.AcpHarnessFactoryTest": 21,
     "decompengine.git.GitReadsTest": 21,
     "decompengine.git.ManagedGitRepositoriesTest": 31,
     "decompengine.web.DurableWebWorkflowTest": 20,
@@ -12,7 +12,7 @@
     "decompengine.web.UploadServerTest": 72,
     "decompengine.web.WebAdmissionBoundsTest": 2,
     "decompengine.web.WebAgentPreflightLifecycleTest": 3,
-    "decompengine.web.WebAgentPreflightTest": 8,
+    "decompengine.web.WebAgentPreflightTest": 9,
     "decompengine.web.WebArchiveEvidenceTest": 3,
     "decompengine.web.WebBoundedReadsHttpTest": 3,
     "decompengine.web.WebCancellationControllerTest": 11,

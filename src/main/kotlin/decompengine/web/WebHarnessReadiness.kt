@@ -49,7 +49,7 @@ internal data class WebPrerequisite(val available: Boolean, val reasonCode: Stri
         val HARNESS_UNSUPPORTED = WebPrerequisite(false, "HARNESS_UNSUPPORTED", "The configured harness selection is not supported.")
         val HARNESS_MISSING = WebPrerequisite(false, "HARNESS_NOT_CONFIGURED", "No agent harness is configured.")
         val HARNESS_INVALID = WebPrerequisite(false, "HARNESS_CONFIGURATION_INVALID", "The agent harness configuration is invalid.")
-        val AGENT_FAILED = WebPrerequisite(false, WebAgentPreflight.REASON_FAILED, "The last operator inspection could not start the configured agent.")
+        val AGENT_FAILED = WebPrerequisite(false, WebAgentPreflight.REASON_FAILED, "The last operator inspection did not accept the configured agent.")
 
         private val refusals = listOf(UNKNOWN, EXPLORATION_OWNERSHIP, MODULE_COMPILATION, REPAIR_VALIDATOR,
             SANDBOX_UNCHECKED, SANDBOX_MISSING, SANDBOX_FAILED, SANDBOX_TIMEOUT, GHIDRA_MISSING,
@@ -141,12 +141,12 @@ internal data class WebHarnessReadiness(
     fun withAgentInspection(status: String?): WebHarnessReadiness = when {
         state != "supported" -> this
         status == "failed" -> failedInspection()
-        status == "ready" -> copy(message = "An agent harness and sandbox helpers are available; the last operator inspection started the configured agent.")
-        else -> copy(message = "An agent harness and sandbox helpers are available. The agent has not been started by an operator inspection, so its readiness is unproven.")
+        status == "ready" -> copy(message = "An agent harness and sandbox helpers are available; the last operator inspection accepted the configured agent.")
+        else -> copy(message = "An agent harness and sandbox helpers are available. The agent has not been checked by an operator inspection, so its readiness is unproven.")
     }
 
     private fun failedInspection() = WebHarnessReadiness("unavailable", WebAgentPreflight.REASON_FAILED,
-        "The last operator inspection could not start the configured agent. Inspect the agent configuration and retry.",
+        "The last operator inspection did not accept the configured agent. Inspect the agent configuration and retry.",
         prerequisites = prerequisites?.copy(agent = WebPrerequisite.AGENT_FAILED))
 }
 
@@ -383,11 +383,15 @@ internal class WebHarnessReadinessProjector(
                 else -> WebPrerequisite.AVAILABLE
             }, ghidra, repairValidator)
             val selected = environment["ACP_HARNESS"]
-            if (selected != null && selected != "acp" && selected != "legacy-openai") {
+            if (selected != null && selected !in setOf("builtin", "acp", "legacy-openai")) {
                 return WebHarnessReadiness("unsupported", "HARNESS_UNSUPPORTED", "The configured harness selection is not supported.",
                     prerequisites = facts(WebPrerequisite.HARNESS_UNSUPPORTED, null))
             }
-            if ((selected == null || selected == "acp") && environment["ACP_CONFIG_FILE"].isNullOrBlank()) {
+            if (selected == "acp" && environment["ACP_CONFIG_FILE"].isNullOrBlank()) {
+                return WebHarnessReadiness("unavailable", "HARNESS_NOT_CONFIGURED", "No agent harness is configured.",
+                    prerequisites = facts(WebPrerequisite.HARNESS_MISSING, null))
+            }
+            if (selected == null && listOf("BASE_URL", "API_KEY_FILE", "MODEL").none(environment::containsKey)) {
                 return WebHarnessReadiness("unavailable", "HARNESS_NOT_CONFIGURED", "No agent harness is configured.",
                     prerequisites = facts(WebPrerequisite.HARNESS_MISSING, null))
             }
@@ -443,7 +447,11 @@ internal class WebHarnessReadinessProjector(
 
         /** Stable public identity of the configured agent selection; never a path or configuration value. */
         fun agentHarnessCapabilityId(environment: Map<String, String> = System.getenv()): String =
-            if (environment["ACP_HARNESS"] == "legacy-openai") "agent-legacy-openai" else "agent-acp"
+            when (environment["ACP_HARNESS"]) {
+                "acp" -> "agent-acp"
+                "legacy-openai" -> "agent-legacy-openai"
+                else -> "agent-builtin"
+            }
 
         // Presence only: the analysis run re-verifies the bundle, and launching it here would not be bounded.
         private fun bundledGhidraPresent(): Boolean = try {

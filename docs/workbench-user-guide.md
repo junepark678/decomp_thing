@@ -36,8 +36,8 @@ no Node and no credentials.
   availability failure of the application, not a `GHIDRA_HOME` you should set.
 - **Exploration** runs the uploaded binary in the mandatory bubblewrap sandbox and needs angr. Set `ANGR_PYTHON` if angr
   is not importable by the default Python.
-- **Agent reconstruction** needs a provisioned ACP agent (`ACP_CONFIG_FILE`; see the README). Evidence-only
-  reconstruction needs no agent.
+- **Agent reconstruction** needs a configured model route: `BASE_URL`, `MODEL` and `API_KEY_FILE` for the default
+  built-in route (see the README). Evidence-only reconstruction needs no agent.
 
 `doctor` checks this toolchain; see [Checking readiness](#checking-readiness).
 
@@ -105,7 +105,8 @@ endianness, OS ABI, object type, machine, entry point, header counts) and **noth
 
 - **Start automatic exploration** runs the binary in the sandbox to generate validation inputs. It needs angr. On a host
   without angr, the attempt ends `FAILED`.
-- **Generate source tree** runs archival reconstruction. By default it uses the configured ACP agent. To use the
+- **Generate source tree** runs archival reconstruction. By default it uses the built-in model route selected by
+  `BASE_URL`, `MODEL`, and the private `API_KEY_FILE`. Set `ACP_HARNESS=acp` to use the explicit ACP route. To use the
   evidence-only policy instead, start the launcher with `WEB_RECONSTRUCTION_MODE=evidence-only` in its environment.
   There is no fallback: a missing agent never silently switches to evidence-only.
 

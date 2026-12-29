@@ -60,7 +60,7 @@ ACP captured-filesystem cases also passed in the combined selection (102 total, 
 
 The v6 hosted lane must pass independently. #75 and #77 remain open: durable source-blob/archive
 rehydration, repair-history transcript references, compile/full retained-regression acceptance,
-publication/rollback lineage, factory selection and comparative ACP qualification are still required.
+publication/rollback lineage and comparative ACP qualification are still required.
 The caller currently obtains candidate bytes from trusted workflow storage or the prior captured
 execution; the adapter does not recover missing source from hashes or redacted transcript text.
 

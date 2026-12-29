@@ -233,7 +233,7 @@ class BuiltinCapturedContextToolsTest {
         val execution = CapturedRepairStagingAuthority.executeReceipt(BuiltinCapturedRepairHarness(provider), files,
             setOf("src/a.c", "write-only.c"), RepairResourceBudget(), { root -> request(listOf(AgentContextInput("trace", "diagnostics")), root) }) {}
         val evidence = assertIs<BuiltinCapturedExecutionEvidence>(execution.receipt.providerEvidence)
-        assertEquals(BuiltinStop.VALIDATION_REQUIRED, evidence.loop.stop)
+        assertEquals(BuiltinStop.NO_CHANGE, evidence.loop.stop)
         assertEquals(listOf("list_directory", "read_evidence"), evidence.contextAudit.map { it.tool })
         assertTrue(evidence.candidateChanges.isEmpty())
     }
@@ -259,7 +259,7 @@ class BuiltinCapturedContextToolsTest {
         val execution = CapturedRepairStagingAuthority.executeReceipt(BuiltinCapturedRepairHarness(provider,
             journalConfiguration = configuration, secrets = listOf(secret)), files, setOf("src/a.c", "write-only.c"),
             RepairResourceBudget(), { root -> request(listOf(AgentContextInput("trace", body)), root) }) {}
-        assertEquals(BuiltinStop.VALIDATION_REQUIRED, assertIs<BuiltinCapturedExecutionEvidence>(execution.receipt.providerEvidence).loop.stop)
+        assertEquals(BuiltinStop.NO_CHANGE, assertIs<BuiltinCapturedExecutionEvidence>(execution.receipt.providerEvidence).loop.stop)
         assertEquals(listOf(0, 4096), pages.map { it.getValue("offset").jsonPrimitive.int })
         assertEquals(4096, pages[0].getValue("nextOffset").jsonPrimitive.int)
         val first = pages[0].getValue("text").jsonPrimitive.content
@@ -327,7 +327,7 @@ class BuiltinCapturedContextToolsTest {
         val files = mapOf("src/a.c" to "a".toByteArray(), "src/b.c" to "b".toByteArray(), "write-only.c" to "private".toByteArray())
         val execution = CapturedRepairStagingAuthority.executeReceipt(BuiltinCapturedRepairHarness(provider, secrets = listOf(secret)),
             files, setOf("src/a.c", "write-only.c"), RepairResourceBudget(), { root -> request(listOf(AgentContextInput("trace", body)), root) }) {}
-        assertEquals(BuiltinStop.VALIDATION_REQUIRED, assertIs<BuiltinCapturedExecutionEvidence>(execution.receipt.providerEvidence).loop.stop)
+        assertEquals(BuiltinStop.NO_CHANGE, assertIs<BuiltinCapturedExecutionEvidence>(execution.receipt.providerEvidence).loop.stop)
         val read = assertNotNull(page)
         assertEquals("*".repeat(4096), read.getValue("text").jsonPrimitive.content)
         assertEquals(16 * 1024 * 1024 + 4096, read.getValue("nextOffset").jsonPrimitive.int)

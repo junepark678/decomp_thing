@@ -2151,6 +2151,8 @@ tasks.withType<Test>().configureEach {
     doFirst {
         val testTask = this as Test
         testTask.systemProperty("decompengine.test.repositoryRoot", testRepositoryRoot)
+        // Usage accounting writes to the user's state folder by default. No test may write there.
+        testTask.environment("XDG_STATE_HOME", File(testTask.temporaryDir, "state").absolutePath)
         if (!testTask.systemProperties.containsKey("java.io.tmpdir")) {
             val root = createTestTemporaryRoot(repositoryTemporaryParent.get().asFile.toPath()).toFile()
             testTask.systemProperty("java.io.tmpdir", root.absolutePath)

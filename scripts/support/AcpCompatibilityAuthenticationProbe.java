@@ -89,7 +89,7 @@ public final class AcpCompatibilityAuthenticationProbe {
         AgentExecutionReceipt receipt = null;
         try {
             selection = AcpHarnessFactory.INSTANCE.fromEnvironment(
-                Map.of("ACP_CONFIG_FILE", config.toString())
+                Map.of("ACP_HARNESS", "acp", "ACP_CONFIG_FILE", config.toString())
             );
             requireExpectedSelection(selection, executableManifestSha256);
 

@@ -37,9 +37,10 @@ checks every digest and binding before using it and again before accepting a can
 
 ## First-class ACP contract
 
-ACP is the default production transport for every model-driven reconstruction and repair operation. An omitted harness
-selection means ACP. Missing, malformed, unauthenticated, or unsupported ACP provisioning fails before a model-driven
-operation starts. Unknown harness names never fall back to another transport.
+The built-in model route is the default for model-driven reconstruction and repair. It requires `BASE_URL`, `MODEL`,
+and a private `API_KEY_FILE`; `REASONING_EFFORT` is optional. `ACP_HARNESS=acp` explicitly selects the ACP production
+transport and its strict provisioning. Missing, malformed, unauthenticated, or unsupported configuration fails before
+a model-driven operation starts. Unknown harness names never fall back to another route.
 
 The legacy OpenAI-compatible HTTP adapter is a deprecated compatibility mode. It requires an explicit
 `legacy-openai` selection, must pass the same workflow acceptance contract, and cannot claim ACP provenance. Evidence-

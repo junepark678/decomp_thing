@@ -25,6 +25,7 @@ class AcpOperatorSurfaceContractTest {
         ))
 
         val selection = AcpHarnessFactory.fromEnvironment(mapOf(
+            "ACP_HARNESS" to "acp",
             "ACP_CONFIG_FILE" to privateConfig.toString(),
         ))
         val configuration = assertNotNull(selection.configuration)
@@ -68,10 +69,12 @@ class AcpOperatorSurfaceContractTest {
             PosixFilePermission.OWNER_WRITE,
         ))
         val firstSecret = AcpHarnessFactory.fromEnvironment(mapOf(
+            "ACP_HARNESS" to "acp",
             "ACP_CONFIG_FILE" to secretConfig.toString(),
             "ACP_AGENT_SECRET" to "operator-secret-one",
         ))
         val secondSecret = AcpHarnessFactory.fromEnvironment(mapOf(
+            "ACP_HARNESS" to "acp",
             "ACP_CONFIG_FILE" to secretConfig.toString(),
             "ACP_AGENT_SECRET" to "operator-secret-two",
         ))
@@ -96,6 +99,7 @@ class AcpOperatorSurfaceContractTest {
         val legacy = compose.substringAfter("  llm-bin-patch-legacy:")
             .substringBefore("\n  binary-runner:")
 
+        assertTrue(standardEnvironment.contains("\nACP_HARNESS=acp\n"))
         assertTrue(standardEnvironment.contains("ACP_CONFIG_FILE="))
         assertTrue(standardEnvironment.contains("ACP_AGENT_RUNTIME_ROOT="))
         assertTrue(standardEnvironment.contains("ACP_SYSTEMD_USER_RUNTIME="))
@@ -123,7 +127,7 @@ class AcpOperatorSurfaceContractTest {
         assertFalse(acp.contains("BASE_URL"))
         assertFalse(acp.contains("API_KEY"))
         assertFalse(acp.contains("MODEL"))
-        assertFalse(acp.contains("ACP_HARNESS"))
+        assertTrue(acp.contains("ACP_HARNESS: acp\n"))
         assertFalse(acp.contains("ACP_AGENT_SECRET"))
         assertFalse(acp.contains("env_file"))
         assertFalse(acp.contains("privileged:"))

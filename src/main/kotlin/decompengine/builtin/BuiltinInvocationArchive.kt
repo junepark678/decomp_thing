@@ -180,7 +180,7 @@ internal fun verifyBuiltinInvocationArchive(bytes: ByteArray, identity: BuiltinI
     check(inspection.complete)
     inspection.records.filter { it["kind"] == JsonPrimitive(BuiltinJournalKind.CHECKPOINT.name) }.forEach { record ->
         record.getValue("payload").jsonObject["resumeState"]?.jsonObject?.get("toolAudit")?.let {
-            verifyBuiltinArchiveAudit(it, limits.maximumRecords)
+            verifyBuiltinCapturedAudit(it, limits.maximumRecords)
         }
     }
     val receipt = root.getValue("receipt").jsonObject
@@ -237,7 +237,7 @@ internal fun verifyBuiltinInvocationArchive(bytes: ByteArray, identity: BuiltinI
     check(terminal["state"] == JsonPrimitive(BuiltinLoopState.TERMINATED.name))
     check(terminal["candidateChanges"] == changes)
     check(terminal["toolAudit"] == receipt["toolAudit"])
-    verifyBuiltinArchiveAudit(receipt.getValue("toolAudit"), limits.maximumRecords)
+    verifyBuiltinCapturedAudit(receipt.getValue("toolAudit"), limits.maximumRecords)
     check(terminal["resultChangesSha256"] == JsonPrimitive(resultDigest))
     val usage = terminal.getValue("usage").jsonObject
     listOf("modelCalls", "toolCalls", "inputTokens", "outputTokens").forEach { key ->
@@ -245,7 +245,9 @@ internal fun verifyBuiltinInvocationArchive(bytes: ByteArray, identity: BuiltinI
     }
     check(receipt.getValue("estimated").jsonPrimitive.boolean == usage.getValue("estimated").jsonPrimitive.boolean)
     if (outcome.startsWith("failed-")) check(resultDigest == agentFileChangeSetSha256(emptyList()))
-    val candidateComplete = inspection.complete && !inspection.indeterminate && cleanup && expectedStop == AgentStopReason.COMPLETED
+    if (stop == BuiltinStop.NO_CHANGE) check(changes.isEmpty() && resultDigest == agentFileChangeSetSha256(emptyList()))
+    val candidateComplete = inspection.complete && !inspection.indeterminate && cleanup &&
+        expectedStop in setOf(AgentStopReason.COMPLETED, AgentStopReason.NO_CHANGES)
     verifyBuiltinArchiveActions(inspection.records, receipt, candidateComplete)
     VerifiedBuiltinInvocationArchive(identity.binding.requestSha256, identity.promptSha256, resultDigest, outcome,
         candidateComplete,
@@ -311,7 +313,11 @@ private fun verifyBuiltinArchiveActions(records: List<JsonObject>, receipt: Json
         check(receipt["modelCalls"] == JsonPrimitive(modelCalls) && receipt["toolCalls"] == JsonPrimitive(policyCalls))
         check(receipt["inputTokens"] == JsonPrimitive(inputTokens) && receipt["outputTokens"] == JsonPrimitive(outputTokens))
         check(finish == "STOP" && activeTool == null)
-        check(validation == if (receipt["stop"] == JsonPrimitive(BuiltinStop.VALIDATION_REQUIRED.name)) "REQUIRED" else "VALIDATED")
+        when (receipt["stop"]?.jsonPrimitive?.content) {
+            BuiltinStop.VALIDATION_REQUIRED.name -> check(validation == "REQUIRED")
+            BuiltinStop.NO_CHANGE.name -> check(validation in setOf("REQUIRED", "VALIDATED"))
+            else -> check(validation == "VALIDATED")
+        }
     }
 }
 
@@ -357,7 +363,7 @@ private fun validateBuiltinArchivedArguments(schema: JsonObject, value: JsonElem
     }
 }
 
-private fun verifyBuiltinArchiveAudit(value: JsonElement, maximumRecords: Int) {
+internal fun verifyBuiltinCapturedAudit(value: JsonElement, maximumRecords: Int = 4_096) {
     if (value == JsonNull) return
     val audit = value.jsonObject
     check(audit.keys == setOf("filesystem", "restoration", "context"))

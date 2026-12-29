@@ -1,8 +1,8 @@
 # Built-in model provider contract v1
 
-The optional C-series implementation starts at `decompengine.builtin.provider.ModelProvider`.
-It is separate from the deprecated one-shot repair adapter. ACP remains the production factory
-default; this component does not yet select or implement a built-in workflow harness.
+The built-in route uses `decompengine.builtin.provider.ModelProvider` through the shared harness factory. It is
+separate from the deprecated one-shot repair adapter. The selected route binds its HTTPS base URL, model, and
+optional reasoning effort into a private runtime configuration and a non-secret provenance descriptor.
 
 `ModelRequest` snapshots messages, registered tool definitions, call limits and cancellation.
 It carries no provider URL, model configuration or authorization header. Messages can contain
@@ -32,6 +32,9 @@ separate deadlines. Cancellation is polled during headers, streamed body reads a
 The publisher uses bounded demand and storage; raw response bytes and individual SSE events have
 separate ceilings. Streams and the HTTP client close on every terminal path. There is no model
 subprocess or filesystem capability in this adapter.
+
+The production factory configures 10 minutes per request, 10 minutes between stream events, 20 minutes
+overall, and up to 128,000 output tokens for the built-in route. The workflow's own limits may be stricter.
 
 Only explicit HTTP 408, 429, 500, 502, 503 and 504 responses can be retried, with bounded exponential
 jitter, a fixed retry count, and the original overall deadline. Retry-After seconds or HTTP dates

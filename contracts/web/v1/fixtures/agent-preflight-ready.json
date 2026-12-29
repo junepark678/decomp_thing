@@ -5,6 +5,25 @@
   "data": {
     "status": "ready",
     "inspectionId": "inspection_fixture",
-    "reasonCode": null
+    "reasonCode": null,
+    "selection": {
+      "route": "builtin",
+      "model": "fixture-model",
+      "reasoningEffort": "low",
+      "usageRecordingEnabled": true,
+      "usageUserLabel": "fixture-user",
+      "limits": {
+        "maxContextBytes": 2097152,
+        "maxToolResultBytes": 262144,
+        "maxInputTokens": 1000000,
+        "maxOutputTokens": 128000,
+        "requestTimeoutMillis": 600000,
+        "streamIdleTimeoutMillis": 600000,
+        "overallTimeoutMillis": 1200000,
+        "maxRequestBytes": 2097152,
+        "maxResponseBytes": 4194304,
+        "maxProviderToolCalls": 32
+      }
+    }
   }
 }

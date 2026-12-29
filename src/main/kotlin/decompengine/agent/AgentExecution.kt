@@ -537,6 +537,9 @@ fun interface AgentHarness {
     }
 
     fun implementationIdentifier(): String? = null
+
+    /** Limits for requests whose workflow sets none, so one route's needs never relax another route's limits. */
+    fun defaultLimits(): AgentExecutionLimits = AgentExecutionLimits()
 }
 
 fun AgentHarness.execute(request: AgentExecutionRequest): AgentExecutionResult = execute(request) { }

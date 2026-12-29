@@ -11,30 +11,52 @@ import java.util.concurrent.atomic.AtomicReference
 /** Retain the harness's unresolved-cleanup guard across repeated operator inspections. */
 internal fun defaultWebAuthenticationInspector(
     selectHarness: (() -> AcpAgentHarness)? = null,
+    environment: Map<String, String> = System.getenv(),
 ): WebObservedAuthenticationInspector {
     val identity = AtomicReference<String?>()
-    val select = selectHarness ?: {
-        val selection = AcpHarnessFactory.fromEnvironment(System.getenv())
-        identity.set(selection.provenance.stableDescriptor)
-        require(selection.kind == AcpHarnessKind.ACP) { "authentication inspection requires ACP" }
-        val harness = selection.createHarness() as AcpAgentHarness
-        harness
+    val summary = AtomicReference<WebAgentRouteSummary?>()
+    val selectInspection: () -> (AgentCancellation) -> AcpAuthenticationInventory = if (selectHarness != null) {
+        { ->
+            val harness = selectHarness.invoke()
+            val inspect: (AgentCancellation) -> AcpAuthenticationInventory = { cancellation ->
+                harness.preflight(AcpPreflightWorkflow.WEB, cancellation).authentication
+            }
+            inspect
+        }
+    } else {
+        { ->
+            val selection = AcpHarnessFactory.fromEnvironment(environment)
+            identity.set(selection.provenance.stableDescriptor)
+            summary.set(WebAgentRouteSummary.from(selection))
+            if (selection.kind == AcpHarnessKind.BUILTIN) {
+                { _: AgentCancellation -> AcpAuthenticationInventory.empty() }
+            } else {
+                require(selection.kind == AcpHarnessKind.ACP) { "selected route does not support authentication inspection" }
+                val harness = selection.createHarness() as AcpAgentHarness
+                val inspect: (AgentCancellation) -> AcpAuthenticationInventory = { cancellation ->
+                    harness.preflight(AcpPreflightWorkflow.WEB, cancellation).authentication
+                }
+                inspect
+            }
+        }
     }
-    return WebObservedAuthenticationInspector(select, identity::get)
+    return WebObservedAuthenticationInspector(selectInspection, identity::get, summary::get)
 }
 
 /** Reading the identity does not select, construct or start a harness. */
 internal class WebObservedAuthenticationInspector(
-    selectHarness: () -> AcpAgentHarness,
+    selectInspection: () -> (AgentCancellation) -> AcpAuthenticationInventory,
     private val selectedIdentity: () -> String?,
+    private val selectedSummary: () -> WebAgentRouteSummary? = { null },
 ) : (AgentCancellation) -> AcpAuthenticationInventory {
     // Cache failures as values: lazy alone retries a throwing initializer on every click.
-    val harness by lazy {
-        try { Result.success(selectHarness()) }
+    private val inspection by lazy {
+        try { Result.success(selectInspection()) }
         catch (failure: Exception) { Result.failure(failure) }
     }
     override fun invoke(cancellation: AgentCancellation): AcpAuthenticationInventory =
-        harness.getOrThrow().preflight(AcpPreflightWorkflow.WEB, cancellation).authentication
+        inspection.getOrThrow().invoke(cancellation)
 
     fun configurationIdentity(): String? = selectedIdentity()
+    fun routeSummary(): WebAgentRouteSummary? = selectedSummary()
 }
