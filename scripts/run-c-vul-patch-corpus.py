@@ -315,8 +315,9 @@ def main(argv=None):
             if not resuming:
                 partial = copied_dir / f"binary_{number}.tmp"
                 partial.unlink(missing_ok=True)
-                partial.write_bytes(src.read_bytes()); partial.chmod(0o600); os.replace(partial, dest)
-            if not dest.is_file(): parser.error("private input copy is damaged")
+                partial.write_bytes(src.read_bytes()); partial.chmod(0o700); os.replace(partial, dest)
+            # The application runs the original in its sandbox, so the copy must stay executable.
+            if not dest.is_file() or not os.access(dest, os.X_OK): parser.error("private input copy is damaged")
             inputs[number] = sha256(dest)
             if sha256(src) != inputs[number]: parser.error("an input differs from the copy this report uses")
     state_home = (output / ".state").resolve(); state_home.mkdir(mode=0o700, exist_ok=True)

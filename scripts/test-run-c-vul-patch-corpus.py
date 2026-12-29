@@ -31,6 +31,7 @@ def main():
         cli.write_text('''#!/usr/bin/env python3
 import hashlib,json,os,pathlib,signal,subprocess,sys,time
 a=sys.argv; case=a[a.index('--case')+1]; output=pathlib.Path(a[a.index('--output')+1]); inp=pathlib.Path(a[2]); run=os.environ['API_RUN_ID']
+if not os.access(inp,os.X_OK): sys.exit(126)
 state=pathlib.Path(os.environ['XDG_STATE_HOME'])/'llm_bin_patch'/'usage.jsonl'; state.parent.mkdir(parents=True,exist_ok=True)
 with state.open('a') as f: f.write(json.dumps({'runId':run,'workflow':'patch','inputTokens':3,'outputTokens':4,'estimated':False})+'\\n')
 marker=pathlib.Path(os.environ['MARKER']); pidfile=pathlib.Path(os.environ['PIDFILE'])

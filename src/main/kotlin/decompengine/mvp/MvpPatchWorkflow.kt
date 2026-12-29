@@ -44,6 +44,7 @@ import java.util.Collections
 import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteIfExists
 import kotlin.io.path.exists
+import kotlin.io.path.isExecutable
 import kotlin.io.path.isRegularFile
 import kotlin.io.path.pathString
 import kotlin.io.path.readBytes
@@ -110,6 +111,7 @@ class MvpPatchWorkflow(
                 evidence.startPhase(phase)
                 it.phase(phase)
                 requireElf64(input)
+                if (!input.isExecutable()) throw MvpPatchException("input ELF is not executable, so its behavior cannot be observed")
                 it.command(listOf("readelf", "-h", "-s", input.pathString), work, "ELF metadata")
                 val original = it.binary(binaryExecution, input, input.parent, "observe original", arguments = vulnerabilityCase.arguments)
                 evidence.isolation = original.isolation.requireSecure().toString()
