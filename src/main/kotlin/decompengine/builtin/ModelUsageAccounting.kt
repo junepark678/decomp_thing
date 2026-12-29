@@ -80,12 +80,15 @@ private class ModelUsageAccountingProvider(
         } catch (failure: Throwable) {
             val kind = (failure as? ModelProviderException)?.kind
             val outcome = when (kind) {
+                ModelFailureKind.REFUSAL -> "refused"
                 ModelFailureKind.CANCELLED -> "cancelled"
                 ModelFailureKind.TIMEOUT -> "timed_out"
                 else -> "failed"
             }
-            appendIgnoringFailure(Attempt(current, outcome, kind?.name?.lowercase(), elapsedMillis(attemptStartedNanos),
-                attemptStartedAt, null))
+            if (System.nanoTime() >= attemptStartedNanos) {
+                appendIgnoringFailure(Attempt(current, outcome, kind?.name?.lowercase(), elapsedMillis(attemptStartedNanos),
+                    attemptStartedAt, null))
+            }
             throw failure
         }
     }
@@ -137,7 +140,7 @@ private fun appendAccountingLine(configuration: ModelUsageAccountingConfiguratio
         put("durationMillis", attempt.durationMillis); put("attempt", attempt.number)
         put("inputTokens", attempt.usage?.inputTokens?.let(::JsonPrimitive) ?: JsonNull)
         put("outputTokens", attempt.usage?.outputTokens?.let(::JsonPrimitive) ?: JsonNull)
-        put("reasoningTokens", JsonNull)
+        put("reasoningTokens", attempt.usage?.reasoningTokens?.let(::JsonPrimitive) ?: JsonNull)
         put("estimated", attempt.usage?.estimated?.let(::JsonPrimitive) ?: JsonNull)
     }.toString() + "\n"
     val bytes = line.toByteArray(Charsets.UTF_8)
@@ -193,9 +196,9 @@ fun readModelUsageAccounting(path: Path): ModelUsageReadResult {
             LocalDate.parse(record.getValue("time").jsonPrimitive.content.substring(0, 10)))
     }.map { (key, group) ->
         ModelUsageTotals(key.first, key.second, key.third, group.size.toLong(),
-            group.sumOf { it["inputTokens"]?.jsonPrimitive?.longOrNull ?: 0L },
-            group.sumOf { it["outputTokens"]?.jsonPrimitive?.longOrNull ?: 0L },
-            group.sumOf { it["reasoningTokens"]?.jsonPrimitive?.longOrNull ?: 0L })
+            group.sumOf { (it["inputTokens"] as? JsonPrimitive)?.longOrNull ?: 0L },
+            group.sumOf { (it["outputTokens"] as? JsonPrimitive)?.longOrNull ?: 0L },
+            group.sumOf { (it["reasoningTokens"] as? JsonPrimitive)?.longOrNull ?: 0L })
     }.sortedWith(compareBy({ it.day }, { it.user }, { it.model }))
     return ModelUsageReadResult(totals, skippedLines)
 }

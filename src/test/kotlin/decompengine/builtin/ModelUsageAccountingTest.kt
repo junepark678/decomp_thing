@@ -23,7 +23,7 @@ class ModelUsageAccountingTest {
         path.toAbsolutePath().normalize(), "team-a", "repair", "run-1", "high", roots,
     )
 
-    private fun response(text: String = "answer") = ModelResponse(text, emptyList(), ModelFinishReason.STOP, ModelUsage(11, 7, true), 2)
+    private fun response(text: String = "answer") = ModelResponse(text, emptyList(), ModelFinishReason.STOP, ModelUsage(11, 7, true, 5), 2)
 
     @Test fun recordsRetryAndFinalAttemptWithoutContent() {
         val path = temp.resolve("accounting.jsonl")
@@ -79,20 +79,39 @@ class ModelUsageAccountingTest {
         val path = temp.resolve("accounting.jsonl")
         val delay = Duration.ofMillis(100)
         var linesAtNextAttempt = 0
+        var returnedFromRetryEventNanos = 0L
         val provider = ModelProvider { _, event ->
             event(ModelEvent.Retrying(1, ModelFailureKind.RATE_LIMIT, delay))
             linesAtNextAttempt = Files.readAllLines(path).size
-            Thread.sleep(180)
+            returnedFromRetryEventNanos = System.nanoTime()
+            Thread.sleep(delay.toMillis() + 80)
             response()
         }
+        val generateStartedNanos = System.nanoTime()
         withModelUsageAccounting(provider, config(path)).generate(
             ModelRequest(listOf(ModelMessage(ModelRole.USER, "x"))), {},
         )
         assertEquals(1, linesAtNextAttempt)
         val rows = Files.readAllLines(path).map { Json.parseToJsonElement(it).jsonObject }
         val duration = rows[1].getValue("durationMillis").toString().toLong()
-        assertTrue(duration in 60L..160L, "next attempt duration should exclude the retry delay")
+        val elapsedAfterRetry = (System.nanoTime() - returnedFromRetryEventNanos) / 1_000_000
+        assertTrue(duration <= elapsedAfterRetry - delay.toMillis() + 10,
+            "next attempt duration should exclude the measured retry delay")
+        assertTrue(returnedFromRetryEventNanos >= generateStartedNanos)
         assertNotEquals(rows[0].getValue("time"), rows[1].getValue("time"))
+    }
+
+    @Test fun cancellationDuringRetryDelayDoesNotRecordUnsentAttempt() {
+        val path = temp.resolve("accounting.jsonl")
+        val provider = ModelProvider { _, event ->
+            event(ModelEvent.Retrying(1, ModelFailureKind.RATE_LIMIT, Duration.ofHours(1)))
+            throw ModelProviderException(ModelFailureKind.CANCELLED)
+        }
+        runCatching { withModelUsageAccounting(provider, config(path))
+            .generate(ModelRequest(listOf(ModelMessage(ModelRole.USER, "x"))), {}) }
+        val rows = Files.readAllLines(path).map { Json.parseToJsonElement(it).jsonObject }
+        assertEquals(1, rows.size)
+        assertEquals("retrying", rows.single().getValue("outcome").toString().trim('"'))
     }
 
     @Test fun recordsRefusedFailedCancelledAndTimedOutWithoutSensitiveText() {
@@ -102,7 +121,8 @@ class ModelUsageAccountingTest {
         withModelUsageAccounting(ModelProvider { _, _ -> response(planted[3]).let {
             ModelResponse(it.text, emptyList(), ModelFinishReason.REFUSED, it.usage, it.attempts)
         } }, config(path)).generate(request, {})
-        val failures = listOf(ModelFailureKind.TRANSPORT, ModelFailureKind.CANCELLED, ModelFailureKind.TIMEOUT)
+        val failures = listOf(ModelFailureKind.TRANSPORT, ModelFailureKind.REFUSAL,
+            ModelFailureKind.CANCELLED, ModelFailureKind.TIMEOUT)
         failures.forEachIndexed { index, kind ->
             val provider = ModelProvider { _, _ ->
                 if (index == 0) throw IllegalStateException(planted.joinToString(" "))
@@ -113,7 +133,7 @@ class ModelUsageAccountingTest {
         val content = Files.readString(path)
         assertTrue(planted.none(content::contains))
         val outcomes = Files.readAllLines(path).map { Json.parseToJsonElement(it).jsonObject.getValue("outcome").toString().trim('"') }
-        assertEquals(listOf("refused", "failed", "cancelled", "timed_out"), outcomes)
+        assertEquals(listOf("refused", "failed", "refused", "cancelled", "timed_out"), outcomes)
     }
 
     @Test fun printsTotalsByUserModelAndDay() {
@@ -126,7 +146,22 @@ class ModelUsageAccountingTest {
             System.setOut(PrintStream(output))
             printModelUsageAccounting(path)
         } finally { System.setOut(original) }
-        assertTrue(output.toString().contains("user=team-a model=unknown requests=2 input=22 output=14"))
+        assertTrue(output.toString().contains("user=team-a model=unknown requests=2 input=22 output=14 reasoning=10"))
+    }
+
+    @Test fun readerIgnoresNonPrimitiveTokenFields() {
+        val path = temp.resolve("accounting.jsonl")
+        repeat(2) { withModelUsageAccounting(ModelProvider { _, _ -> response() }, config(path))
+            .generate(ModelRequest(listOf(ModelMessage(ModelRole.USER, "x"))), {}) }
+        val time = Json.parseToJsonElement(Files.readAllLines(path).first()).jsonObject.getValue("time").toString().trim('"')
+        Files.writeString(path,
+            "{\"user\":\"team-a\",\"model\":\"unknown\",\"time\":\"$time\",\"inputTokens\":{},\"outputTokens\":[],\"reasoningTokens\":{}}\n",
+            APPEND)
+        val row = readModelUsageAccounting(path).totals.single()
+        assertEquals(3, row.requests)
+        assertEquals(22, row.inputTokens)
+        assertEquals(14, row.outputTokens)
+        assertEquals(10, row.reasoningTokens)
     }
 
     @Test fun usageCliDistinguishesMissingOverrideAndEmptyFileAndCountsInvalidLines() {
