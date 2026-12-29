@@ -7,6 +7,9 @@ import decompengine.builtin.ModelUsageAccountingConfiguration
 import decompengine.builtin.defaultModelUsageAccountingPath
 import decompengine.builtin.modelUsageAccountingObserver
 import decompengine.builtin.BuiltinProductionHarness
+import decompengine.builtin.MAXIMUM_BUILTIN_SECRET_LENGTH
+import decompengine.builtin.MINIMUM_BUILTIN_SECRET_LENGTH
+import decompengine.builtin.admitBuiltinSecrets
 import decompengine.builtin.provider.OpenAiCompatibleConfiguration
 import decompengine.builtin.provider.OpenAiCompatibleModelProvider
 import decompengine.builtin.provider.ModelCallLimits
@@ -448,6 +451,11 @@ private fun readApiKeyFile(rawPath: String): String {
     } catch (_: Exception) { throw IllegalArgumentException("API_KEY_FILE must contain a valid API key") }
     require(key.isNotBlank() && key.length <= MAXIMUM_API_KEY_FILE_BYTES && key.all { it.code in 33..126 }) {
         "API_KEY_FILE must contain a valid API key"
+    }
+    // The run refuses keys it cannot tell apart from its own records; say so before any work starts.
+    try { admitBuiltinSecrets(listOf(key)) } catch (_: IllegalArgumentException) {
+        throw IllegalArgumentException("API_KEY_FILE holds a key that cannot be hidden safely in run records; " +
+            "use a key of $MINIMUM_BUILTIN_SECRET_LENGTH to $MAXIMUM_BUILTIN_SECRET_LENGTH characters that is not a number or a common word")
     }
     return key
 }

@@ -4,7 +4,7 @@
   "partition": "core",
   "classes": {
     "decompengine.mvp.MvpTenCaseWorkflowTest": 3,
-    "decompengine.acp.AcpHarnessFactoryTest": 20,
+    "decompengine.acp.AcpHarnessFactoryTest": 21,
     "decompengine.git.GitReadsTest": 21,
     "decompengine.git.ManagedGitRepositoriesTest": 31,
     "decompengine.web.DurableWebWorkflowTest": 20,

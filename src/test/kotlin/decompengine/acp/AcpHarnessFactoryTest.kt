@@ -205,6 +205,32 @@ class AcpHarnessFactoryTest {
     }
 
     @Test
+    fun `built-in selection refuses keys the run could not hide and never repeats them`() {
+        val root = Files.createTempDirectory(Path.of(".").toAbsolutePath().normalize(), "builtin-key-admission-")
+        val keyFile = root.resolve("model-key")
+        val environment = mapOf("BASE_URL" to "https://example.invalid/v1", "MODEL" to "fixture-model",
+            "API_KEY_FILE" to keyFile.toString())
+        try {
+            listOf("EMPTY", "1234567890", "********", "REDACTED", "x".repeat(4097)).forEach { key ->
+                keyFile.writeText(key + "\n")
+                makePrivate(keyFile)
+                val failure = assertFailsWith<IllegalArgumentException> { AcpHarnessFactory.fromEnvironment(environment) }
+                assertTrue(failure.message.orEmpty().startsWith("API_KEY_FILE holds a key that cannot be hidden safely"), key.take(12))
+                assertFalse(failure.message.orEmpty().contains(key))
+                assertNull(failure.cause)
+            }
+            listOf("fake-key", "x".repeat(4096)).forEach { key ->
+                keyFile.writeText(key + "\n")
+                makePrivate(keyFile)
+                assertEquals(AcpHarnessKind.BUILTIN, AcpHarnessFactory.fromEnvironment(environment).kind)
+            }
+        } finally {
+            Files.deleteIfExists(keyFile)
+            Files.deleteIfExists(root)
+        }
+    }
+
+    @Test
     fun `secret resolution is explicit and excluded from stable configuration provenance`() {
         val config = writeConfig(validConfig())
         val first = AcpHarnessFactory.fromEnvironment(

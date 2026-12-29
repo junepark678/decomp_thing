@@ -435,8 +435,8 @@ internal class WebHarnessReadinessProjector(
                     "tool result=${limits.maxToolResultBytes} bytes, input=${limits.maxInputTokens} tokens, " +
                     "output=${limits.maxOutputTokens} tokens, request timeout=${limits.provider.requestTimeout.toMillis()} ms, " +
                     "stream idle=${limits.provider.streamIdleTimeout.toMillis()} ms, " +
-                    "overall timeout=${limits.provider.overallTimeout.toMillis()} ms.$usage "
-            } else "An agent harness is configured. "
+                    "overall timeout=${limits.provider.overallTimeout.toMillis()} ms.$usage"
+            } else "An agent harness is configured."
             return WebHarnessReadiness("supported", null,
                 "$routeMessage Sandbox helpers and bundled Ghidra are available.", identity, key,
                 facts(WebPrerequisite.AVAILABLE, true))

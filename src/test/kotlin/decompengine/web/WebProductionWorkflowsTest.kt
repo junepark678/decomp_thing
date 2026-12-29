@@ -91,6 +91,25 @@ class WebProductionWorkflowsTest {
     }
 
     @Test
+    fun `repair runs the harness the server configuration selected`() = withRoot { root ->
+        val source = root.resolve("template")
+        writeSourceTree(source, "routes")
+        val job = JobStore(root.resolve("jobs")).createFromUpload("routes.elf", elfFixture())
+        listOf(emptyMap<String, String>() to "builtin", mapOf("ACP_HARNESS" to "builtin") to "builtin",
+            mapOf("ACP_HARNESS" to "acp") to "acp", mapOf("ACP_HARNESS" to "legacy-openai") to "legacy-openai",
+        ).forEachIndexed { index, (environment, expected) ->
+            val engines = FakeEngines()
+            val adapter = productionDurableWebWorkflows(environment, emptyList(), engines, FAST)
+                .single { it.workflow == WorkflowKind.REPAIR }
+            val initial = context(root, root.resolve("run_$index"), WebWorkflowDefaults.REPAIR)
+            assertIs<DurableWebWorkflowOutcome.Completed>(adapter.execute(initial.copy(job = job, inputSourceTree = source,
+                attempt = initial.attempt.copy(jobId = job.id, workflow = WorkflowKind.REPAIR, runId = "run_$index"))))
+            assertEquals(listOf(expected), engines.harnesses)
+        }
+        assertFailsWith<IllegalArgumentException> { RepairWorkflowAdapter(FakeEngines(), FAST, "agent-unknown") }
+    }
+
+    @Test
     fun `repair publication survives service restart without publishing acceptance or executing again`() = withRoot { root ->
         val store = JobStore(root)
         val job = store.createFromUpload("pipeline.elf", elfFixture())
@@ -1326,6 +1345,7 @@ class WebProductionWorkflowsTest {
         override val repairIndexProfile = ReleaseAcceptanceFixture.PROFILE
         val calls = AtomicInteger()
         val modes = mutableListOf<WebReconstructionMode>()
+        val harnesses = mutableListOf<String>()
         var exploreBody: (Path) -> Unit = { reports -> Files.createDirectories(reports); reports.resolve("exploration.json").writeText("{}") }
         var reconstructBody: (Path, WebReconstructionMode, AgentWorkflowProgress) -> Unit = { reports, mode, _ ->
             modes += mode; writeSourceTree(reports.resolve("source-tree"), "base")
@@ -1343,7 +1363,7 @@ class WebProductionWorkflowsTest {
         override fun repair(project: Path, binary: Path, reportsDirectory: Path, harness: String,
         owner: decompengine.repair.RepairPublicationOwner?): WebRepairResult {
             calls.incrementAndGet()
-            check(harness == "acp")
+            harnesses += harness
             val publication = ownedRepair?.invoke(project, requireNotNull(owner))
             if (publication == null) repairBody(project)
             lastPublication = publication
