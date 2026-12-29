@@ -1,0 +1,10 @@
+{
+  "generatedAtCommit": "37009d0a866e02a089b8642149c265d8efeba262",
+  "fixtures": [
+    {
+      "file": "acp-reconstruction-source-tree.zip",
+      "sha256": "03ee0ce0f7e364b8d0d80623e14f7008266c829d961a89e4486ae2f3a3bd6dd3",
+      "madeBy": "ArchivalPackager.create after ReconstructionAcpEvidenceArchiveVerifierTest's scripted ArchiveEvidenceHarness accepted the synthetic parse_input program. Generated from the current code at generatedAtCommit; the ZIP contains source-tree payload, ARCHIVE_MANIFEST.sha256, and reports/agent-executions/parse.json."
+    }
+  ]
+}
