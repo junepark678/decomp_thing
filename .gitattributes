@@ -1,3 +1,2 @@
-
 # Frozen bytes: no line-ending or whitespace handling.
 src/test/resources/archive-compat/** -text -whitespace
