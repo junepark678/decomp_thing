@@ -7,6 +7,11 @@ import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
 import kotlin.io.path.exists
 import kotlin.io.path.createDirectories
 import kotlin.io.path.inputStream
@@ -45,6 +50,8 @@ internal class MvpRunEvidence(
     var patchExplanation: String = "No source patch was generated before the workflow stopped."
     var approvalDecision: String = "not requested"
     var isolation: String = "not recorded"
+    var weaknessBefore: String = "undetermined"
+    var weaknessAfter: String = "undetermined"
 
     fun startPhase(name: String) {
         phases[name] = PhaseEvidence(name, EvidenceStatus.RUNNING, "started")
@@ -75,6 +82,50 @@ internal class MvpRunEvidence(
     fun redact(text: String): String = artifactRedactor.text(text)
 
     fun artifactText(render: MvpArtifactText.() -> Unit): String = artifactRedactor.project(render)
+}
+
+internal fun writeMvpResult(path: Path, input: Path, result: String, failure: Throwable?, evidence: MvpRunEvidence) {
+    val phases = listOf("inspect", "reconstruct", "compile", "reproduce", "patch", "verify")
+    val ids = mapOf(
+        "original behavior observation" to "original-behavior", "meaningful standalone reconstruction" to "reconstruction",
+        "reconstructed sanitizer build" to "reconstructed-sanitizer-build", "CWE-787 reproduction" to "cwe-787-reproduction",
+        "case-specific reproduction" to "case-reproduction", "source patch approval" to "source-patch-approval",
+        "patched sanitizer build" to "patched-sanitizer-build", "sanitizer security validation" to "sanitizer-security-validation",
+        "hardened release build" to "hardened-release-build", "binary hardening inspection" to "binary-hardening-inspection",
+        "behavior validation" to "behavior-validation",
+    )
+    val isolation = Regex("networkIsolated=(true|false); credentialsIsolated=(true|false)").find(evidence.isolation)
+    val code = when {
+        failure == null -> "none"
+        Regex("\\[([a-z0-9-]+)\\]").find(failure.message.orEmpty())?.groupValues?.get(1) in setOf(
+            "agent-stop-refused", "agent-stop-no-changes", "agent-stop-limit-exhausted", "agent-stop-cancelled",
+            "agent-failure-invalid-request", "agent-failure-configuration", "agent-failure-authentication",
+            "agent-failure-authorization", "agent-failure-unavailable", "agent-failure-transport", "agent-failure-protocol",
+            "agent-failure-workspace-violation", "agent-failure-timeout", "agent-failure-process-crash",
+            "agent-failure-resource-exhausted", "agent-failure-internal", "missing-acp-receipt", "incomplete-acp-receipt",
+            "change-digest-mismatch", "change-size-mismatch", "invalid-change-count", "invalid-change-kind",
+            "response-content-budget", "unauthorized-change", "unchanged-target", "unexpected-staging-files",
+        ) -> Regex("\\[([a-z0-9-]+)\\]").find(failure.message.orEmpty())!!.groupValues[1]
+        else -> "validation-failed"
+    }
+    val json = buildJsonObject {
+        put("schemaVersion", 1); put("kind", "mvp-patch-result-v1")
+        put("case", evidence.vulnerabilityCase.id); put("cwe", evidence.vulnerabilityCase.cwe)
+        put("inputSha256", input.sha256()); put("result", result)
+        put("failurePhase", if (result == "FAIL") evidence.phases.values.lastOrNull { it.status == EvidenceStatus.FAIL }?.name else null)
+        put("failureCode", code)
+        putJsonObject("phases") { phases.forEach { phase -> put(phase, evidence.phases[phase]?.status?.name ?: "NOT_RUN") } }
+        putJsonArray("checks") { evidence.verification.forEach { check -> add(buildJsonObject {
+            put("id", ids[check.name] ?: "validation-failed"); put("status", check.status.name)
+        }) } }
+        put("networkIsolated", isolation?.groupValues?.get(1)?.toBoolean() ?: false)
+        put("credentialsIsolated", isolation?.groupValues?.get(2)?.toBoolean() ?: false)
+        put("weaknessBefore", evidence.weaknessBefore); put("weaknessAfter", evidence.weaknessAfter)
+    }
+    val temp = path.resolveSibling(".${path.fileName}.tmp")
+    Files.writeString(temp, json.toString() + "\n", StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE)
+    Files.newByteChannel(temp, StandardOpenOption.WRITE).use { (it as? java.nio.channels.FileChannel)?.force(true) }
+    Files.move(temp, path, java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
 }
 
 internal fun writeMvpSummary(

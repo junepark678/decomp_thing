@@ -1,197 +1,111 @@
 #!/usr/bin/env python3
-"""Offline restart and real-summary-format test for the c-vul corpus runner."""
+"""Offline integrity, resume, usage, and child cleanup test for the corpus runner."""
 
 import hashlib
-import importlib.util
 import json
-from http.server import BaseHTTPRequestHandler, HTTPServer
 import os
 from pathlib import Path
 import signal
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 
 ROOT = Path(__file__).resolve().parent.parent
 RUNNER = ROOT / "scripts/run-c-vul-patch-corpus.py"
-FIXTURES = ROOT / "src/test/resources/mvp-patch-corpus-summary"
 
 
-class FakeApi(BaseHTTPRequestHandler):
-    requests = 0
-
-    def do_POST(self):
-        type(self).requests += 1
-        length = int(self.headers.get("Content-Length", "0"))
-        self.rfile.read(length)
-        self.send_response(200)
-        self.send_header("Content-Length", "2")
-        self.end_headers()
-        self.wfile.write(b"ok")
-
-    def log_message(self, *_args):
-        pass
+def call(command, env, timeout=20):
+    return subprocess.run(command, cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          text=True, timeout=timeout)
 
 
 def main():
-    (ROOT / "build").mkdir(exist_ok=True)
-    module_spec = importlib.util.spec_from_file_location("corpus_runner", RUNNER)
-    runner = importlib.util.module_from_spec(module_spec)
-    module_spec.loader.exec_module(runner)
-    with tempfile.TemporaryDirectory(dir=ROOT / "build") as temporary:
-        summary = Path(temporary) / "summary.md"
-        summary.write_text((FIXTURES / "refused.md").read_text().replace(
-            "agent-stop-refused", "agent-stop-no-changes"))
-        facts = runner.summary_facts(summary)
-        assert facts["status"] == "failed" and facts["stopCode"] == "agent-stop-no-changes"
-
-    FakeApi.requests = 0
-    server = HTTPServer(("127.0.0.1", 0), FakeApi)
-    server_thread = threading.Thread(target=server.serve_forever, daemon=True)
-    server_thread.start()
-    try:
-        (ROOT / "build").mkdir(exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=ROOT / "build") as temporary:
-            area = Path(temporary)
-            inputs = area / "inputs"
-            inputs.mkdir()
-            for number in ("01", "02", "03", "04", "05"):
-                (inputs / f"binary_{number}").write_bytes(f"fixture-{number}".encode())
-            install = area / "install"
-            cli_dir = install / "bin"
-            lib_dir = install / "lib"
-            cli_dir.mkdir(parents=True)
-            lib_dir.mkdir()
-            cli = cli_dir / "llm_bin_patch"
-            main_jar = lib_dir / "llm-bin-patch-fixture.jar"
-            main_jar.write_bytes(b"fake-main-jar")
-            cli.write_text("""#!/usr/bin/env python3
-import os, pathlib, sys, time, urllib.request
-args = sys.argv[1:]
-case = args[args.index('--case') + 1]
-out = pathlib.Path(args[args.index('--output') + 1])
-request = urllib.request.Request(os.environ['BASE_URL'], data=b'{}', method='POST')
-urllib.request.urlopen(request, timeout=2).read()
-ids = pathlib.Path(os.environ['RUN_IDS'])
-with ids.open('a') as stream:
-    stream.write(os.environ['API_RUN_ID'] + '\\n')
-if case == '01':
-    usage = pathlib.Path(os.environ['XDG_STATE_HOME']) / 'llm_bin_patch' / 'usage.jsonl'
-    usage.parent.mkdir(parents=True, exist_ok=True)
-    records = [
-      {'runId': os.environ['API_RUN_ID'], 'inputTokens': 12, 'outputTokens': 4, 'estimated': False},
-      {'runId': os.environ['API_RUN_ID'], 'inputTokens': None, 'outputTokens': None, 'estimated': True},
-      {'runId': 'other-run', 'inputTokens': 900, 'outputTokens': 900, 'estimated': False},
-    ]
-    with usage.open('ab') as stream:
-        for item in records:
-            stream.write((__import__('json').dumps(item) + '\\n').encode())
-        stream.write(b'{broken\\n')
-if case == '03':
-    (pathlib.Path(os.environ['XDG_STATE_HOME']) / 'llm_bin_patch' / 'usage.jsonl').unlink(missing_ok=True)
-if case == '02' and not pathlib.Path(os.environ['RETRY_MARKER']).exists():
-    pathlib.Path(os.environ['RETRY_MARKER']).write_text(str(os.getpid()))
-    time.sleep(30)
-fixture = {'01': 'validated.md', '02': 'reproduce-failed.md',
-           '03': 'verify-failed.md', '04': 'short.md', '05': 'refused.md'}[case]
-summary = out / 'summary' / 'SUMMARY.md'
-summary.parent.mkdir(parents=True, exist_ok=True)
-summary.write_text((pathlib.Path(os.environ['FIXTURE_DIR']) / fixture).read_text())
-sys.exit(0 if case == '01' else 1)
-""", encoding="utf-8")
-            cli.chmod(0o700)
-            output = area / "report"
-            marker = area / "retry-marker"
-            state_home = area / "state"
-            run_ids = area / "run-ids"
-            command = [sys.executable, str(RUNNER), "--cli", str(cli), "--input-dir", str(inputs),
-                       "--output-dir", str(output), "--programs", "01", "02", "03", "04", "05",
-                       "--harness", "legacy-openai"]
-            env = dict(os.environ, BASE_URL=f"http://127.0.0.1:{server.server_port}/",
-                       RETRY_MARKER=str(marker), FIXTURE_DIR=str(FIXTURES),
-                       XDG_STATE_HOME=str(state_home), RUN_IDS=str(run_ids), API_RUN_ID="inherited-should-not-survive",
-                       MODEL="fixture-model", REASONING_EFFORT="medium")
-            interrupted = subprocess.Popen(command, cwd=ROOT, env=env, stdout=subprocess.DEVNULL,
-                                           stderr=subprocess.DEVNULL, start_new_session=True)
-            deadline = time.monotonic() + 8
-            while not marker.exists() and time.monotonic() < deadline:
-                time.sleep(0.02)
-            assert marker.exists(), "second program did not reach the interruption point"
-            child_pid = int(marker.read_text())
-            os.kill(interrupted.pid, signal.SIGTERM)
-            interrupted.wait(timeout=3)
-            interrupted_report = json.loads((output / "report.json").read_text(encoding="utf-8"))
-            assert interrupted_report["totals"]["finishedRuns"] == 1
-            try:
-                os.kill(child_pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-
-            resumed = subprocess.run(command, cwd=ROOT, env=env, stdout=subprocess.PIPE,
-                                     stderr=subprocess.PIPE, text=True, timeout=10)
-            assert resumed.returncode == 1, "requested failed cases must keep the run failed"
-            report_path = output / "report.json"
-            report = json.loads(report_path.read_text(encoding="utf-8"))
-            rows = {(row["program"], row["repeat"]): row for row in report["results"]}
-            assert rows[("01", 1)]["result"] == "NON_RELEASE"
-            assert rows[("01", 1)]["validated"] is True and rows[("01", 1)]["published"] is False
-            assert rows[("01", 1)]["status"] == "validated"
-            assert rows[("01", 1)]["weaknessBeforePatch"] == "seen"
-            assert rows[("01", 1)]["weaknessAfterPatch"] == "not seen"
-            assert rows[("01", 1)]["behaviorChecks"]["behaviorValidation"] == "PASS"
-            assert rows[("02", 1)]["weaknessBeforePatch"] == "not seen"
-            assert rows[("03", 1)]["weaknessAfterPatch"] == "security check failed"
-            assert rows[("04", 1)]["result"] == "UNAVAILABLE" and rows[("04", 1)]["status"] == "failed"
-            assert rows[("04", 1)]["weaknessBeforePatch"] == "could not be checked"
-            assert rows[("05", 1)]["status"] == "refused"
-            assert rows[("01", 1)]["usage"] == {
-                "requests": 2, "inputTokens": 12, "outputTokens": 4,
-                "estimatedRequests": 1, "requestsWithUnknownUsage": 1}
-            assert all(rows[(n, 1)]["usage"] == "not available" for n in ("02", "03", "04", "05"))
-            assert rows[("05", 1)]["stopCode"] == "agent-stop-refused"
-            assert rows[("01", 1)]["sandbox"] == {"networkIsolated": True, "credentialsIsolated": True}
-            assert rows[("04", 1)]["sandbox"] == "not available"
-            assert report["configuration"]["model"] == "fixture-model"
-            assert report["configuration"]["reasoningEffort"] == "medium"
-            assert report["configuration"]["launcherSha256"] == hashlib.sha256(cli.read_bytes()).hexdigest()
-            assert report["configuration"]["mainJarSha256"] == hashlib.sha256(main_jar.read_bytes()).hexdigest()
-            assert report["totals"]["requestedRuns"] == 5
-            assert report["totals"]["denominatorRuns"] == 10
-            assert report["totals"]["validatedRuns"] == 1
-            assert report["totals"]["publishedRuns"] == 0
-            assert report["totals"]["validatedWithWeaknessPresentBeforePatch"] == 1
-            assert report["totals"]["stopCodes"] == {"agent-stop-refused": 1}
-            assert report["totals"]["usage"] == {
-                "runsWithoutUsage": 4, "requests": 2, "inputTokens": 12, "outputTokens": 4,
-                "estimatedRequests": 1, "requestsWithUnknownUsage": 1}
-            assert report["totals"]["notRunFailedOrRefused"] == 9
-            assert FakeApi.requests == 6, "resume repeated the finished first program"
-            ids = run_ids.read_text().splitlines()
-            assert len(ids) == len(set(ids)) and "inherited-should-not-survive" not in ids
-            text = report_path.read_text(encoding="utf-8")
-            assert "127.0.0.1" not in text and "BASE_URL" not in text and "API_KEY_FILE" not in text
-            assert not resumed.stdout and not resumed.stderr, "runner emitted application output"
-
-            changed_model = dict(env, MODEL="different-model")
-            rejected = subprocess.run(command, cwd=ROOT, env=changed_model, stdout=subprocess.PIPE,
-                                      stderr=subprocess.PIPE, text=True, timeout=5)
-            assert rejected.returncode == 2, "resume must reject a changed model identity"
-            assert "different-model" not in rejected.stdout + rejected.stderr
-            missing = dict(env)
-            for name in ("BASE_URL", "API_KEY_FILE", "MODEL", "API_USER_LABEL"):
-                missing.pop(name, None)
-            missing["API_KEY_FILE"] = "/path-that-must-not-be-opened"
-            builtin = subprocess.run(command[:-2] + ["--harness", "builtin"], cwd=ROOT, env=missing,
-                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=5)
-            assert builtin.returncode == 2 and "BASE_URL" in builtin.stderr
-            assert "/path-that-must-not-be-opened" not in builtin.stdout + builtin.stderr
-        print("offline corpus runner interruption, summary formats, and resume test passed")
-    finally:
-        server.shutdown()
-        server.server_close()
-        server_thread.join(timeout=2)
+    with tempfile.TemporaryDirectory(dir=ROOT / "build") as temp:
+        area = Path(temp); inputs = area / "inputs"; inputs.mkdir()
+        for n in ("01", "02"):
+            (inputs / f"binary_{n}").write_bytes(f"input-{n}".encode())
+        cli_dir = area / "install/bin"; lib_dir = area / "install/lib"
+        cli_dir.mkdir(parents=True); lib_dir.mkdir(parents=True)
+        cli = cli_dir / "llm_bin_patch"; jar = lib_dir / "app.jar"; jar.write_bytes(b"jar")
+        cli.write_text('''#!/usr/bin/env python3
+import hashlib,json,os,pathlib,signal,subprocess,sys,time
+a=sys.argv; case=a[a.index('--case')+1]; output=pathlib.Path(a[a.index('--output')+1]); inp=pathlib.Path(a[2]); run=os.environ['API_RUN_ID']
+state=pathlib.Path(os.environ['XDG_STATE_HOME'])/'llm_bin_patch'/'usage.jsonl'; state.parent.mkdir(parents=True,exist_ok=True)
+with state.open('a') as f: f.write(json.dumps({'runId':run,'workflow':'patch','inputTokens':3,'outputTokens':4,'estimated':False})+'\\n')
+marker=pathlib.Path(os.environ['MARKER']); pidfile=pathlib.Path(os.environ['PIDFILE'])
+if case=='02' and not marker.exists():
+ marker.write_text('1'); p=subprocess.Popen([sys.executable,'-c','import signal,time;signal.signal(signal.SIGTERM,signal.SIG_IGN);time.sleep(120)']); pidfile.write_text(str(p.pid)); time.sleep(30)
+if os.environ.get('MODE')=='timeout': time.sleep(30)
+number=case; cwe={'01':'CWE-787','02':'CWE-125'}[number]
+e={'schemaVersion':1,'kind':'mvp-patch-result-v1','case':number,'cwe':cwe,'inputSha256':hashlib.sha256(inp.read_bytes()).hexdigest(),'result':'NON_RELEASE','failurePhase':None,'failureCode':'none','phases':dict.fromkeys(('inspect','reconstruct','compile','reproduce','patch','verify'),'PASS'),'checks':[{'id':x,'status':'PASS'} for x in ('original-behavior','reconstruction','reconstructed-sanitizer-build','case-reproduction','source-patch-approval','patched-sanitizer-build','sanitizer-security-validation','hardened-release-build','binary-hardening-inspection','behavior-validation')],'networkIsolated':True,'credentialsIsolated':True,'weaknessBefore':'seen','weaknessAfter':'not-seen'}
+if case=='02': e['result']='PASS'
+if case=='01': e['checks'][3]['id']='cwe-787-reproduction'
+mode=os.environ.get('MODE','')
+if mode=='wrong-case': e['case']='03'
+if mode=='wrong-digest': e['inputSha256']='0'*64
+if mode=='missing-check': e['checks'].pop()
+output.joinpath('summary').mkdir(parents=True,exist_ok=True); output.joinpath('summary/result.json').write_text(json.dumps(e))
+sys.exit(1 if case=='02' else 0)
+''', encoding="utf-8"); cli.chmod(0o700)
+        out = area / "report"; marker = area / "marker"; pidfile = area / "descendant"
+        env = dict(os.environ, BASE_URL="fake-base", API_KEY_FILE="not-opened", MODEL="test-model",
+                   REASONING_EFFORT="medium", API_USER_LABEL="test-label", MARKER=str(marker), PIDFILE=str(pidfile))
+        cmd = [sys.executable, str(RUNNER), "--cli", str(cli), "--input-dir", str(inputs), "--output-dir", str(out),
+               "--programs", "01", "02", "--repeats", "2", "--harness", "builtin", "--timeout-seconds", "5"]
+        first = subprocess.Popen(cmd, cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        deadline = time.monotonic() + 8
+        while not pidfile.exists() and time.monotonic() < deadline: time.sleep(.02)
+        assert pidfile.exists(), "interrupted child was not launched"
+        child_pid = int(pidfile.read_text()); os.kill(first.pid, signal.SIGTERM); first.wait(timeout=5)
+        for _ in range(100):
+            try: os.kill(child_pid, 0)
+            except ProcessLookupError: break
+            time.sleep(.02)
+        else: raise AssertionError("descendant survived runner interruption")
+        report_path = out / "report.json"; report = json.loads(report_path.read_text())
+        rows = {(r['program'],r['repeat']):r for r in report['results']}
+        assert len(rows) == 20 and rows[('01',1)]['status'] == 'validated'
+        assert rows[('02',1)]['status'] == 'interrupted' and len(rows[('02',1)]['attempts']) == 1
+        resumed = call(cmd, env); assert resumed.returncode == 1 and not resumed.stdout and not resumed.stderr
+        report = json.loads(report_path.read_text()); rows = {(r['program'],r['repeat']):r for r in report['results']}
+        assert rows[('01',1)]['status'] == 'validated' and len(rows[('01',1)]['attempts']) == 1
+        assert rows[('01',2)]['status'] == 'validated' and len(rows[('01',2)]['attempts']) == 1
+        assert rows[('02',1)]['status'] == 'failed' and rows[('02',1)]['reason'] == 'inconsistent evidence'
+        assert len(rows[('02',1)]['attempts']) == 2
+        assert rows[('02',2)]['status'] == 'failed' and len(rows[('02',2)]['attempts']) == 1
+        assert report['totals']['denominatorRuns'] == 20
+        assert report['totals']['inputTokens'] == 15 and report['totals']['interruptedInputTokens'] == 3
+        contents = report_path.read_text()
+        assert all(s not in contents + resumed.stdout + resumed.stderr for s in
+                   ("fake-base", "not-opened", "test-model", "test-label", str(area)))
+        duplicate = call([sys.executable, str(RUNNER), "--cli", str(cli), "--input-dir", str(inputs),
+                          "--output-dir", str(area / "duplicate"), "--programs", "01", "01", "--harness", "builtin"], env)
+        assert duplicate.returncode == 2
+        changed = dict(env, MODEL="changed-private-model")
+        assert call(cmd, changed).returncode == 2
+        saved = report_path.read_text()
+        damaged = json.loads(saved); damaged['results'].pop(); report_path.write_text(json.dumps(damaged))
+        assert call(cmd, env).returncode == 2
+        report_path.write_text(saved)
+        for mode in ("wrong-case", "wrong-digest", "missing-check"):
+            env_mode = dict(env, MODE=mode)
+            bad_cmd = [sys.executable, str(RUNNER), "--cli", str(cli), "--input-dir", str(inputs),
+                       "--output-dir", str(area / mode), "--programs", "01", "--harness", "builtin"]
+            bad = call(bad_cmd, env_mode)
+            assert bad.returncode == 1
+            row = json.loads((area / mode / "report.json").read_text())['results'][0]
+            assert row['reason'] == 'inconsistent evidence'
+        timeout_cmd = [sys.executable, str(RUNNER), "--cli", str(cli), "--input-dir", str(inputs),
+                       "--output-dir", str(area / "timeout"), "--programs", "01", "--harness", "builtin", "--timeout-seconds", "1"]
+        timed = call(timeout_cmd, dict(env, MODE="timeout"))
+        assert timed.returncode == 1
+        timed_row = json.loads((area / "timeout/report.json").read_text())['results'][0]
+        assert timed_row['status'] == 'failed' and timed_row['attempts'][0]['exitCode'] == 'timeout'
+        duplicate_input = out / ".inputs/binary_01"; duplicate_input.write_bytes(b"changed")
+        modified = call(cmd, env)
+        assert modified.returncode == 2
+    print("offline corpus runner tests passed")
 
 
 if __name__ == "__main__":

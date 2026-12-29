@@ -173,7 +173,11 @@ class MvpPatchWorkflow(
                         environment = vulnerabilityCase.isolatedEnvironment(), arguments = vulnerabilityCase.arguments)
                 }
                 finding.isolation.requireSecure()
-                if (!vulnerabilityCase.matchesFinding(finding.exitCode, finding.combined) ||
+                val reproduced = vulnerabilityCase.matchesFinding(finding.exitCode, finding.combined) &&
+                    (vulnerabilityCase != MvpVulnerabilityCase.COMMAND_INJECTION || finding.stderr.isEmpty())
+                evidence.weaknessBefore = if (!reproduced && finding.exitCode == 0 &&
+                    !Regex("(?i)(sanitizer|runtime error:|undefined behavior)").containsMatchIn(finding.combined)) "not-seen" else "undetermined"
+                if (!reproduced ||
                     (vulnerabilityCase == MvpVulnerabilityCase.COMMAND_INJECTION && finding.stderr.isNotEmpty())) {
                     throw MvpPatchException("reconstructed program did not reproduce ${vulnerabilityCase.cwe}: ${vulnerabilityCase.evidenceKind}")
                 }
@@ -187,6 +191,7 @@ class MvpPatchWorkflow(
                 evidence.check(if (vulnerabilityCase == MvpVulnerabilityCase.OUT_OF_BOUNDS_WRITE) "CWE-787 reproduction" else "case-specific reproduction",
                     true, "${vulnerabilityCase.cwe}: ${vulnerabilityCase.evidenceKind}; exit=${finding.exitCode}")
                 evidence.passPhase(phase, "${vulnerabilityCase.cwe} reproduced using ${vulnerabilityCase.evidenceKind}")
+                evidence.weaknessBefore = "seen"
                 retainAgentExecutionEvidence(
                     evidenceDir.resolve(RECONSTRUCTION_AGENT_ASSESSMENT),
                     RECONSTRUCTION_AGENT_EVIDENCE,
@@ -253,9 +258,17 @@ class MvpPatchWorkflow(
                 compile(it, compilerPolicy, profile, proposedSource, patchedAsan, sanitizer = true, warningsAsErrors = true, vulnerabilityCase = vulnerabilityCase)
                 evidence.check("patched sanitizer build", true, "compiled with -Werror and case-specific instrumentation")
                 if (vulnerabilityCase.isCompilerDiagnostic) {
-                    it.command(compilerPolicy.diagnosticCommand(proposedSource, vulnerabilityCase), work, "corrected compiler weakness diagnostic")
+                    val diagnostic = it.command(
+                        compilerPolicy.diagnosticCommand(proposedSource, vulnerabilityCase), work,
+                        "corrected compiler weakness diagnostic", requireSuccess = false, accepted = setOf(0, 1),
+                    )
+                    if (vulnerabilityCase.matchesFinding(diagnostic.exitCode, diagnostic.stdout + diagnostic.stderr)) {
+                        evidence.weaknessAfter = "seen"
+                        throw MvpPatchException("patched source still reproduces ${vulnerabilityCase.cwe} compiler diagnostic")
+                    }
+                    if (diagnostic.exitCode != 0) throw MvpPatchException("corrected compiler weakness diagnostic failed")
                 }
-                verify(it, patchedAsan, original, "sanitizer security validation", vulnerabilityCase)
+                verify(it, patchedAsan, original, "sanitizer security validation", vulnerabilityCase, evidence)
                 evidence.check("sanitizer security validation", true, "${vulnerabilityCase.cwe} repaired contract and case-specific security regression passed")
                 val release = work.resolve("patched_release")
                 compile(it, compilerPolicy, profile, proposedSource, release, sanitizer = false, warningsAsErrors = true)
@@ -287,6 +300,7 @@ class MvpPatchWorkflow(
                     summaryDir.resolve("SUMMARY.md"), output, input, raw, reconstructed,
                     proposedSource, finalBinary, result, null, evidence,
                 )
+                writeMvpResult(summaryDir.resolve("result.json"), input, result, null, evidence)
             }
         } catch (failure: Exception) {
             finalBinary.deleteIfExists()
@@ -327,6 +341,7 @@ class MvpPatchWorkflow(
                 summaryDir.resolve("SUMMARY.md"), output, input, raw, decompiled.resolve("decompiled.c"),
                 patchedSourceDir.resolve("patched.c"), finalBinary, "FAIL", "$phase: ${failure.message}", evidence,
             )
+            writeMvpResult(summaryDir.resolve("result.json"), input, "FAIL", failure, evidence)
             throw if (failure is MvpPatchException) failure else MvpPatchException(failure.message ?: failure.javaClass.simpleName)
         }
     }
@@ -349,10 +364,13 @@ class MvpPatchWorkflow(
     }
 
     private fun verify(logger: StreamingLogger, binary: Path, expected: BinaryExecutionResult, label: String,
-        vulnerabilityCase: MvpVulnerabilityCase) {
+        vulnerabilityCase: MvpVulnerabilityCase, evidence: MvpRunEvidence? = null) {
         val result = logger.binary(binaryExecution, binary, binary.parent, label,
             environment = vulnerabilityCase.isolatedEnvironment(), arguments = vulnerabilityCase.arguments)
         result.isolation.requireSecure()
+        if (label == "sanitizer security validation" && vulnerabilityCase.matchesFinding(result.exitCode, result.combined)) {
+            evidence?.weaknessAfter = "seen"
+        }
         val expectedOutput = if (vulnerabilityCase == MvpVulnerabilityCase.OUT_OF_BOUNDS_WRITE) expected.stdout else vulnerabilityCase.safeStdout
         if (result.exitCode != 0 || result.stdout != expectedOutput || result.stderr.isNotEmpty() || result.combined.contains("Sanitizer")) {
             throw MvpPatchException(if (vulnerabilityCase == MvpVulnerabilityCase.OUT_OF_BOUNDS_WRITE) "$label did not preserve observed behavior"
@@ -367,6 +385,7 @@ class MvpPatchWorkflow(
                 throw MvpPatchException("$label did not preserve benign literal input behavior")
             }
         }
+        if (label == "sanitizer security validation") evidence?.weaknessAfter = "not-seen"
     }
 
     private fun verifyHardening(logger: StreamingLogger, binary: Path) {
