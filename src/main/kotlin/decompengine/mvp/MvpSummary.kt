@@ -1,5 +1,6 @@
 package decompengine.mvp
 
+import decompengine.environmentSensitiveValues
 import decompengine.jobs.ProgressRedactor
 import decompengine.repair.MAXIMUM_REPAIR_PROJECTION_BYTES
 import java.nio.file.Files
@@ -38,7 +39,7 @@ internal class MvpRunEvidence(
     val maximumProjectionBytes: Long = MAXIMUM_REPAIR_PROJECTION_BYTES,
     val vulnerabilityCase: MvpVulnerabilityCase = MvpVulnerabilityCase.OUT_OF_BOUNDS_WRITE,
 ) {
-    private val artifactRedactor = MvpArtifactRedactor(environment.values, maximumProjectionBytes)
+    private val artifactRedactor = MvpArtifactRedactor(environmentSensitiveValues(environment), maximumProjectionBytes)
     private val diagnosticRedactor = ProgressRedactor(artifactRedactor.sensitiveValues)
     internal val logPrivacy: MvpLogPrivacy by lazy { MvpLogPrivacy(artifactRedactor) }
     val phases = linkedMapOf<String, PhaseEvidence>()

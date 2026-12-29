@@ -387,9 +387,10 @@ private fun requirePublicSettings(configuration: BuiltinHarnessConfiguration, va
     val address = URI(configuration.baseUrl)
     // A host without a dot can also be an ordinary word in a model name, so it counts only with its port or path.
     val host = Regex.escape(address.host)
+    val port = if (address.port == -1) 443 else address.port
     val path = address.path.orEmpty().trimEnd('/')
     val spelled = if ('.' in address.host) Regex(host, RegexOption.IGNORE_CASE) else Regex(
-        "(?<![A-Za-z0-9.-])$host(:[0-9]+(?![A-Za-z0-9])${if (path.isEmpty()) "" else "|${Regex.escape(path)}(?![A-Za-z0-9._-])"})",
+        "(?<![A-Za-z0-9.-])$host(:$port(?![A-Za-z0-9.])${if (path.isEmpty()) "" else "|${Regex.escape(path)}(?![A-Za-z0-9._-])"})",
         RegexOption.IGNORE_CASE,
     )
     settings.forEach { (name, value) ->

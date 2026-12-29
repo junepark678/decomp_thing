@@ -3,6 +3,7 @@ package decompengine.mvp
 import decompengine.agent.AgentAccessPolicy
 import decompengine.agent.AgentContextInput
 import decompengine.agent.AgentExecutionLimits
+import decompengine.environmentSensitiveValues
 import decompengine.agent.AgentExecutionOutcome
 import decompengine.agent.AgentExecutionRequest
 import decompengine.agent.AgentFileChangeKind
@@ -819,7 +820,7 @@ class StreamingLogger private constructor(
     private companion object {
         fun defaultPrivacy(): MvpLogPrivacy {
             val maximum = decompengine.repair.MAXIMUM_REPAIR_PROJECTION_BYTES
-            return MvpLogPrivacy(MvpArtifactRedactor(System.getenv().values, maximum))
+            return MvpLogPrivacy(MvpArtifactRedactor(environmentSensitiveValues(System.getenv()), maximum))
         }
     }
 }
