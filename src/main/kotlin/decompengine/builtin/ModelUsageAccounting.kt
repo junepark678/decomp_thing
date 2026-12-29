@@ -1,13 +1,11 @@
 package decompengine.builtin
 
-import decompengine.builtin.provider.ModelEvent
+import decompengine.builtin.provider.ModelAttempt
 import decompengine.builtin.provider.ModelFailureKind
-import decompengine.builtin.provider.ModelProvider
-import decompengine.builtin.provider.ModelProviderException
-import decompengine.builtin.provider.ModelRequest
-import decompengine.builtin.provider.ModelResponse
-import decompengine.builtin.provider.ModelUsage
+import decompengine.builtin.provider.ModelFinishReason
 import kotlinx.serialization.json.*
+import java.io.BufferedReader
+import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.file.Files
@@ -17,14 +15,16 @@ import java.nio.file.Path
 import java.nio.file.StandardOpenOption.CREATE
 import java.nio.file.StandardOpenOption.READ
 import java.nio.file.StandardOpenOption.WRITE
+import java.nio.file.attribute.PosixFilePermission.GROUP_WRITE
+import java.nio.file.attribute.PosixFilePermission.OTHERS_WRITE
 import java.nio.file.attribute.PosixFilePermissions
-import java.time.Instant
 import java.time.LocalDate
-import java.time.ZoneOffset
+import java.util.TreeMap
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.locks.ReentrantLock
 
-/** Data-only labels for one configured workflow's accounting records. */
 class ModelUsageAccountingConfiguration(
     val path: Path,
     val userLabel: String,
@@ -35,173 +35,120 @@ class ModelUsageAccountingConfiguration(
 ) {
     init {
         require(path.isAbsolute && path.normalize() == path) { "Invalid accounting file configuration" }
-        require(userLabel.matches(Regex("[A-Za-z0-9][A-Za-z0-9_.-]{0,63}"))) { "Invalid accounting label" }
-        require(workflow.matches(Regex("[A-Za-z0-9][A-Za-z0-9_.-]{0,63}"))) { "Invalid accounting workflow" }
-        require(runId.matches(Regex("[A-Za-z0-9][A-Za-z0-9_.-]{0,127}"))) { "Invalid accounting run id" }
-        require(effort.matches(Regex("[A-Za-z0-9][A-Za-z0-9_.-]{0,63}"))) { "Invalid accounting effort" }
+        require(userLabel.matches(USER_PATTERN)) { "Invalid accounting label" }
+        require(workflow.matches(USER_PATTERN) && runId.matches(RUN_PATTERN) && effort.matches(USER_PATTERN)) {
+            "Invalid accounting metadata"
+        }
     }
     override fun toString() = "ModelUsageAccountingConfiguration(redacted)"
 }
 
-/** One public integration point for wrapping a configured provider. */
-fun withModelUsageAccounting(
-    provider: ModelProvider,
+private val USER_PATTERN = Regex("[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
+private val RUN_PATTERN = Regex("[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
+private val MODEL_PATTERN = Regex("[A-Za-z0-9._:/-]{1,200}")
+private val accountingLocks = ConcurrentHashMap<Path, ReentrantLock>()
+
+/** Converts adapter-reported attempts into content-free JSONL rows. */
+fun modelUsageAccountingObserver(
     configuration: ModelUsageAccountingConfiguration,
-    reportAccountingFailure: () -> Unit = { System.err.println("Model usage accounting write failed") },
-): ModelProvider = ModelUsageAccountingProvider(provider, configuration, reportAccountingFailure)
-
-private class ModelUsageAccountingProvider(
-    private val delegate: ModelProvider,
-    private val configuration: ModelUsageAccountingConfiguration,
-    private val reportAccountingFailure: () -> Unit,
-) : ModelProvider {
-    override val identity get() = delegate.identity
-    private val failureReported = AtomicBoolean(false)
-
-    override fun generate(request: ModelRequest, onEvent: (ModelEvent) -> Unit): ModelResponse {
-        var attemptStartedNanos = System.nanoTime()
-        var attemptStartedAt = Instant.now()
-        var current = 1
-        try {
-            val response = delegate.generate(request) { event ->
-                if (event is ModelEvent.Retrying) {
-                    appendIgnoringFailure(Attempt(event.attempt, "retrying", event.kind.name.lowercase(),
-                        elapsedMillis(attemptStartedNanos), attemptStartedAt, null))
-                    current = event.attempt + 1
-                    attemptStartedNanos = System.nanoTime() + event.delay.toNanos()
-                    attemptStartedAt = Instant.now().plus(event.delay)
-                }
-                onEvent(event)
-            }
-            appendIgnoringFailure(Attempt(current,
-                if (response.finishReason == decompengine.builtin.provider.ModelFinishReason.REFUSED) "refused" else "success",
-                null, elapsedMillis(attemptStartedNanos), attemptStartedAt, response.usage))
-            return response
-        } catch (failure: Throwable) {
-            val kind = (failure as? ModelProviderException)?.kind
-            val outcome = when (kind) {
-                ModelFailureKind.REFUSAL -> "refused"
-                ModelFailureKind.CANCELLED -> "cancelled"
-                ModelFailureKind.TIMEOUT -> "timed_out"
-                else -> "failed"
-            }
-            if (System.nanoTime() >= attemptStartedNanos) {
-                appendIgnoringFailure(Attempt(current, outcome, kind?.name?.lowercase(), elapsedMillis(attemptStartedNanos),
-                    attemptStartedAt, null))
-            }
-            throw failure
+    model: String,
+): (ModelAttempt) -> Unit {
+    require(model.matches(MODEL_PATTERN)) { "Invalid accounting model" }
+    val reported = AtomicBoolean(false)
+    return { attempt ->
+        val outcome = when {
+            attempt.finishReason == ModelFinishReason.REFUSED || attempt.failureKind == ModelFailureKind.REFUSAL -> "refused"
+            attempt.failureKind == ModelFailureKind.CANCELLED -> "cancelled"
+            attempt.failureKind == ModelFailureKind.TIMEOUT -> "timed_out"
+            attempt.failureKind != null -> "failed"
+            attempt.finishReason == null -> "failed"
+            else -> "success"
         }
-    }
-
-    private fun appendIgnoringFailure(attempt: Attempt) {
-        try { appendAccountingLine(configuration, delegate.identity?.model ?: "unknown", attempt) }
+        try { appendAccountingLine(configuration, model, attempt, outcome) }
         catch (_: Exception) {
-            if (failureReported.compareAndSet(false, true)) try { reportAccountingFailure() } catch (_: Exception) { }
+            if (reported.compareAndSet(false, true)) System.err.println("Model usage accounting write failed")
         }
     }
-
-    private fun elapsedMillis(started: Long) = ((System.nanoTime() - started).coerceAtLeast(0) / 1_000_000)
 }
 
-private data class Attempt(
-    val number: Int,
-    val outcome: String,
-    val failureKind: String?,
-    val durationMillis: Long,
-    val time: Instant,
-    val usage: ModelUsage?,
+data class ModelUsageTotals(
+    val user: String,
+    val model: String,
+    val day: LocalDate,
+    val requests: Long,
+    val unknownUsageRequests: Long,
+    val estimatedUsageRequests: Long,
+    val inputTokens: Long,
+    val outputTokens: Long,
+    val reasoningTokens: Long,
 )
 
-private val accountingLocks = ConcurrentHashMap<Path, Any>()
+data class ModelUsageReadResult(val totals: List<ModelUsageTotals>, val skippedLines: Long)
 
-private fun appendAccountingLine(configuration: ModelUsageAccountingConfiguration, model: String, attempt: Attempt) {
-    val path = configuration.path
-    val roots = configuration.protectedRoots.map { it.toAbsolutePath().normalize() }
-    require(roots.none { path.startsWith(it) }) { "Accounting path is not permitted" }
-    val parent = path.parent ?: throw IllegalArgumentException("Accounting path is not permitted")
-    require(roots.none { parent.startsWith(it) }) { "Accounting path is not permitted" }
-    Files.createDirectories(parent, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")))
-    require(!Files.isSymbolicLink(parent) && !Files.isSymbolicLink(path)) { "Accounting path is not permitted" }
-    val realParent = parent.toRealPath()
-    require(roots.none { root -> realParent.startsWith(root) ||
-        (Files.exists(root, NOFOLLOW_LINKS) && realParent.startsWith(root.toRealPath())) }) {
-        "Accounting path is not permitted"
-    }
-    if (Files.exists(path, NOFOLLOW_LINKS)) {
-        require(Files.isRegularFile(path, NOFOLLOW_LINKS) &&
-            Files.getPosixFilePermissions(path, NOFOLLOW_LINKS) == PosixFilePermissions.fromString("rw-------")) {
-            "Accounting path is not permitted"
-        }
-    }
-    val line = buildJsonObject {
-        put("time", attempt.time.toString()); put("user", configuration.userLabel); put("runId", configuration.runId)
-        put("workflow", configuration.workflow); put("model", model); put("effort", configuration.effort)
-        put("outcome", attempt.outcome); put("failureKind", attempt.failureKind?.let(::JsonPrimitive) ?: JsonNull)
-        put("durationMillis", attempt.durationMillis); put("attempt", attempt.number)
-        put("inputTokens", attempt.usage?.inputTokens?.let(::JsonPrimitive) ?: JsonNull)
-        put("outputTokens", attempt.usage?.outputTokens?.let(::JsonPrimitive) ?: JsonNull)
-        put("reasoningTokens", attempt.usage?.reasoningTokens?.let(::JsonPrimitive) ?: JsonNull)
-        put("estimated", attempt.usage?.estimated?.let(::JsonPrimitive) ?: JsonNull)
-    }.toString() + "\n"
-    val bytes = line.toByteArray(Charsets.UTF_8)
-    synchronized(accountingLocks.computeIfAbsent(path) { Any() }) {
-        FileChannel.open(path, setOf<OpenOption>(CREATE, READ, WRITE, NOFOLLOW_LINKS),
-            PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------"))).use { channel ->
-            channel.lock().use {
-                val size = channel.size()
-                if (size > 0) {
-                    channel.position(size - 1)
-                    val lastByte = ByteBuffer.allocate(1)
-                    channel.read(lastByte)
-                    if (lastByte.array()[0] != '\n'.code.toByte()) {
-                        channel.write(ByteBuffer.wrap(byteArrayOf('\n'.code.toByte())))
-                    }
-                }
-                channel.position(channel.size())
-                val buffer = ByteBuffer.wrap(bytes)
-                while (buffer.hasRemaining()) channel.write(buffer)
-                channel.force(true)
-            }
-        }
-    }
+private data class TotalsKey(val user: String, val model: String, val day: LocalDate) : Comparable<TotalsKey> {
+    override fun compareTo(other: TotalsKey): Int = compareValuesBy(this, other, TotalsKey::day, TotalsKey::user, TotalsKey::model)
 }
 
-data class ModelUsageTotals(val user: String, val model: String, val day: LocalDate, val requests: Long,
-                            val inputTokens: Long, val outputTokens: Long, val reasoningTokens: Long)
-
-data class ModelUsageReadResult(val totals: List<ModelUsageTotals>, val skippedLines: Int) {
-    val skippedIncompleteFinalLine: Boolean get() = skippedLines > 0
+private class MutableTotals(val key: TotalsKey) {
+    var requests = 0L
+    var unknown = 0L
+    var estimated = 0L
+    var input = 0L
+    var output = 0L
+    var reasoning = 0L
+    fun freeze() = ModelUsageTotals(key.user, key.model, key.day, requests, unknown, estimated, input, output, reasoning)
 }
 
-/** Reads complete JSONL records; an incomplete final append is reported without exposing its contents. */
 fun readModelUsageAccounting(path: Path): ModelUsageReadResult {
-    val bytes = Files.readAllBytes(path)
-    val newline = bytes.lastOrNull() == '\n'.code.toByte()
-    val text = bytes.toString(Charsets.UTF_8)
-    val lines = text.split('\n').dropLast(1)
-    var skippedLines = if (bytes.isNotEmpty() && !newline) 1 else 0
-    val records = lines.mapNotNull { line ->
-        val record = runCatching { Json.parseToJsonElement(line).jsonObject }.getOrNull()
-        val valid = record?.let {
-            val user = it["user"] as? JsonPrimitive
-            val model = it["model"] as? JsonPrimitive
-            val time = it["time"] as? JsonPrimitive
-            user?.isString == true && model?.isString == true && time?.isString == true &&
-                runCatching { LocalDate.parse(time.content.substring(0, 10)) }.isSuccess
-        } == true
-        if (valid) record else { skippedLines++; null }
+    val totals = TreeMap<TotalsKey, MutableTotals>()
+    var skipped = 0L
+    Files.newBufferedReader(path, Charsets.UTF_8).use { reader ->
+        val line = StringBuilder()
+        while (true) {
+            val character = reader.read()
+            if (character == -1) {
+                if (line.isNotEmpty()) skipped++
+                break
+            }
+            if (character == '\n'.code) {
+                val record = runCatching { Json.parseToJsonElement(line.toString().removeSuffix("\r")).jsonObject }.getOrNull()
+                if (record == null || !addRecord(record, totals)) skipped++
+                line.setLength(0)
+            } else line.append(character.toChar())
+        }
     }
-    val totals = records.groupBy { record ->
-        Triple(record.getValue("user").jsonPrimitive.content, record.getValue("model").jsonPrimitive.content,
-            LocalDate.parse(record.getValue("time").jsonPrimitive.content.substring(0, 10)))
-    }.map { (key, group) ->
-        ModelUsageTotals(key.first, key.second, key.third, group.size.toLong(),
-            group.sumOf { (it["inputTokens"] as? JsonPrimitive)?.longOrNull ?: 0L },
-            group.sumOf { (it["outputTokens"] as? JsonPrimitive)?.longOrNull ?: 0L },
-            group.sumOf { (it["reasoningTokens"] as? JsonPrimitive)?.longOrNull ?: 0L })
-    }.sortedWith(compareBy({ it.day }, { it.user }, { it.model }))
-    return ModelUsageReadResult(totals, skippedLines)
+    return ModelUsageReadResult(totals.values.map(MutableTotals::freeze), skipped)
 }
+
+private fun addRecord(record: JsonObject, totals: TreeMap<TotalsKey, MutableTotals>): Boolean {
+    val user = (record["user"] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return false
+    val model = (record["model"] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return false
+    if (!user.matches(USER_PATTERN) || !model.matches(MODEL_PATTERN)) return false
+    val time = (record["time"] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return false
+    val day = runCatching { LocalDate.parse(time.take(10)) }.getOrNull() ?: return false
+    val input = nonNegativeLong(record, "inputTokens")
+    val output = nonNegativeLong(record, "outputTokens")
+    val reasoning = nonNegativeLong(record, "reasoningTokens")
+    if (input == INVALID_TOKEN_COUNT || output == INVALID_TOKEN_COUNT || reasoning == INVALID_TOKEN_COUNT) return false
+    val estimated = (record["estimated"] as? JsonPrimitive)?.booleanOrNull ?: false
+    val item = totals.getOrPut(TotalsKey(user, model, day)) { MutableTotals(TotalsKey(user, model, day)) }
+    item.requests++
+    if (input == null || output == null) item.unknown++
+    if (estimated) item.estimated++
+    item.input += input ?: 0L
+    item.output += output ?: 0L
+    item.reasoning += reasoning ?: 0L
+    return true
+}
+
+private fun nonNegativeLong(record: JsonObject, field: String): Long? {
+    val value = record[field] ?: return null
+    if (value == JsonNull) return null
+    val number = (value as? JsonPrimitive)?.longOrNull ?: return null
+    return number.takeIf { it >= 0 } ?: INVALID_TOKEN_COUNT
+}
+
+private const val INVALID_TOKEN_COUNT = -1L
 
 fun printModelUsageAccounting(path: Path, output: java.io.PrintStream = System.out, error: java.io.PrintStream = System.err): Int {
     val result = try { readModelUsageAccounting(path) } catch (_: Exception) {
@@ -210,10 +157,89 @@ fun printModelUsageAccounting(path: Path, output: java.io.PrintStream = System.o
     }
     if (result.totals.isEmpty()) output.println("no usage recorded")
     result.totals.forEach { row ->
-        output.println("${row.day} user=${row.user} model=${row.model} requests=${row.requests} input=${row.inputTokens} output=${row.outputTokens} reasoning=${row.reasoningTokens}")
+        output.println("${row.day} user=${row.user} model=${row.model} requests=${row.requests} unknownUsage=${row.unknownUsageRequests} estimatedUsage=${row.estimatedUsageRequests} input=${row.inputTokens} output=${row.outputTokens} reasoning=${row.reasoningTokens}")
     }
     if (result.skippedLines > 0) error.println("Skipped ${result.skippedLines} invalid or incomplete accounting line(s)")
     return 0
+}
+
+private fun appendAccountingLine(config: ModelUsageAccountingConfiguration, model: String, attempt: ModelAttempt, outcome: String) {
+    val rawParent = config.path.parent ?: throw IOException("Accounting path unavailable")
+    val roots = config.protectedRoots.map { it.toAbsolutePath().normalize() }
+    var ancestor = rawParent
+    while (!Files.exists(ancestor)) ancestor = ancestor.parent ?: throw IOException("Accounting path unavailable")
+    val candidateParent = ancestor.toRealPath().resolve(ancestor.relativize(rawParent)).normalize()
+    checkOutsideRoots(candidateParent, roots)
+    Files.createDirectories(candidateParent, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")))
+    val realParent = candidateParent.toRealPath()
+    checkOutsideRoots(realParent, roots)
+    val permissions = Files.getPosixFilePermissions(realParent, NOFOLLOW_LINKS)
+    require(GROUP_WRITE !in permissions && OTHERS_WRITE !in permissions &&
+        Files.getOwner(realParent, NOFOLLOW_LINKS).name == System.getProperty("user.name")) {
+        "Accounting directory is not private"
+    }
+    val target = realParent.resolve(config.path.fileName.toString())
+    if (Files.exists(target, NOFOLLOW_LINKS)) {
+        require(Files.isRegularFile(target, NOFOLLOW_LINKS) &&
+            Files.getPosixFilePermissions(target, NOFOLLOW_LINKS) == PosixFilePermissions.fromString("rw-------")) {
+            "Accounting file is not private"
+        }
+    }
+    val json = buildJsonObject {
+        put("time", attempt.startedAt.toString()); put("user", config.userLabel); put("runId", config.runId)
+        put("workflow", config.workflow); put("model", model); put("effort", config.effort)
+        put("outcome", outcome); put("failureKind", attempt.failureKind?.name?.lowercase()?.let(::JsonPrimitive) ?: JsonNull)
+        put("durationMillis", attempt.duration.toMillis()); put("attempt", attempt.number)
+        put("inputTokens", attempt.usage?.inputTokens?.let(::JsonPrimitive) ?: JsonNull)
+        put("outputTokens", attempt.usage?.outputTokens?.let(::JsonPrimitive) ?: JsonNull)
+        put("reasoningTokens", attempt.usage?.reasoningTokens?.let(::JsonPrimitive) ?: JsonNull)
+        put("estimated", attempt.usage?.estimated?.let(::JsonPrimitive) ?: JsonNull)
+    }.toString() + "\n"
+    val bytes = json.toByteArray(Charsets.UTF_8)
+    val interrupted = Thread.interrupted()
+    var interruptedWhileWaiting = false
+    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(1)
+    val lock = accountingLocks.computeIfAbsent(target) { ReentrantLock() }
+    var acquired = false
+    try {
+        val remaining = (deadline - System.nanoTime()).coerceAtLeast(0)
+        acquired = lock.tryLock(remaining, TimeUnit.NANOSECONDS)
+        if (!acquired) throw IOException("Accounting file unavailable")
+        FileChannel.open(target, setOf<OpenOption>(CREATE, READ, WRITE, NOFOLLOW_LINKS),
+            PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------"))).use { channel ->
+            var fileLock = try { channel.tryLock() } catch (_: java.nio.channels.OverlappingFileLockException) { null }
+            while (fileLock == null) {
+                if (System.nanoTime() >= deadline) throw IOException("Accounting file unavailable")
+                Thread.sleep(10)
+                fileLock = try { channel.tryLock() } catch (_: java.nio.channels.OverlappingFileLockException) { null }
+            }
+            fileLock.use {
+                val size = channel.size()
+                if (size > 0) {
+                    channel.position(size - 1)
+                    val last = ByteBuffer.allocate(1)
+                    channel.read(last)
+                    if (last.array()[0] != '\n'.code.toByte()) channel.write(ByteBuffer.wrap(byteArrayOf('\n'.code.toByte())))
+                }
+                channel.position(channel.size())
+                val buffer = ByteBuffer.wrap(bytes)
+                while (buffer.hasRemaining()) channel.write(buffer)
+                channel.force(true)
+            }
+        }
+    } catch (failure: InterruptedException) {
+        interruptedWhileWaiting = true
+        throw IOException("Accounting file unavailable")
+    } finally {
+        if (acquired) lock.unlock()
+        if (interrupted || interruptedWhileWaiting) Thread.currentThread().interrupt()
+    }
+}
+
+private fun checkOutsideRoots(parent: Path, roots: List<Path>) {
+    require(roots.none { root ->
+        parent.startsWith(root) || (Files.exists(root) && parent.startsWith(root.toRealPath()))
+    }) { "Accounting path is not permitted" }
 }
 
 fun defaultModelUsageAccountingPath(): Path {

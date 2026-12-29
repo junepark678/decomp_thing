@@ -111,7 +111,7 @@ internal fun runModelUsage(
         error.println("usage: llm_bin_patch usage [--file <jsonl-file>]")
         return 2
     }
-    if (usingDefault && !Files.exists(path, LinkOption.NOFOLLOW_LINKS)) {
+    if (usingDefault && Files.notExists(path, LinkOption.NOFOLLOW_LINKS)) {
         output.println("no usage recorded")
         return 0
     }

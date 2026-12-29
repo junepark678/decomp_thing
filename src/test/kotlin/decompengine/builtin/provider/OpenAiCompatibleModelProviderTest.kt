@@ -3,10 +3,14 @@ package decompengine.builtin.provider
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import decompengine.agent.AgentCancellationSource
+import decompengine.builtin.ModelUsageAccountingConfiguration
+import decompengine.builtin.modelUsageAccountingObserver
 import kotlinx.serialization.json.*
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.time.Duration
+import java.nio.file.Files
+import java.nio.file.Path
 import java.time.ZoneOffset
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
@@ -15,10 +19,15 @@ import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+import org.junit.jupiter.api.io.TempDir
 import kotlin.test.*
 
 class OpenAiCompatibleModelProviderTest {
+    @TempDir lateinit var temp: Path
     private val key = "fixture-secret-not-a-credential"
+    private fun accounting(path: Path) = modelUsageAccountingObserver(
+        ModelUsageAccountingConfiguration(path, "test-user", "repair", "run-1", "high", emptyList()), "fixture-model")
     private fun request(limits: ModelCallLimits = ModelCallLimits(), tools: List<ModelToolDefinition> = emptyList()) =
         ModelRequest(listOf(ModelMessage(ModelRole.USER, "inspect source")), tools, limits)
     private fun tool() = ModelToolDefinition("read_file", "Read authorized source", buildJsonObject {
@@ -566,6 +575,142 @@ class OpenAiCompatibleModelProviderTest {
         assertEquals(1, count.get())
     }
 
+    @Test fun `accounting observes one successful request actually sent`() {
+        val path = temp.resolve("success.jsonl")
+        server({ exchange, _ -> exchange.sse(success()) }, attemptObserver = accounting(path)) { provider, count ->
+            provider.generate(request()) {}
+            assertEquals(count.get(), Files.readAllLines(path).size)
+            assertEquals(1, count.get())
+        }
+    }
+
+    @Test fun `accounting observes retry and success as two sent requests`() {
+        val path = temp.resolve("retry.jsonl")
+        server({ exchange, n -> if (n == 1) exchange.reply(429, "transient") else exchange.sse(success()) },
+            attemptObserver = accounting(path)) { provider, count ->
+            provider.generate(request()) {}
+            val rows = Files.readAllLines(path)
+            assertEquals(count.get(), rows.size)
+            assertEquals(2, count.get())
+            assertTrue(rows.first().contains("\"outcome\":\"failed\""))
+        }
+    }
+
+    @Test fun `accounting records refusal reported by adapter`() {
+        val path = temp.resolve("refusal.jsonl")
+        server({ exchange, _ -> exchange.reply(400, "{\"error\":{\"code\":\"cyber_policy\"}}") },
+            attemptObserver = accounting(path)) { provider, count ->
+            assertEquals(ModelFailureKind.REFUSAL, assertFailsWith<ModelProviderException> { provider.generate(request()) {} }.kind)
+            assertEquals(count.get(), Files.readAllLines(path).size)
+            assertTrue(Files.readString(path).contains("\"outcome\":\"refused\""))
+        }
+    }
+
+    @Test fun `accounting records timeout for a sent silent stream`() {
+        val path = temp.resolve("timeout.jsonl")
+        val release = CountDownLatch(1)
+        server({ exchange, _ -> exchange.beginSse(); exchange.responseBody.flush(); release.await(3, TimeUnit.SECONDS) },
+            attemptObserver = accounting(path)) { provider, count ->
+            try {
+                val limits = ModelCallLimits(streamIdleTimeout = Duration.ofMillis(100), overallTimeout = Duration.ofSeconds(2))
+                assertEquals(ModelFailureKind.TIMEOUT,
+                    assertFailsWith<ModelProviderException> { provider.generate(request(limits)) {} }.kind)
+                assertEquals(count.get(), Files.readAllLines(path).size)
+                assertTrue(Files.readString(path).contains("\"outcome\":\"timed_out\""))
+            } finally { release.countDown() }
+        }
+    }
+
+    @Test fun `accounting records cancellation during a silent stream`() {
+        val path = temp.resolve("cancel-stream.jsonl")
+        val source = AgentCancellationSource()
+        val release = CountDownLatch(1)
+        server({ exchange, _ ->
+            exchange.beginSse(); exchange.responseBody.write(events(text("started")).toByteArray()); exchange.responseBody.flush()
+            release.await(3, TimeUnit.SECONDS)
+        }, attemptObserver = accounting(path)) { provider, count ->
+            try {
+                val req = ModelRequest(request().messages, cancellation = source.cancellation)
+                assertEquals(ModelFailureKind.CANCELLED, assertFailsWith<ModelProviderException> {
+                    provider.generate(req) { if (it is ModelEvent.TextDelta) source.cancel() }
+                }.kind)
+                assertEquals(count.get(), Files.readAllLines(path).size)
+                assertTrue(Files.readString(path).contains("\"outcome\":\"cancelled\""))
+            } finally { release.countDown() }
+        }
+    }
+
+    @Test fun `accounting writes interrupt cancellation and restores interrupt flag`() {
+        val path = temp.resolve("interrupt.jsonl")
+        val clientThread = AtomicReference<Thread>()
+        val release = CountDownLatch(1)
+        server({ exchange, _ ->
+            exchange.beginSse(); exchange.responseBody.flush()
+            Thread.sleep(80)
+            clientThread.get().interrupt()
+            release.await(3, TimeUnit.SECONDS)
+        }, attemptObserver = accounting(path)) { provider, count ->
+            clientThread.set(Thread.currentThread())
+            try {
+                assertEquals(ModelFailureKind.CANCELLED,
+                    assertFailsWith<ModelProviderException> { provider.generate(request()) {} }.kind)
+                assertTrue(Thread.currentThread().isInterrupted)
+                Thread.interrupted()
+                assertEquals(count.get(), Files.readAllLines(path).size)
+                assertTrue(Files.readString(path).contains("\"outcome\":\"cancelled\""))
+            } finally {
+                Thread.interrupted()
+                release.countDown()
+            }
+        }
+    }
+
+    @Test fun `accounting records only sent request when cancelled during retry wait`() {
+        val path = temp.resolve("cancel-retry.jsonl")
+        val source = AgentCancellationSource()
+        server({ exchange, _ -> exchange.reply(429, "transient") }, attemptObserver = accounting(path)) { provider, count ->
+            val req = ModelRequest(request().messages, cancellation = source.cancellation)
+            assertEquals(ModelFailureKind.CANCELLED, assertFailsWith<ModelProviderException> {
+                provider.generate(req) { if (it is ModelEvent.Retrying) source.cancel() }
+            }.kind)
+            assertEquals(1, count.get())
+            assertEquals(count.get(), Files.readAllLines(path).size)
+        }
+    }
+
+    @Test fun `accounting preserves usage when caller callback throws after usage event`() {
+        val path = temp.resolve("callback.jsonl")
+        server({ exchange, _ -> exchange.sse(events(text("answer"), chunk(finish = "stop"), usage(5, 2, 3), "[DONE]")) },
+            attemptObserver = accounting(path)) { provider, count ->
+            val sentinel = IllegalStateException("consumer stopped")
+            assertSame(sentinel, assertFailsWith<IllegalStateException> {
+                provider.generate(request()) { if (it is ModelEvent.Usage) throw sentinel }
+            })
+            assertEquals(count.get(), Files.readAllLines(path).size)
+            val row = Json.parseToJsonElement(Files.readString(path).trim()).jsonObject
+            assertEquals(5, row.getValue("inputTokens").jsonPrimitive.int)
+            assertEquals(3, row.getValue("reasoningTokens").jsonPrimitive.int)
+            assertEquals("failed", row.getValue("outcome").jsonPrimitive.content)
+        }
+    }
+
+    @Test fun `oversized request is not reported because it was never sent`() {
+        val path = temp.resolve("oversized.jsonl")
+        server({ exchange, _ -> exchange.sse(success()) }, attemptObserver = accounting(path)) { provider, count ->
+            val req = ModelRequest(listOf(ModelMessage(ModelRole.USER, "x".repeat(4096))), limits = ModelCallLimits(maxRequestBytes = 128))
+            assertFailsWith<ModelProviderException> { provider.generate(req) {} }
+            assertEquals(0, count.get())
+            assertFalse(Files.exists(path))
+        }
+    }
+
+    @Test fun `observer failure never changes provider response`() {
+        server({ exchange, _ -> exchange.sse(success()) }, attemptObserver = { throw IllegalStateException("observer") }) { provider, count ->
+            assertEquals("hello", provider.generate(request()) {}.text)
+            assertEquals(1, count.get())
+        }
+    }
+
     private fun HttpExchange.beginSse() { responseHeaders.set("Content-Type", "text/event-stream; charset=utf-8"); sendResponseHeaders(200, 0) }
     private fun HttpExchange.sse(body: String) { beginSse(); responseBody.write(body.toByteArray()) }
     private fun HttpExchange.reply(status: Int, body: String) { sendResponseHeaders(status, body.toByteArray().size.toLong()); responseBody.write(body.toByteArray()) }
@@ -576,7 +721,12 @@ class OpenAiCompatibleModelProviderTest {
         responseBody.write(second)
     }
 
-    private fun server(handler: (HttpExchange, Int) -> Unit, effort: String? = null, test: (ModelProvider, AtomicInteger) -> Unit) {
+    private fun server(
+        handler: (HttpExchange, Int) -> Unit,
+        effort: String? = null,
+        attemptObserver: ((ModelAttempt) -> Unit)? = null,
+        test: (ModelProvider, AtomicInteger) -> Unit,
+    ) {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 4)
         val executor = Executors.newVirtualThreadPerTaskExecutor()
         val requests = AtomicInteger()
@@ -591,7 +741,7 @@ class OpenAiCompatibleModelProviderTest {
         try {
             val configuration = OpenAiCompatibleConfiguration("http://127.0.0.1:${server.address.port}/v1", "fixture-model", key,
                 allowLoopbackHttp = true, reasoningEffort = effort)
-            test(OpenAiCompatibleModelProvider(configuration), requests)
+            test(OpenAiCompatibleModelProvider(configuration, attemptObserver), requests)
             failures.peek()?.let { throw AssertionError("Fixture server failed", it) }
         } finally { server.stop(0); executor.shutdownNow(); assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS)) }
     }

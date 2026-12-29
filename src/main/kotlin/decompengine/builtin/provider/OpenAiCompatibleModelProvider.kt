@@ -43,7 +43,10 @@ class OpenAiCompatibleConfiguration(
 }
 
 /** Streaming Chat Completions is confined to this adapter; the harness sees ModelProvider v1. */
-class OpenAiCompatibleModelProvider(private val configuration: OpenAiCompatibleConfiguration) : ModelProvider {
+class OpenAiCompatibleModelProvider(
+    private val configuration: OpenAiCompatibleConfiguration,
+    private val attemptObserver: ((ModelAttempt) -> Unit)? = null,
+) : ModelProvider {
     override val identity = ModelProviderIdentity("openai-compatible/${sha256(configuration.endpoint.toASCIIString())}", configuration.model)
 
     override fun generate(request: ModelRequest, onEvent: (ModelEvent) -> Unit): ModelResponse {
@@ -58,6 +61,21 @@ class OpenAiCompatibleModelProvider(private val configuration: OpenAiCompatibleC
             .build().use { client ->
                 for (attempt in 1..limits.maxRetries + 1) {
                     checkActive(request, deadline)
+                    val startedAt = Instant.now()
+                    val startedNanos = System.nanoTime()
+                    var handedToClient = false
+                    var attemptObserved = false
+                    var observedUsage: ModelUsage? = null
+                    fun observe(finish: ModelFinishReason? = null, failure: ModelFailureKind? = null) {
+                        if (handedToClient && !attemptObserved) {
+                            attemptObserved = true
+                            try {
+                                attemptObserver?.invoke(ModelAttempt(attempt, startedAt,
+                                    Duration.ofNanos((System.nanoTime() - startedNanos).coerceAtLeast(0)),
+                                    finish, failure, observedUsage))
+                            } catch (_: Throwable) { }
+                        }
+                    }
                     val attemptDeadline = minOf(deadline, System.nanoTime() + limits.requestTimeout.toNanos())
                     val wire = HttpRequest.newBuilder(configuration.endpoint)
                         .header("Authorization", "Bearer ${configuration.apiKey}")
@@ -72,6 +90,7 @@ class OpenAiCompatibleModelProvider(private val configuration: OpenAiCompatibleC
                         stream
                     } }
                     catch (_: Exception) { fail(ModelFailureKind.TRANSPORT) }
+                    handedToClient = true
                     try {
                         val response = await(exchange, request, attemptDeadline)
                         val status = response.statusCode()
@@ -89,20 +108,37 @@ class OpenAiCompatibleModelProvider(private val configuration: OpenAiCompatibleC
                             val transient = status in setOf(408, 429, 500, 502, 503, 504)
                             val refusal = isPolicyRefusal(readErrorClassificationBody(stream, request, attemptDeadline))
                             stream.close() // Discard the bounded classification body immediately.
-                            if (refusal) throw ModelProviderException(ModelFailureKind.REFUSAL, false, status)
+                            if (refusal) {
+                                observe(failure = ModelFailureKind.REFUSAL)
+                                throw ModelProviderException(ModelFailureKind.REFUSAL, false, status)
+                            }
                             if (!transient || attempt > limits.maxRetries) {
+                                observe(failure = kind)
                                 throw ModelProviderException(kind, transient, status)
                             }
                             val guidance = response.headers().firstValue("Retry-After").orElse(null)
                             val delay = retryDelay(guidance, attempt, limits, kind, status)
-                            if (delay >= remaining(deadline)) throw ModelProviderException(kind, true, status)
+                            if (delay >= remaining(deadline)) {
+                                observe(failure = kind)
+                                throw ModelProviderException(kind, true, status)
+                            }
+                            observe(failure = kind)
                             onEvent(ModelEvent.Retrying(attempt, kind, delay))
                             pause(delay, request, deadline)
                             continue
                         }
                         if (response.headers().firstValue("Content-Type").orElse("").substringBefore(';').trim()
                             .lowercase() != "text/event-stream") fail(ModelFailureKind.MALFORMED_RESPONSE)
-                        return decode(stream, request, attemptDeadline, body.size, secrets, attempt, onEvent)
+                        val result = decode(stream, request, attemptDeadline, body.size, secrets, attempt, onEvent) {
+                            observedUsage = it
+                        }
+                        observe(finish = result.finishReason)
+                        return result
+                    } catch (failure: Throwable) {
+                        if (handedToClient && !attemptObserved) {
+                            observe(failure = (failure as? ModelProviderException)?.kind)
+                        }
+                        throw failure
                     } finally {
                         // Own and close the subscriber before headers arrive, including cancellation races.
                         stream.close()
@@ -162,7 +198,7 @@ class OpenAiCompatibleModelProvider(private val configuration: OpenAiCompatibleC
 
     private fun decode(
         stream: BoundedBody, request: ModelRequest, deadline: Long, inputBytes: Int,
-        secrets: List<String>, attempt: Int, onEvent: (ModelEvent) -> Unit,
+        secrets: List<String>, attempt: Int, onEvent: (ModelEvent) -> Unit, onUsage: (ModelUsage) -> Unit,
     ): ModelResponse {
         val limits = request.limits
         val text = StringBuilder()
@@ -264,6 +300,7 @@ class OpenAiCompatibleModelProvider(private val configuration: OpenAiCompatibleC
             (finish == ModelFinishReason.TOOL_CALLS) != calls.isNotEmpty()) fail(ModelFailureKind.MALFORMED_RESPONSE)
         // Unknown tokenizers use one UTF-8 byte per token as a conservative measured equivalent.
         val measured = usage ?: ModelUsage(inputBytes.toLong(), outputBytes, true)
+        onUsage(measured)
         if (measured.outputTokens > limits.maxOutputTokens) fail(ModelFailureKind.RESOURCE_EXHAUSTED)
         calls.forEach { onEvent(ModelEvent.ToolCall(it)) }
         onEvent(ModelEvent.Usage(measured))
