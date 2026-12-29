@@ -201,6 +201,7 @@ class BuiltinAgentHarness(
                 stop = when (failure.kind) {
                     ModelFailureKind.CANCELLED -> if (request.cancellation.isCancellationRequested() || Thread.currentThread().isInterrupted)
                         BuiltinStop.CANCELLED else BuiltinStop.EXHAUSTED
+                    ModelFailureKind.REFUSAL -> BuiltinStop.REFUSED
                     ModelFailureKind.RESOURCE_EXHAUSTED, ModelFailureKind.TIMEOUT -> BuiltinStop.EXHAUSTED
                     else -> BuiltinStop.PROVIDER_FAILED
                 }
@@ -455,8 +456,8 @@ class BuiltinAgentHarness(
                         })
                         control.checkpoint()
                         return when {
-                            validation == BuiltinCompletion.REQUIRED -> BuiltinStop.VALIDATION_REQUIRED
                             changes.isEmpty() -> BuiltinStop.NO_CHANGE
+                            validation == BuiltinCompletion.REQUIRED -> BuiltinStop.VALIDATION_REQUIRED
                             else -> BuiltinStop.COMPLETED
                         }
                     }

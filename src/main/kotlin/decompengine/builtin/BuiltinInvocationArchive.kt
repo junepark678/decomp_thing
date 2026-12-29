@@ -245,7 +245,8 @@ internal fun verifyBuiltinInvocationArchive(bytes: ByteArray, identity: BuiltinI
     }
     check(receipt.getValue("estimated").jsonPrimitive.boolean == usage.getValue("estimated").jsonPrimitive.boolean)
     if (outcome.startsWith("failed-")) check(resultDigest == agentFileChangeSetSha256(emptyList()))
-    val candidateComplete = inspection.complete && !inspection.indeterminate && cleanup && expectedStop == AgentStopReason.COMPLETED
+    val candidateComplete = inspection.complete && !inspection.indeterminate && cleanup &&
+        expectedStop in setOf(AgentStopReason.COMPLETED, AgentStopReason.NO_CHANGES)
     verifyBuiltinArchiveActions(inspection.records, receipt, candidateComplete)
     VerifiedBuiltinInvocationArchive(identity.binding.requestSha256, identity.promptSha256, resultDigest, outcome,
         candidateComplete,
@@ -311,7 +312,11 @@ private fun verifyBuiltinArchiveActions(records: List<JsonObject>, receipt: Json
         check(receipt["modelCalls"] == JsonPrimitive(modelCalls) && receipt["toolCalls"] == JsonPrimitive(policyCalls))
         check(receipt["inputTokens"] == JsonPrimitive(inputTokens) && receipt["outputTokens"] == JsonPrimitive(outputTokens))
         check(finish == "STOP" && activeTool == null)
-        check(validation == if (receipt["stop"] == JsonPrimitive(BuiltinStop.VALIDATION_REQUIRED.name)) "REQUIRED" else "VALIDATED")
+        when (receipt["stop"]?.jsonPrimitive?.content) {
+            BuiltinStop.VALIDATION_REQUIRED.name -> check(validation == "REQUIRED")
+            BuiltinStop.NO_CHANGE.name -> check(validation in setOf("REQUIRED", "VALIDATED"))
+            else -> check(validation == "VALIDATED")
+        }
     }
 }
 

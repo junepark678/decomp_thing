@@ -334,7 +334,7 @@ internal object ReconstructionAcpEvidenceArchiveVerifier {
                         else -> null
                     },
                 )
-                val exactChange = verifiedReceipt.changes.single()
+                val exactChange = requireNotNull(verifiedReceipt.changes).single()
                 acceptedContributions += VerifiedCandidateAcpContribution(
                     workflow = "reconstruction",
                     taskId = moduleId,
@@ -832,7 +832,7 @@ internal object ReconstructionAcpEvidenceArchiveVerifier {
             checkpoint.executionTerminalOutcome == verified.terminalOutcome &&
             checkpoint.executionReleaseComplete == true
         ) { "checkpoint assessment is cross-paired with a different built-in invocation receipt" }
-        return verified.copy(changes = resultChanges.records)
+        return verified
     }
 
     private fun verifyReceiptRequest(
@@ -959,7 +959,9 @@ internal object ReconstructionAcpEvidenceArchiveVerifier {
             root.requiredObject("outcome", "built-in receipt"),
             bounds,
         )
-        require(eventChanges == resultChanges.records && candidateChangesSha256 == resultChanges.aggregateSha256) {
+        require(eventChanges == resultChanges.records && candidateChangesSha256 == resultChanges.aggregateSha256 &&
+            builtinAuditCoversReceiptChanges(audit as JsonObject, resultChanges.records)
+        ) {
             "built-in receipt event, candidate, and returned changes differ"
         }
         return resultChanges

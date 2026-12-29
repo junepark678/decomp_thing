@@ -635,7 +635,7 @@ internal object RepairAcpEvidenceArchiveVerifier {
                     sizeBytes = change.afterBytes,
                 )
             }
-            require(verified.changes == expectedChanges &&
+            require((!verified.releaseComplete || verified.changes == expectedChanges) &&
                 verified.resultChangesSha256 == agentChangeSetSha256(node.changes)
             ) {
                 "repair agent receipt records differ from the exact workflow change set: ${node.id}"

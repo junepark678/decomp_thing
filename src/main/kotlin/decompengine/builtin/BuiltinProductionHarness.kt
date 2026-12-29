@@ -8,6 +8,7 @@ import decompengine.acp.MonotonicDeadline
 import decompengine.acp.WorkspaceSnapshot
 import decompengine.acp.WorkspaceSnapshotBudget
 import decompengine.agent.AgentExecutionRequest
+import decompengine.agent.AgentCancellation
 import decompengine.agent.AgentFileChange
 import decompengine.agent.AgentHarness
 import decompengine.builtin.provider.ModelProvider
@@ -55,12 +56,21 @@ internal object BuiltinProductionHarness {
         val closed = AtomicBoolean()
         var finalChanges: List<AgentFileChange>? = null
 
-        fun captureChanges(checkpoint: () -> Unit): List<AgentFileChange> {
+        fun captureChanges(checkpoint: () -> Unit, final: Boolean = false): List<AgentFileChange> {
             finalChanges?.let { return it }
-            checkpoint()
+            val selectedBudget = if (final) {
+                WorkspaceSnapshotBudget(
+                    AgentCancellation.NONE,
+                    MonotonicDeadline(java.time.Duration.ofSeconds(30)),
+                    honorCancellation = false,
+                )
+            } else {
+                checkpoint()
+                snapshotBudget
+            }
             if (closed.compareAndSet(false, true)) filesystem.close()
-            val after = WorkspaceSnapshot.capture(request, snapshotBudget)
-            return before.diff(after, request, snapshotBudget).changes.toList().also { finalChanges = it }
+            val after = WorkspaceSnapshot.capture(request, selectedBudget)
+            return before.diff(after, request, selectedBudget).changes.toList().also { finalChanges = it }
         }
 
         return object : BuiltinToolSession {
@@ -76,7 +86,7 @@ internal object BuiltinProductionHarness {
 
             override fun changes(control: BuiltinExecutionControl): List<AgentFileChange> = captureChanges(control::checkpoint)
 
-            override fun finalChanges(): List<AgentFileChange> = captureChanges { }
+            override fun finalChanges(): List<AgentFileChange> = captureChanges({}, final = true)
 
             override fun finalToolAudit() = builtinCapturedAuditJson(audit.snapshot(), emptyList(), emptyList())
 

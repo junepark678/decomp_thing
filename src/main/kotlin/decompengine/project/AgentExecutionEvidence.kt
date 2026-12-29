@@ -47,7 +47,9 @@ import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.util.Collections
 import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
@@ -437,7 +439,8 @@ internal class AcpExecutionReceiptDocument private constructor(
                     loop.stop in setOf(BuiltinStop.COMPLETED, BuiltinStop.VALIDATION_REQUIRED) &&
                     loop.cleanupComplete && loop.modelCalls > 0 &&
                     loop.toolCalls > 0 && events.complete && events.observedEventCount == events.events.size.toLong() &&
-                    eventChanges == returned.changes && candidates == returned.changes && toolAudit != null
+                    eventChanges == returned.changes && candidates == returned.changes && toolAudit != null &&
+                    builtinAuditCoversChanges(toolAudit, returned.changes)
                 val archivedRequest = ArchivedReceiptRequest.capture(request, promptSha256, wirePromptSha256 = null)
                 val candidateSha256 = agentFileChangeSetSha256(candidates)
                 val toolAuditSha256 = toolAudit?.let { sha256(OracleJson.canonicalBytes(it)) }
@@ -523,7 +526,7 @@ internal data class VerifiedAcpExecutionReceiptDocument(
     val terminalOutcome: String,
     val releaseComplete: Boolean,
     val releaseFacts: VerifiedAcpReleaseReceiptFacts?,
-    val changes: List<VerifiedAcpReceiptChange> = releaseFacts?.changes.orEmpty(),
+    val changes: List<VerifiedAcpReceiptChange>? = releaseFacts?.changes,
 )
 
 /**
@@ -581,6 +584,7 @@ internal fun verifyAcpExecutionReceiptDocument(
         "ACP receipt outcome has missing, extra, or duplicate fields"
     }
     var resultChangesSha256 = agentFileChangeSetSha256(emptyList())
+    var verifiedChanges: List<VerifiedAcpReceiptChange>? = null
     val terminalOutcome = when (outcome.receiptString("type")) {
         "returned" -> {
             require(outcome.getValue("failure") is JsonNull) { "returned ACP receipt also contains a failure" }
@@ -616,6 +620,7 @@ internal fun verifyAcpExecutionReceiptDocument(
         }
         val changes = ReconstructionAcpEvidenceArchiveVerifier.verifyBuiltinReleaseReceipt(root)
         resultChangesSha256 = changes.aggregateSha256
+        verifiedChanges = changes.records
         null
     } else if (releaseComplete) {
         require(terminalOutcome == "returned-completed" &&
@@ -672,7 +677,9 @@ internal fun verifyAcpExecutionReceiptDocument(
         }
         session.receiptTextCommitment("harnessId", expected = implementationId, requireNonEmpty = true)
         session.receiptTextCommitment("sessionId", requireNonEmpty = true)
-        ReconstructionAcpEvidenceArchiveVerifier.verifyReleaseCompleteReceipt(root)
+        ReconstructionAcpEvidenceArchiveVerifier.verifyReleaseCompleteReceipt(root).also {
+            verifiedChanges = it.changes
+        }
     } else {
         null
     }
@@ -683,7 +690,42 @@ internal fun verifyAcpExecutionReceiptDocument(
         terminalOutcome,
         releaseComplete,
         releaseFacts,
+        verifiedChanges,
     )
+}
+
+/** Every returned candidate path must have a completed authorized filesystem write. */
+internal fun builtinAuditCoversChanges(audit: JsonObject, changes: List<AgentFileChange>): Boolean {
+    val paths = changes.map { change ->
+        expectedAcpTextCommitment(change.path.rootId).sha256 to
+            expectedAcpTextCommitment(change.path.relativePath).sha256
+    }.toSet()
+    return builtinAuditCoversCommittedPaths(audit, paths)
+}
+
+internal fun builtinAuditCoversReceiptChanges(
+    audit: JsonObject,
+    changes: List<VerifiedAcpReceiptChange>,
+): Boolean = builtinAuditCoversCommittedPaths(
+    audit,
+    changes.map { it.rootId.sha256 to it.relativePath.sha256 }.toSet(),
+)
+
+private fun builtinAuditCoversCommittedPaths(audit: JsonObject, paths: Set<Pair<String, String>>): Boolean {
+    if (paths.isEmpty()) return true
+    val records = (audit["filesystem"] as? JsonArray).orEmpty() + (audit["restoration"] as? JsonArray).orEmpty()
+    val completedWrites = records.mapNotNull { element ->
+        val record = element as? JsonObject ?: return@mapNotNull null
+        if ((record["methodSha256"] as? JsonPrimitive)?.contentOrNull != sha256("fs/write_text_file".toByteArray()) ||
+            (record["outcome"] as? JsonPrimitive)?.contentOrNull != "ALLOWED" ||
+            (record["reason"] as? JsonPrimitive)?.contentOrNull != "COMPLETED"
+        ) return@mapNotNull null
+        val path = record["policyPath"] as? JsonObject ?: return@mapNotNull null
+        val root = (path["rootSha256"] as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
+        val relative = (path["pathSha256"] as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
+        root to relative
+    }.toSet()
+    return paths.all(completedWrites::contains)
 }
 
 private fun JsonObject.receiptString(field: String): String =
