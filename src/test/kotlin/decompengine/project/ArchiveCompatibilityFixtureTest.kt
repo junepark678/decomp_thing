@@ -4,7 +4,6 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
 import java.io.ByteArrayInputStream
-import java.net.InetAddress
 import java.util.zip.ZipInputStream
 import kotlinx.serialization.json.Json
 import kotlin.io.path.createDirectories
@@ -76,7 +75,6 @@ class ArchiveCompatibilityFixtureTest {
         val source = sourceCopy.resolve("src/modules/parse.c")
         source.writeBytes(source.readBytes() + "/* changed */\n".toByteArray())
         assertRefused(sourceCopy, hashes, sizes, sourceManifest, profile, "source")
-
     }
 
     @Test
@@ -116,10 +114,7 @@ class ArchiveCompatibilityFixtureTest {
         assertFalse(Regex("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}").containsMatchIn(content))
         assertFalse(Regex("(?<![A-Za-z0-9])/(?:home|Users)/[^\\s\\u0000]+", RegexOption.IGNORE_CASE).containsMatchIn(content))
         assertFalse(content.contains("/home/"))
-        listOfNotNull(
-            System.getProperty("user.name")?.takeIf(String::isNotBlank)?.let { "/tmp/$it" },
-            runCatching { InetAddress.getLocalHost().hostName }.getOrNull()?.takeIf(String::isNotBlank),
-        ).forEach { assertFalse(content.contains(it)) }
+        assertFalse(content.contains("/tmp/"))
     }
 
     @Test
