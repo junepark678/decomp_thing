@@ -5,6 +5,10 @@ private val secretEnvironmentName = Regex("(?i).*(key|token|secret|password|cred
 private val plainEnvironmentNumber = Regex("[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?")
 private val plainEnvironmentSwitches = setOf("true", "false", "yes", "no", "on", "off", "none", "null", "auto")
 
+/**
+ * The environment values that logs, summaries and retained evidence must hide. Ordinary short values, switches and
+ * numbers stay visible: hiding every `1` or `true` damages retained patches and facts without protecting anything.
+ */
 internal fun environmentSensitiveValues(environment: Map<String, String>): List<String> = environment
     .filter { (name, value) ->
         when {

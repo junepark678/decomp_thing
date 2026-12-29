@@ -879,14 +879,12 @@ private fun runDoctor(args: List<String>) {
     } catch (failure: IllegalArgumentException) {
         doctorUsageError(failure.message ?: "invalid doctor configuration", "--tools-only" in args)
     }
-    val sensitiveValues = if (invocation.options.toolsOnly) emptyList() else doctorSensitiveValues(environment)
+    val sensitiveValues = if (invocation.options.toolsOnly) emptyList() else environmentSensitiveValues(environment)
     val exitCode = runDoctorCliAction(sensitiveValues, toolsOnly = invocation.options.toolsOnly) {
         Doctor(environment = environment, sensitiveValues = sensitiveValues).inspect(invocation.options, invocation.profile)
     }
     if (exitCode != 0) kotlin.system.exitProcess(exitCode)
 }
-
-internal fun doctorSensitiveValues(environment: Map<String, String>): List<String> = environmentSensitiveValues(environment)
 
 /** Doctor reports and escaping ordinary failures share the admitted terminal redactor. */
 internal fun runDoctorCliAction(
