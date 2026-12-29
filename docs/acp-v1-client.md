@@ -197,6 +197,7 @@ and a successful initialize each retain their own limited evidence scope.
 Perform the real credential-free initialize preflight before any workflow:
 
 ```bash
+export ACP_HARNESS=acp
 export ACP_CONFIG_FILE=/absolute/private/path/acp-v1.json
 build/install/llm_bin_patch/bin/llm_bin_patch doctor --workflow all --output ./output
 ```
