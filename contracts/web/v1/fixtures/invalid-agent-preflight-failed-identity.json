@@ -5,6 +5,7 @@
   "data": {
     "status": "failed",
     "inspectionId": null,
-    "reasonCode": "AGENT_PREFLIGHT_FAILED"
+    "reasonCode": "AGENT_PREFLIGHT_FAILED",
+    "selection": null
   }
 }

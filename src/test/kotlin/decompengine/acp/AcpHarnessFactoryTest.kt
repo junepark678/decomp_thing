@@ -1,5 +1,6 @@
 package decompengine.acp
 
+import decompengine.agent.AgentExecutionLimits
 import decompengine.selectPatchStrategy
 import decompengine.agent.AGENT_EXECUTION_CONTRACT_VERSION
 import decompengine.builtin.BuiltinAgentHarness
@@ -95,6 +96,10 @@ class AcpHarnessFactoryTest {
             val limits = assertNotNull(selection.builtinLimits)
             assertEquals(Duration.ofMinutes(10), limits.provider.requestTimeout)
             assertEquals(Duration.ofMinutes(10), limits.provider.streamIdleTimeout)
+            // Only the built-in route waits longer; the shared default that ACP sessions use stays at two minutes.
+            assertEquals(Duration.ofMinutes(10), selection.createHarness().defaultLimits().idleTimeout)
+            assertEquals(Duration.ofMinutes(10), selection.createRepairHarness().defaultLimits().idleTimeout)
+            assertEquals(Duration.ofMinutes(2), AgentExecutionLimits().idleTimeout)
             assertEquals(Duration.ofMinutes(20), limits.provider.overallTimeout)
             assertEquals(128_000, limits.provider.maxOutputTokens)
             assertEquals("fixture-model", selection.model)
@@ -197,8 +202,50 @@ class AcpHarnessFactoryTest {
             makePrivate(keyFile)
             val oversized = assertFailsWith<IllegalArgumentException> { AcpHarnessFactory.fromEnvironment(environment(keyFile)) }
             assertTrue(oversized.message.orEmpty().contains("8192 bytes"))
+
+            keyFile.writeText("fake-key")
+            makePrivate(keyFile)
+            Files.createLink(link, keyFile)
+            val linked = assertFailsWith<IllegalArgumentException> { AcpHarnessFactory.fromEnvironment(environment(keyFile)) }
+            assertTrue(linked.message.orEmpty().contains("exactly one filesystem link"))
         } finally {
             Files.deleteIfExists(link)
+            Files.deleteIfExists(keyFile)
+            Files.deleteIfExists(root)
+        }
+    }
+
+    @Test
+    fun `built-in selection refuses settings the run could not hide and never repeats them`() {
+        val root = Files.createTempDirectory(Path.of(".").toAbsolutePath().normalize(), "builtin-key-admission-")
+        val keyFile = root.resolve("model-key")
+        val environment = mapOf("BASE_URL" to "https://example.invalid/v1", "MODEL" to "fixture-model",
+            "API_KEY_FILE" to keyFile.toString())
+        try {
+            listOf("EMPTY", "1234567890", "********", "REDACTED", "x".repeat(4097)).forEach { key ->
+                keyFile.writeText(key + "\n")
+                makePrivate(keyFile)
+                val failure = assertFailsWith<IllegalArgumentException> { AcpHarnessFactory.fromEnvironment(environment) }
+                assertTrue(failure.message.orEmpty().startsWith("API_KEY_FILE holds a key that cannot be hidden safely"), key.take(12))
+                assertFalse(failure.message.orEmpty().contains(key))
+                assertNull(failure.cause)
+            }
+            val key = "sk-fixture-2174"
+            keyFile.writeText(key)
+            makePrivate(keyFile)
+            listOf("MODEL" to key, "MODEL" to "https://api.example.invalid/v1", "MODEL" to "api.EXAMPLE.invalid/m",
+                "API_USER_LABEL" to key, "API_RUN_ID" to "run-$key",
+            ).forEach { (name, value) ->
+                val failure = assertFailsWith<IllegalArgumentException> { AcpHarnessFactory.fromEnvironment(environment +
+                    ("BASE_URL" to "https://api.example.invalid/v1") + (name to value)) }
+                assertEquals("$name must not contain the API address or key", failure.message)
+            }
+            listOf("fake-key", "x".repeat(4096)).forEach { key ->
+                keyFile.writeText(key + "\n")
+                makePrivate(keyFile)
+                assertEquals(AcpHarnessKind.BUILTIN, AcpHarnessFactory.fromEnvironment(environment).kind)
+            }
+        } finally {
             Files.deleteIfExists(keyFile)
             Files.deleteIfExists(root)
         }

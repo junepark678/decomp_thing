@@ -751,6 +751,14 @@
       "valid": false
     },
     {
+      "file": "fixtures/invalid-agent-preflight-selection-address.json",
+      "valid": false
+    },
+    {
+      "file": "fixtures/invalid-agent-preflight-idle-selection.json",
+      "valid": false
+    },
+    {
       "file": "fixtures/attempt-controls-retry.json",
       "valid": true
     },

@@ -6,6 +6,7 @@
     "status": "failed",
     "inspectionId": "inspection_fixture",
     "reasonCode": "AGENT_PREFLIGHT_FAILED",
-    "error": "/home/user/.config"
+    "error": "/home/user/.config",
+    "selection": null
   }
 }

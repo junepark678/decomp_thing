@@ -5,6 +5,7 @@
   "data": {
     "status": "authenticated",
     "inspectionId": null,
-    "reasonCode": null
+    "reasonCode": null,
+    "selection": null
   }
 }

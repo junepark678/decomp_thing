@@ -440,7 +440,15 @@ internal class AcpExecutionReceiptDocument private constructor(
                     loop.cleanupComplete && loop.modelCalls > 0 &&
                     loop.toolCalls > 0 && events.complete && events.observedEventCount == events.events.size.toLong() &&
                     eventChanges == returned.changes && candidates == returned.changes && toolAudit != null &&
-                    builtinAuditCoversChanges(toolAudit, returned.changes)
+                    loop.modelCalls <= request.limits.maxTurns && returned.usage?.let { usage ->
+                        usage.inputTokens == loop.inputTokens && usage.outputTokens == loop.outputTokens &&
+                            usage.toolCalls == loop.toolCalls
+                    } == true &&
+                    builtinAuditCoversChanges(toolAudit, returned.changes) &&
+                    builtinAuditMatchesToolEvents(toolAudit, loop.toolCalls.toLong(),
+                        events.events.filterIsInstance<ArchivedToolEvent>().map {
+                            BuiltinToolEventClaim(it.toolCallId.sha256, it.title.sha256, it.status)
+                        })
                 val archivedRequest = ArchivedReceiptRequest.capture(request, promptSha256, wirePromptSha256 = null)
                 val candidateSha256 = agentFileChangeSetSha256(candidates)
                 val toolAuditSha256 = toolAudit?.let { sha256(OracleJson.canonicalBytes(it)) }
@@ -710,6 +718,46 @@ internal fun builtinAuditCoversReceiptChanges(
     audit,
     changes.map { it.rootId.sha256 to it.relativePath.sha256 }.toSet(),
 )
+
+/** One archived tool event, by the commitments the receipt keeps instead of the raw call ID and tool name. */
+internal data class BuiltinToolEventClaim(val callIdSha256: String, val toolSha256: String, val status: String)
+
+/**
+ * Every counted call must have started and succeeded under one tool name, and its one audited operation must be the
+ * operation that tool performs. Calls from an earlier, resumed run have no events here, so they never qualify.
+ */
+internal fun builtinAuditMatchesToolEvents(
+    audit: JsonObject,
+    toolCalls: Long,
+    events: List<BuiltinToolEventClaim>,
+): Boolean {
+    fun JsonObject.text(name: String): String? = (get(name) as? JsonPrimitive)?.contentOrNull
+    fun records(name: String): List<JsonObject>? = (audit[name] as? JsonArray)?.map { it as? JsonObject ?: return null }
+    val calls = events.groupBy(BuiltinToolEventClaim::callIdSha256)
+    if (calls.size.toLong() != toolCalls || calls.values.any { call ->
+            call.map(BuiltinToolEventClaim::status) != listOf("in-progress", "succeeded") ||
+                call.map(BuiltinToolEventClaim::toolSha256).distinct().size != 1
+        }) return false
+    val filesystem = records("filesystem") ?: return false
+    val context = records("context") ?: return false
+    val operations = filesystem.map { record ->
+        if (record.text("outcome") != "ALLOWED" || record.text("reason") != "COMPLETED") return false
+        record.text("callIdSha256") to BUILTIN_FILESYSTEM_TOOLS[record.text("methodSha256")].orEmpty()
+    } + context.map { record ->
+        if (record.text("failed") != "false") return false
+        record.text("callIdSha256") to setOfNotNull(record.text("toolSha256"))
+    }
+    return operations.size == calls.size && operations.toMap().size == calls.size &&
+        operations.all { (callId, tools) -> calls[callId]?.first()?.toolSha256 in tools }
+}
+
+/** Shared broker method to the built-in tools that call it, all by commitment. */
+private val BUILTIN_FILESYSTEM_TOOLS: Map<String, Set<String>> = mapOf(
+    "fs/write_text_file" to setOf("write_text"),
+    "fs/read_text_file" to setOf("read_text", "search_text"),
+).entries.associate { (method, tools) ->
+    expectedAcpTextCommitment(method).sha256 to tools.mapTo(mutableSetOf()) { expectedAcpTextCommitment(it).sha256 }
+}
 
 private fun builtinAuditCoversCommittedPaths(audit: JsonObject, paths: Set<Pair<String, String>>): Boolean {
     if (paths.isEmpty()) return true

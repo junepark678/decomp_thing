@@ -65,7 +65,7 @@ class MvpPatchWorkflow(
     private val binaryExecution: BinaryExecutionBoundary = BinaryExecutionBoundaryFactory.fromEnvironment(environment),
     private val harnessProvenance: String? = null,
     private val resourceBudget: RepairResourceBudget = RepairResourceBudget(),
-    private val agentLimits: AgentExecutionLimits = AgentExecutionLimits(
+    private val agentLimits: AgentExecutionLimits = harness.defaultLimits().copy(
         maxOutputBytes = resourceBudget.maximumResponseBytes,
     ),
     private val publicationMode: MvpPublicationMode = MvpPublicationMode.REQUIRE_ACP_RELEASE,

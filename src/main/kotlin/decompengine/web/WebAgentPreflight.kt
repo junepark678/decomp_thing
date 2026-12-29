@@ -1,8 +1,10 @@
 package decompengine.web
 
 import com.sun.net.httpserver.HttpExchange
+import decompengine.acp.AcpHarnessSelection
 import decompengine.acp.AcpPreflightCancelledException
 import decompengine.agent.AgentCancellation
+import decompengine.builtin.BuiltinLoopLimits
 import decompengine.oracle.core.OracleJson
 import decompengine.oracle.core.StrictJsonLimits
 import kotlinx.serialization.json.JsonNull
@@ -13,68 +15,45 @@ import kotlinx.serialization.json.put
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** Public, fixed-vocabulary view of the last explicit agent preflight. */
+/** Public view of the selected agent route: never its address, key or key file. */
 internal data class WebAgentRouteSummary(
     val route: String,
     val model: String?,
     val reasoningEffort: String?,
-    val maxContextBytes: Int?,
-    val maxToolResultBytes: Int?,
-    val maxInputTokens: Long?,
-    val maxOutputTokens: Long?,
-    val requestTimeoutMillis: Long?,
-    val streamIdleTimeoutMillis: Long?,
-    val overallTimeoutMillis: Long?,
-    val maxRequestBytes: Int?,
-    val maxResponseBytes: Int?,
-    val maxProviderToolCalls: Int?,
-    val usageRecordingEnabled: Boolean = false,
+    /** Only the built-in route has limits of its own. */
+    val limits: BuiltinLoopLimits?,
     val usageUserLabel: String? = null,
 ) {
     companion object {
-        fun from(selection: decompengine.acp.AcpHarnessSelection): WebAgentRouteSummary {
-            val limits = selection.builtinLimits
-            return WebAgentRouteSummary(
-                route = selection.kind.name.lowercase(),
-                model = selection.model,
-                reasoningEffort = selection.reasoningEffort,
-                maxContextBytes = limits?.maxContextBytes,
-                maxToolResultBytes = limits?.maxToolResultBytes,
-                maxInputTokens = limits?.maxInputTokens,
-                maxOutputTokens = limits?.maxOutputTokens,
-                requestTimeoutMillis = limits?.provider?.requestTimeout?.toMillis(),
-                streamIdleTimeoutMillis = limits?.provider?.streamIdleTimeout?.toMillis(),
-                overallTimeoutMillis = limits?.provider?.overallTimeout?.toMillis(),
-                maxRequestBytes = limits?.provider?.maxRequestBytes,
-                maxResponseBytes = limits?.provider?.maxResponseBytes,
-                maxProviderToolCalls = limits?.provider?.maxToolCalls,
-                usageRecordingEnabled = selection.usageLabel != null,
-                usageUserLabel = selection.usageLabel,
-            )
-        }
+        fun from(selection: AcpHarnessSelection) = WebAgentRouteSummary(
+            selection.kind.name.lowercase(), selection.model, selection.reasoningEffort, selection.builtinLimits, selection.usageLabel,
+        )
     }
 
     fun toJson() = buildJsonObject {
         put("route", route)
-        put("model", model?.let(::JsonPrimitive) ?: JsonNull)
-        put("reasoningEffort", reasoningEffort?.let(::JsonPrimitive) ?: JsonNull)
-        put("usageRecordingEnabled", usageRecordingEnabled)
-        put("usageUserLabel", usageUserLabel?.let(::JsonPrimitive) ?: JsonNull)
-        put("limits", buildJsonObject {
-            put("maxContextBytes", maxContextBytes?.let(::JsonPrimitive) ?: JsonNull)
-            put("maxToolResultBytes", maxToolResultBytes?.let(::JsonPrimitive) ?: JsonNull)
-            put("maxInputTokens", maxInputTokens?.let(::JsonPrimitive) ?: JsonNull)
-            put("maxOutputTokens", maxOutputTokens?.let(::JsonPrimitive) ?: JsonNull)
-            put("requestTimeoutMillis", requestTimeoutMillis?.let(::JsonPrimitive) ?: JsonNull)
-            put("streamIdleTimeoutMillis", streamIdleTimeoutMillis?.let(::JsonPrimitive) ?: JsonNull)
-            put("overallTimeoutMillis", overallTimeoutMillis?.let(::JsonPrimitive) ?: JsonNull)
-            put("maxRequestBytes", maxRequestBytes?.let(::JsonPrimitive) ?: JsonNull)
-            put("maxResponseBytes", maxResponseBytes?.let(::JsonPrimitive) ?: JsonNull)
-            put("maxProviderToolCalls", maxProviderToolCalls?.let(::JsonPrimitive) ?: JsonNull)
-        })
+        put("model", model)
+        put("reasoningEffort", reasoningEffort)
+        put("usageRecordingEnabled", usageUserLabel != null)
+        put("usageUserLabel", usageUserLabel)
+        put("limits", limits?.let {
+            buildJsonObject {
+                put("maxContextBytes", it.maxContextBytes)
+                put("maxToolResultBytes", it.maxToolResultBytes)
+                put("maxInputTokens", it.maxInputTokens)
+                put("maxOutputTokens", it.maxOutputTokens)
+                put("requestTimeoutMillis", it.provider.requestTimeout.toMillis())
+                put("streamIdleTimeoutMillis", it.provider.streamIdleTimeout.toMillis())
+                put("overallTimeoutMillis", it.provider.overallTimeout.toMillis())
+                put("maxRequestBytes", it.provider.maxRequestBytes)
+                put("maxResponseBytes", it.provider.maxResponseBytes)
+                put("maxProviderToolCalls", it.provider.maxToolCalls)
+            }
+        } ?: JsonNull)
     }
 }
 
+/** Public, fixed-vocabulary view of the last explicit agent preflight. */
 internal data class WebAgentPreflightSnapshot(
     val status: String,
     val inspectionId: String?,
