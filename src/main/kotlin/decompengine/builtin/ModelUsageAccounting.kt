@@ -192,25 +192,36 @@ internal fun appendAccountingLine(config: ModelUsageAccountingConfiguration, mod
         put("reasoningTokens", attempt.usage?.reasoningTokens?.let(::JsonPrimitive) ?: JsonNull)
         put("estimated", attempt.usage?.estimated?.let(::JsonPrimitive) ?: JsonNull)
     }.toString() + "\n"
-    val bytes = json.toByteArray(Charsets.UTF_8)
-    // A cancelled run still accounts for its request: hold the interrupt back until the line is written.
-    var interrupted = Thread.interrupted()
+    withoutInterrupts { appendBytes(target, json.toByteArray(Charsets.UTF_8)) }
+}
+
+/**
+ * A cancelled run still accounts for its request. File channels close when their thread is interrupted, so the
+ * write runs on its own thread; the caller waits for it and gets its interrupt status back afterwards.
+ */
+private fun withoutInterrupts(write: () -> Unit) {
+    var failure: Exception? = null
+    val writer = Thread({ try { write() } catch (caught: Exception) { failure = caught } }, "model-usage-accounting")
+    writer.start()
+    var interrupted = false
+    while (true) {
+        try { writer.join(); break } catch (_: InterruptedException) { interrupted = true }
+    }
+    if (interrupted) Thread.currentThread().interrupt()
+    failure?.let { throw it }
+}
+
+private fun appendBytes(target: Path, bytes: ByteArray) {
     val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(1)
     val lock = accountingLocks.computeIfAbsent(target) { ReentrantLock() }
-    var acquired = false
+    if (!lock.tryLock(1, TimeUnit.SECONDS)) throw IOException("Accounting file unavailable")
     try {
-        while (!acquired) {
-            val remaining = deadline - System.nanoTime()
-            if (remaining <= 0) throw IOException("Accounting file unavailable")
-            try { acquired = lock.tryLock(remaining, TimeUnit.NANOSECONDS) }
-            catch (_: InterruptedException) { interrupted = true }
-        }
         FileChannel.open(target, setOf<OpenOption>(CREATE, READ, WRITE, NOFOLLOW_LINKS),
             PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------"))).use { channel ->
             var fileLock = try { channel.tryLock() } catch (_: java.nio.channels.OverlappingFileLockException) { null }
             while (fileLock == null) {
                 if (System.nanoTime() >= deadline) throw IOException("Accounting file unavailable")
-                try { Thread.sleep(10) } catch (_: InterruptedException) { interrupted = true }
+                Thread.sleep(10)
                 fileLock = try { channel.tryLock() } catch (_: java.nio.channels.OverlappingFileLockException) { null }
             }
             fileLock.use {
@@ -228,8 +239,7 @@ internal fun appendAccountingLine(config: ModelUsageAccountingConfiguration, mod
             }
         }
     } finally {
-        if (acquired) lock.unlock()
-        if (interrupted) Thread.currentThread().interrupt()
+        lock.unlock()
     }
 }
 

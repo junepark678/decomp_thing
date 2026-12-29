@@ -152,6 +152,17 @@ class ModelUsageAccountingTest {
         assertEquals(2, readModelUsageAccounting(path).totals.single().requests)
     }
 
+    @Test fun interruptsAtAnyMomentNeverLoseALine() {
+        val path = temp.resolve("usage.jsonl")
+        val observe = modelUsageAccountingObserver(config(path), "model-v1")
+        val writer = Thread { repeat(50) { observe(attempt(it + 1)) } }
+        writer.start()
+        while (writer.isAlive) { writer.interrupt(); Thread.sleep(0, 100_000) }
+        val result = readModelUsageAccounting(path)
+        assertEquals(0, result.skippedLines)
+        assertEquals(50, result.totals.single().requests)
+    }
+
     @Test fun usageCliPrintsTotalsPerDayUserAndModel() {
         val path = temp.resolve("usage.jsonl")
         fun row(day: String, user: String, model: String, tokens: String) = Files.writeString(path,
