@@ -22,7 +22,8 @@ EXPECTED = {
     "decompengine.builtin.BuiltinSourceStoreTest": 9,
     "decompengine.builtin.BuiltinInvocationArchiveTest": 14,
     "decompengine.builtin.BuiltinTerminalToolsTest": 8,
-    "decompengine.builtin.provider.OpenAiCompatibleModelProviderTest": 35,
+    "decompengine.builtin.provider.OpenAiCompatibleModelProviderTest": 48,
+    "decompengine.builtin.ModelUsageAccountingTest": 11,
 }
 
 
@@ -63,7 +64,7 @@ def main():
     if not source_clean:
         failures.append("Source worktree is not clean")
     verdict = {
-        "schemaVersion": 1, "corpus": "builtin-core-contract-v17",
+        "schemaVersion": 1, "corpus": "builtin-core-contract-v18",
         "commit": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
         "requiredHost": True, "sourceClean": source_clean, "forcedTestExecution": True, "gradleExitCode": result.returncode,
         "passed": result.returncode == 0 and not failures,

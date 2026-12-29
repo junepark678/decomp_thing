@@ -4,6 +4,7 @@ import decompengine.agent.AgentCancellation
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import java.time.Duration
+import java.time.Instant
 import java.util.Collections
 
 const val MODEL_PROVIDER_CONTRACT_VERSION = 1
@@ -105,6 +106,16 @@ data class ModelUsage(
 ) {
     init { require(inputTokens >= 0 && outputTokens >= 0 && (reasoningTokens == null || reasoningTokens >= 0)) }
 }
+
+/** Content-free accounting facts for one request handed to the HTTP client. */
+data class ModelAttempt(
+    val number: Int,
+    val startedAt: Instant,
+    val duration: Duration,
+    val finishReason: ModelFinishReason? = null,
+    val failureKind: ModelFailureKind? = null,
+    val usage: ModelUsage? = null,
+)
 
 /** Stable configured identity exposed by the provider instance that performs the request. */
 class ModelProviderIdentity(val provider: String, val model: String) {
