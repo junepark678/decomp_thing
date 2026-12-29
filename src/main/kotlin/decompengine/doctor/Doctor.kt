@@ -145,7 +145,7 @@ class Doctor(
         checks += capabilityChecks
         requireDoctorActive()
         checks += bubblewrapCheck().withToolsOnlyKind(DoctorToolKind.BUBBLEWRAP)
-        checks += outputCheck(options.outputDir).withToolsOnlyKind(DoctorToolKind.OUTPUT)
+        checks += outputCheck(options.outputDir, harnessSelection?.isFailure != true).withToolsOnlyKind(DoctorToolKind.OUTPUT)
         checks += DoctorCheck("reconstruction profile", true, "Selected ${profile.id}; sha256=${profile.sha256}")
             .withToolsOnlyKind(DoctorToolKind.PROFILE)
         checks += DoctorCheck("diagnostic limits", true,
@@ -348,9 +348,16 @@ class Doctor(
         }
     }
 
-    private fun outputCheck(output: Path): DoctorCheck {
+    /** Refused agent settings must not have a workspace effect, so [mayWrite] is false and nothing is created. */
+    private fun outputCheck(output: Path, mayWrite: Boolean): DoctorCheck {
         requireDoctorActive()
         val normalized = output.toAbsolutePath().normalize()
+        if (!mayWrite) {
+            val usable = normalized.isDirectory() && Files.isWritable(normalized)
+            return DoctorCheck("output directory", usable,
+                if (usable) "writable at ${normalized.pathString}"
+                else "Not created at ${normalized.pathString} because the agent settings were refused; fix them and run doctor again.")
+        }
         return try {
             normalized.createDirectories()
             require(normalized.isDirectory()) { "path is not a directory" }

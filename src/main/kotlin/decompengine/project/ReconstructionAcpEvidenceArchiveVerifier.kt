@@ -807,6 +807,9 @@ internal object ReconstructionAcpEvidenceArchiveVerifier {
         ) { "built-in receipt factory provenance differs from module generator provenance: $moduleId" }
 
         val resultChanges = verifyBuiltinReleaseReceipt(root)
+        require(root.requiredObject("provider", "built-in receipt").requiredObject("toolAudit", "built-in receipt provider")
+            .requiredArray("context", "built-in receipt audit").isEmpty()
+        ) { "built-in reconstruction receipt has operations its tools do not offer" }
         val exactChange = resultChanges.records.singleOrNull()
         require(exactChange != null &&
             exactChange.rootId == expectedAcpTextCommitment("project") &&

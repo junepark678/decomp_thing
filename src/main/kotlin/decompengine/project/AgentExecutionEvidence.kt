@@ -18,6 +18,7 @@ import decompengine.acp.AcpTerminalAuditRecord
 import decompengine.builtin.BuiltinCapturedExecutionEvidence
 import decompengine.builtin.BuiltinLoopEvidence
 import decompengine.builtin.BuiltinStop
+import decompengine.builtin.BuiltinCapturedContextTools
 import decompengine.builtin.builtinCapturedAuditJson
 import decompengine.agent.AgentExecutionEvent
 import decompengine.agent.AgentContextUsageEvent
@@ -724,7 +725,7 @@ internal data class BuiltinToolEventClaim(val callIdSha256: String, val toolSha2
 
 /**
  * Every counted call must have started and succeeded under one tool name, and its one audited operation must be the
- * operation that tool performs. Calls from an earlier, resumed run have no events here, so they never qualify.
+ * operation that tool performs. Files restored from an earlier run have no events here, so they never qualify.
  */
 internal fun builtinAuditMatchesToolEvents(
     audit: JsonObject,
@@ -738,6 +739,7 @@ internal fun builtinAuditMatchesToolEvents(
             call.map(BuiltinToolEventClaim::status) != listOf("in-progress", "succeeded") ||
                 call.map(BuiltinToolEventClaim::toolSha256).distinct().size != 1
         }) return false
+    if (records("restoration")?.isEmpty() != true) return false
     val filesystem = records("filesystem") ?: return false
     val context = records("context") ?: return false
     val operations = filesystem.map { record ->
@@ -745,11 +747,15 @@ internal fun builtinAuditMatchesToolEvents(
         record.text("callIdSha256") to BUILTIN_FILESYSTEM_TOOLS[record.text("methodSha256")].orEmpty()
     } + context.map { record ->
         if (record.text("failed") != "false") return false
-        record.text("callIdSha256") to setOfNotNull(record.text("toolSha256"))
+        record.text("callIdSha256") to BUILTIN_CONTEXT_TOOLS.intersect(setOf(record.text("toolSha256")))
     }
     return operations.size == calls.size && operations.toMap().size == calls.size &&
         operations.all { (callId, tools) -> calls[callId]?.first()?.toolSha256 in tools }
 }
+
+/** The read-only context tools, by commitment. */
+private val BUILTIN_CONTEXT_TOOLS: Set<String?> =
+    BuiltinCapturedContextTools.DEFINITIONS.mapTo(mutableSetOf()) { expectedAcpTextCommitment(it.name).sha256 }
 
 /** Shared broker method to the built-in tools that call it, all by commitment. */
 private val BUILTIN_FILESYSTEM_TOOLS: Map<String, Set<String>> = mapOf(
@@ -761,8 +767,7 @@ private val BUILTIN_FILESYSTEM_TOOLS: Map<String, Set<String>> = mapOf(
 
 private fun builtinAuditCoversCommittedPaths(audit: JsonObject, paths: Set<Pair<String, String>>): Boolean {
     if (paths.isEmpty()) return true
-    val records = (audit["filesystem"] as? JsonArray).orEmpty() + (audit["restoration"] as? JsonArray).orEmpty()
-    val completedWrites = records.mapNotNull { element ->
+    val completedWrites = (audit["filesystem"] as? JsonArray).orEmpty().mapNotNull { element ->
         val record = element as? JsonObject ?: return@mapNotNull null
         if ((record["methodSha256"] as? JsonPrimitive)?.contentOrNull != sha256("fs/write_text_file".toByteArray()) ||
             (record["outcome"] as? JsonPrimitive)?.contentOrNull != "ALLOWED" ||
