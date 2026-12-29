@@ -175,8 +175,11 @@ class MvpPatchWorkflow(
                 finding.isolation.requireSecure()
                 val reproduced = vulnerabilityCase.matchesFinding(finding.exitCode, finding.combined) &&
                     (vulnerabilityCase != MvpVulnerabilityCase.COMMAND_INJECTION || finding.stderr.isEmpty())
-                evidence.weaknessBefore = if (!reproduced && finding.exitCode == 0 &&
-                    !Regex("(?i)(sanitizer|runtime error:|undefined behavior)").containsMatchIn(finding.combined)) "not-seen" else "undetermined"
+                val cleanEnd = finding.exitCode == 0 &&
+                    (vulnerabilityCase != MvpVulnerabilityCase.COMMAND_INJECTION ||
+                        (finding.stdout == vulnerabilityCase.safeStdout && finding.stderr.isEmpty())) &&
+                    !Regex("(?i)(sanitizer|runtime error:|undefined behavior)").containsMatchIn(finding.combined)
+                evidence.weaknessBefore = if (!reproduced && cleanEnd) "not-seen" else "undetermined"
                 if (!reproduced ||
                     (vulnerabilityCase == MvpVulnerabilityCase.COMMAND_INJECTION && finding.stderr.isNotEmpty())) {
                     throw MvpPatchException("reconstructed program did not reproduce ${vulnerabilityCase.cwe}: ${vulnerabilityCase.evidenceKind}")
@@ -368,7 +371,10 @@ class MvpPatchWorkflow(
         val result = logger.binary(binaryExecution, binary, binary.parent, label,
             environment = vulnerabilityCase.isolatedEnvironment(), arguments = vulnerabilityCase.arguments)
         result.isolation.requireSecure()
-        if (label == "sanitizer security validation" && vulnerabilityCase.matchesFinding(result.exitCode, result.combined)) {
+        val sameFinding = vulnerabilityCase.matchesFinding(result.exitCode, result.combined) ||
+            (vulnerabilityCase == MvpVulnerabilityCase.COMMAND_INJECTION && result.exitCode == 0 &&
+                result.stdout == "hello\nCVUL_CANARY" && result.stderr.isEmpty())
+        if (label == "sanitizer security validation" && sameFinding) {
             evidence?.weaknessAfter = "seen"
         }
         val expectedOutput = if (vulnerabilityCase == MvpVulnerabilityCase.OUT_OF_BOUNDS_WRITE) expected.stdout else vulnerabilityCase.safeStdout

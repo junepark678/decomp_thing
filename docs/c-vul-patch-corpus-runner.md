@@ -12,6 +12,8 @@ Each attempt reads only the application’s `summary/result.json`. `validated` m
 
 `seen` means the case-specific weakness was observed. `not-seen` before patch means the recovered program ended cleanly without the finding; it does not say why the finding was absent. A timeout, runtime error, sandbox failure, or other nonzero exit is `undetermined`. After patch, `not-seen` requires the sanitizer security check to pass; matching the original finding is `seen`.
 
+Sanitizer cases use the case-specific sanitizer matcher. Compiler-diagnostic cases use the matching compiler diagnostic; a clean diagnostic run is `not-seen`. For command injection, the safe literal output is `not-seen`, while the canary output is `seen` after patch or `undetermined` before patch if reproduction did not pass.
+
 Inputs are copied into a private output subfolder and checked before each launch. A changed copy stops the run. Resume also checks a salted configuration fingerprint for the harness settings, timeout, launcher, and installed JARs. The report stores no raw settings. Usage totals include every attempt; interrupted attempt tokens are shown separately. Unknown token counts are reported separately from known totals.
 
 The runner locks its output folder and terminates the child process group after completion, timeout, or interruption. Its output and errors contain no provider settings or application output. The offline check uses a fake installed CLI:
