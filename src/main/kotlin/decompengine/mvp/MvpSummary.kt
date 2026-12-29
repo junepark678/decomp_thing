@@ -96,19 +96,7 @@ internal fun writeMvpResult(path: Path, input: Path, result: String, failure: Th
         "behavior validation" to "behavior-validation",
     )
     val isolation = Regex("networkIsolated=(true|false); credentialsIsolated=(true|false)").find(evidence.isolation)
-    val code = when {
-        failure == null -> "none"
-        Regex("\\[([a-z0-9-]+)\\]").find(failure.message.orEmpty())?.groupValues?.get(1) in setOf(
-            "agent-stop-refused", "agent-stop-no-changes", "agent-stop-limit-exhausted", "agent-stop-cancelled",
-            "agent-failure-invalid-request", "agent-failure-configuration", "agent-failure-authentication",
-            "agent-failure-authorization", "agent-failure-unavailable", "agent-failure-transport", "agent-failure-protocol",
-            "agent-failure-workspace-violation", "agent-failure-timeout", "agent-failure-process-crash",
-            "agent-failure-resource-exhausted", "agent-failure-internal", "missing-acp-receipt", "incomplete-acp-receipt",
-            "change-digest-mismatch", "change-size-mismatch", "invalid-change-count", "invalid-change-kind",
-            "response-content-budget", "unauthorized-change", "unchanged-target", "unexpected-staging-files",
-        ) -> Regex("\\[([a-z0-9-]+)\\]").find(failure.message.orEmpty())!!.groupValues[1]
-        else -> "validation-failed"
-    }
+    val code = if (failure == null) "none" else (failure as? MvpPatchException)?.code ?: "validation-failed"
     val json = buildJsonObject {
         put("schemaVersion", 1); put("kind", "mvp-patch-result-v1")
         put("case", evidence.vulnerabilityCase.id); put("cwe", evidence.vulnerabilityCase.cwe)

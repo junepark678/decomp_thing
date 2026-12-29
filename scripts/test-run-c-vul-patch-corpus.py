@@ -55,7 +55,7 @@ sys.exit(1 if case=='02' else 0)
                "--programs", "01", "02", "--repeats", "2", "--harness", "builtin", "--timeout-seconds", "5"]
         first = subprocess.Popen(cmd, cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         deadline = time.monotonic() + 8
-        while not pidfile.exists() and time.monotonic() < deadline: time.sleep(.02)
+        while not (pidfile.exists() and pidfile.read_text()) and time.monotonic() < deadline: time.sleep(.02)
         assert pidfile.exists(), "interrupted child was not launched"
         child_pid = int(pidfile.read_text()); os.kill(first.pid, signal.SIGTERM); first.wait(timeout=5)
         for _ in range(100):
@@ -66,16 +66,23 @@ sys.exit(1 if case=='02' else 0)
         report_path = out / "report.json"; report = json.loads(report_path.read_text())
         rows = {(r['program'],r['repeat']):r for r in report['results']}
         assert len(rows) == 20 and rows[('01',1)]['status'] == 'validated'
-        assert rows[('02',1)]['status'] == 'interrupted' and len(rows[('02',1)]['attempts']) == 1
+        assert rows[('02',1)]['status'] == 'interrupted' and rows[('02',1)]['reason'] is None and len(rows[('02',1)]['attempts']) == 1
+        # A resumed run that dies without cleanup must leave a report the next run accepts.
+        marker.unlink(); pidfile.unlink()
+        second = subprocess.Popen(cmd, cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        deadline = time.monotonic() + 8
+        while not (pidfile.exists() and pidfile.read_text()) and time.monotonic() < deadline: time.sleep(.02)
+        group = os.getpgid(int(pidfile.read_text())); second.kill(); second.wait(timeout=5); os.killpg(group, signal.SIGKILL)
+        assert "totals" not in json.loads(report_path.read_text())
         resumed = call(cmd, env); assert resumed.returncode == 1 and not resumed.stdout and not resumed.stderr
         report = json.loads(report_path.read_text()); rows = {(r['program'],r['repeat']):r for r in report['results']}
         assert rows[('01',1)]['status'] == 'validated' and len(rows[('01',1)]['attempts']) == 1
         assert rows[('01',2)]['status'] == 'validated' and len(rows[('01',2)]['attempts']) == 1
         assert rows[('02',1)]['status'] == 'failed' and rows[('02',1)]['reason'] == 'inconsistent evidence'
-        assert len(rows[('02',1)]['attempts']) == 2
+        assert [a['status'] for a in rows[('02',1)]['attempts']] == ['interrupted', 'interrupted', 'failed']
         assert rows[('02',2)]['status'] == 'failed' and len(rows[('02',2)]['attempts']) == 1
         assert report['totals']['denominatorRuns'] == 20
-        assert report['totals']['inputTokens'] == 15 and report['totals']['interruptedInputTokens'] == 3
+        assert report['totals']['inputTokens'] == 18 and report['totals']['interruptedInputTokens'] == 6
         contents = report_path.read_text()
         assert all(s not in contents + resumed.stdout + resumed.stderr for s in
                    ("fake-base", "not-opened", "test-model", "test-label", str(area)))
@@ -88,6 +95,9 @@ sys.exit(1 if case=='02' else 0)
         damaged = json.loads(saved); damaged['results'].pop(); report_path.write_text(json.dumps(damaged))
         assert call(cmd, env).returncode == 2
         report_path.write_text(saved)
+        (inputs / "binary_01").write_bytes(b"replaced"); assert call(cmd, env).returncode == 2
+        (inputs / "binary_01").write_bytes(b"input-01")
+        partial = area / "wrong-case/inputs"; partial.mkdir(parents=True); (partial / "binary_01").write_bytes(b"inp")
         for mode in ("wrong-case", "wrong-digest", "missing-check"):
             env_mode = dict(env, MODE=mode)
             bad_cmd = [sys.executable, str(RUNNER), "--cli", str(cli), "--input-dir", str(inputs),
@@ -96,13 +106,14 @@ sys.exit(1 if case=='02' else 0)
             assert bad.returncode == 1
             row = json.loads((area / mode / "report.json").read_text())['results'][0]
             assert row['reason'] == 'inconsistent evidence'
+            assert row['inputSha256'] == hashlib.sha256(b"input-01").hexdigest()
         timeout_cmd = [sys.executable, str(RUNNER), "--cli", str(cli), "--input-dir", str(inputs),
                        "--output-dir", str(area / "timeout"), "--programs", "01", "--harness", "builtin", "--timeout-seconds", "1"]
         timed = call(timeout_cmd, dict(env, MODE="timeout"))
         assert timed.returncode == 1
         timed_row = json.loads((area / "timeout/report.json").read_text())['results'][0]
         assert timed_row['status'] == 'failed' and timed_row['attempts'][0]['exitCode'] == 'timeout'
-        duplicate_input = out / ".inputs/binary_01"; duplicate_input.write_bytes(b"changed")
+        duplicate_input = out / "inputs/binary_01"; duplicate_input.write_bytes(b"changed")
         modified = call(cmd, env)
         assert modified.returncode == 2
     print("offline corpus runner tests passed")

@@ -8,6 +8,7 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import signal
 import subprocess
 import sys
@@ -22,13 +23,13 @@ CHECKS = {"original-behavior", "reconstruction", "reconstructed-sanitizer-build"
           "source-patch-approval", "patched-sanitizer-build", "sanitizer-security-validation",
           "hardened-release-build", "binary-hardening-inspection", "behavior-validation"}
 FAILURE_CODES = {"none", "validation-failed", "agent-stop-refused", "agent-stop-no-changes",
-                 "agent-stop-limit-exhausted", "agent-stop-cancelled", "agent-failure-cancelled",
+                 "agent-stop-limit-exhausted", "agent-stop-cancelled",
                  "agent-failure-timeout", "agent-failure-resource-exhausted", "agent-failure-process-crash"}
 FAILURE_CODES |= {"agent-failure-" + c for c in ("invalid-request", "configuration", "authentication", "authorization",
                  "unavailable", "transport", "protocol", "workspace-violation", "internal")}
 FAILURE_CODES |= {"missing-acp-receipt", "incomplete-acp-receipt", "change-digest-mismatch", "change-size-mismatch",
                   "invalid-change-count", "invalid-change-kind", "response-content-budget", "unauthorized-change",
-                  "unchanged-target", "unexpected-staging-files"}
+                  "unchanged-target", "deleted-target", "unexpected-staging-files"}
 INTERRUPTED = False
 
 
@@ -200,7 +201,7 @@ def valid_report(report, repeats, selected, inputs, config):
             return False
         for index, attempt in enumerate(row["attempts"], 1):
             if (type(attempt) is not dict or set(attempt) != {"runId", "number", "status", "exitCode", "started", "elapsedSeconds", "usage"} or
-                    type(attempt["runId"]) is not str or not __import__("re").fullmatch(r"patch-[0-9a-f]{32}", attempt["runId"]) or
+                    type(attempt["runId"]) is not str or not re.fullmatch(r"patch-[0-9a-f]{32}", attempt["runId"]) or
                     attempt["runId"] in run_ids or type(attempt["number"]) is not int or attempt["number"] != index or
                     attempt["status"] not in ("running", "validated", "failed", "refused", "interrupted") or
                     (attempt["exitCode"] is not None and (type(attempt["exitCode"]) is not int and attempt["exitCode"] not in ("timeout", "interrupted", "launch-failed"))) or
@@ -298,7 +299,10 @@ def main(argv=None):
     try:
         fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError: parser.error("output folder is already in use")
-    copied_dir = output / ".inputs"
+    report_path = output / "report.json"
+    if report_path.is_symlink(): parser.error("existing report is damaged")
+    resuming = report_path.exists()
+    copied_dir = output / "inputs"
     if copied_dir.is_symlink(): parser.error("private input folder is damaged")
     copied_dir.mkdir(mode=0o700, exist_ok=True); copied_dir.chmod(0o700)
     inputs = {}
@@ -307,14 +311,16 @@ def main(argv=None):
         if src.is_file() and not src.is_symlink():
             dest = copied_dir / f"binary_{number}"
             if dest.is_symlink(): parser.error("private input copy is damaged")
-            if not dest.exists():
-                dest.write_bytes(src.read_bytes()); dest.chmod(0o600)
-            dest.chmod(0o600)
+            # A copy left by a run that stopped before its first report may be incomplete.
+            if not resuming:
+                partial = copied_dir / f"binary_{number}.tmp"
+                partial.unlink(missing_ok=True)
+                partial.write_bytes(src.read_bytes()); partial.chmod(0o600); os.replace(partial, dest)
+            if not dest.is_file(): parser.error("private input copy is damaged")
             inputs[number] = sha256(dest)
+            if sha256(src) != inputs[number]: parser.error("an input differs from the copy this report uses")
     state_home = (output / ".state").resolve(); state_home.mkdir(mode=0o700, exist_ok=True)
-    report_path = output / "report.json"
-    if report_path.is_symlink(): parser.error("existing report is damaged")
-    if report_path.exists():
+    if resuming:
         try: report = json.loads(report_path.read_text(encoding="utf-8"))
         except (OSError, ValueError): parser.error("existing report is damaged")
         salt = report.get("salt") if type(report) is dict else None
@@ -328,8 +334,8 @@ def main(argv=None):
                     if attempt["usage"] and isinstance(attempt["usage"].get("model"), str):
                         row["model"] = attempt["usage"].pop("model")
                     attempt["elapsedSeconds"] = max(0, round(time.time() - attempt["started"], 3))
-            if row["status"] == "running":
-                row["status"] = "interrupted"
+        # Totals describe a finished pass; attempts saved from here on would contradict them.
+        report.pop("totals", None)
         atomic_json(report_path, report)
     else:
         salt = uuid.uuid4().hex
@@ -355,7 +361,7 @@ def main(argv=None):
             row["inputSha256"] = inputs[number]
             attempt = {"runId": run_id, "number": attempt_no, "status": "running", "exitCode": None,
                        "started": time.time(), "elapsedSeconds": None, "usage": None}
-            row["attempts"].append(attempt); row["status"] = "interrupted"
+            row["attempts"].append(attempt); row.update(status="interrupted", reason=None)
             atomic_json(report_path, report)
             case_output = output / f"case-{number}-repeat-{repeat}-attempt-{attempt_no}"
             child_env = dict(os.environ); child_env["API_RUN_ID"] = run_id; child_env["XDG_STATE_HOME"] = str(state_home)

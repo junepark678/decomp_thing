@@ -54,7 +54,8 @@ data class MvpPatchOptions(
     val inputElf: Path, val outputDir: Path, val assumeYes: Boolean = false,
     val vulnerabilityCase: MvpVulnerabilityCase = MvpVulnerabilityCase.OUT_OF_BOUNDS_WRITE,
 )
-class MvpPatchException(message: String) : RuntimeException(message)
+/** [code] is the fixed reason of an agent turn that ended without a usable replacement. */
+class MvpPatchException(message: String, val code: String? = null) : RuntimeException(message)
 enum class MvpPublicationMode { REQUIRE_ACP_RELEASE, TEST_ONLY_NON_RELEASE }
 
 class MvpPatchWorkflow(
@@ -507,7 +508,7 @@ class MvpPatchWorkflow(
                 execution = executionEvidence,
                 issue = AcpExecutionOutcomeIssue(code, message),
             )
-            throw MvpPatchException("$message [$code]")
+            throw MvpPatchException("$message [$code]", code)
         }
         val result = when (val outcome = staged.receipt.outcome) {
             is AgentExecutionOutcome.Returned -> outcome.result
