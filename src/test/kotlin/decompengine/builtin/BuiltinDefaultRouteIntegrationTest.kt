@@ -10,6 +10,7 @@ import decompengine.selectReconstructionStrategy
 import decompengine.agent.AgentAccessPolicy
 import decompengine.agent.AgentExecutionOutcome
 import decompengine.agent.AgentExecutionRequest
+import decompengine.agent.AgentFailureKind
 import decompengine.agent.AgentOperation
 import decompengine.agent.AgentPathRule
 import decompengine.agent.AgentWorkspacePath
@@ -32,11 +33,14 @@ import decompengine.project.RecoveredProgramModel
 import decompengine.project.SourceTreeGenerator
 import decompengine.project.sha256
 import decompengine.project.GeneratedCRepairIndexProfile
+import decompengine.project.GeneratedCRepairValidationBoundary
 import decompengine.project.GeneratedCRepairValidationStrategy
 import decompengine.project.verifyAcpExecutionReceiptDocument
 import decompengine.repair.CapturedRepairStagingAuthority
+import decompengine.repair.CompileFailure
 import decompengine.repair.RepairHistory
 import decompengine.repair.RepairIteration
+import decompengine.repair.RepairResourceBudget
 import decompengine.repair.TRACE_REPAIR_ACP_RECEIPT_KIND
 import decompengine.repair.TRACE_REPAIR_ACP_TASK_FIELD
 import decompengine.repair.TestOnlyGeneratedCRepairValidationBoundary
@@ -74,6 +78,8 @@ import kotlin.io.path.writeText
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
@@ -225,10 +231,8 @@ class BuiltinDefaultRouteIntegrationTest {
         )
         val captured = captureOutput {
             val receipt = harness.executeReceipt(request) {}
-            when (val outcome = receipt.outcome) {
-                is AgentExecutionOutcome.Failed -> assertEquals(decompengine.agent.AgentFailureKind.INTERNAL, outcome.failure.kind)
-                is AgentExecutionOutcome.Returned -> assertFalse(outcome.result.stopReason == decompengine.agent.AgentStopReason.COMPLETED)
-            }
+            val outcome = assertIs<AgentExecutionOutcome.Failed>(receipt.outcome)
+            assertEquals(AgentFailureKind.INTERNAL, outcome.failure.kind)
         }
         assertFalse(Files.exists(project.resolve("outside.c")))
         assertTrue(original.contentEquals(owned.readBytes()))
@@ -274,8 +278,9 @@ class BuiltinDefaultRouteIntegrationTest {
             api.enqueueTool(path, content)
             api.enqueueStop()
             val strategy = reconstructionStrategy(api, fixture, "run-revision-$name-2174")
+            var rejected: ModuleReconstructionRevisionRejectedException? = null
             val captured = captureOutput {
-                assertFailsWith<ModuleReconstructionRevisionRejectedException>(name) {
+                rejected = assertFailsWith<ModuleReconstructionRevisionRejectedException>(name) {
                     SourceTreeGenerator.generate(
                         fixture.model, fixture.project,
                         reconstructor = strategy.reconstructor,
@@ -284,6 +289,9 @@ class BuiltinDefaultRouteIntegrationTest {
                     )
                 }
             }
+            val issues = checkNotNull(rejected).issues.map { it.code }
+            if (name == "broken") assertEquals(listOf("module-compilation-failed"), issues, "only the compiler may object")
+            else assertTrue("agent-failed-internal" in issues && "module-compilation-failed" !in issues, issues.toString())
             assertEquals(before, sourceTree(fixture.project), name)
             // A denied write ends the run, so the scripted last answer is not requested.
             assertClean(fixture.output, captured, usagePath, api, unasked = if (name == "unowned") 1 else 0)
@@ -349,11 +357,28 @@ class BuiltinDefaultRouteIntegrationTest {
         rejectedWrites(fixture).forEachIndexed { index, (name, path, content) ->
             api.enqueueTool(path, content)
             api.enqueueStop()
-            val captured = captureOutput { runCatching { repair(api, fixture, "run-repair-$name-2174") } }
+            val builds = mutableListOf<CompileFailure?>()
+            val captured = captureOutput { repair(api, fixture, "run-repair-$name-2174", builds) }
             val history = RepairHistory(fixture.project.resolve("reports/repair_history.json")).all()
             assertEquals(index + 1, history.size, name)
             assertTrue(history.none { it.succeeded }, name)
-            assertEquals("builtin", receiptProvider(fixture, history.last()), name)
+            val iteration = history.last()
+            assertEquals("builtin", receiptProvider(fixture, iteration), name)
+            val invocation = checkNotNull(iteration.agentInvocation)
+            if (name == "broken") {
+                // The agent finished normally; the compiler is what turned its answer down.
+                assertEquals("returned-completed", invocation.terminalOutcome)
+                assertTrue(invocation.receiptReleaseComplete)
+                assertEquals("retained-regression", iteration.after?.kind)
+                assertEquals(2, builds.size, "the accepted source and the answer are each built once")
+                assertNull(builds.first())
+                assertTrue(checkNotNull(builds.last()).stdout.contains("error: expected"), builds.last().toString())
+            } else {
+                assertEquals("failed-internal", invocation.terminalOutcome)
+                assertEquals("agent-failure-internal", iteration.after?.kind)
+                assertEquals(listOf<CompileFailure?>(null), builds, "a denied write must never reach the build")
+                assertTrue(fixture.project.resolve(invocation.receiptPath).readText().contains("POLICY_DENIED"))
+            }
             assertEquals(before, sourceTree(fixture.project), name)
             // A denied write ends the run, so the scripted last answer is not requested.
             assertClean(fixture.output, captured, usagePath, api, unasked = if (name == "unowned") 1 else 0)
@@ -367,7 +392,12 @@ class BuiltinDefaultRouteIntegrationTest {
     }
 
     /** The real loop, staging and rollback; only the provisioned validation host is replaced, as in the ACP repair test. */
-    private fun repair(api: FakeHttpsApi, fixture: ReconstructedFixture, runId: String): List<RepairIteration> {
+    private fun repair(
+        api: FakeHttpsApi,
+        fixture: ReconstructedFixture,
+        runId: String,
+        builds: MutableList<CompileFailure?> = mutableListOf(),
+    ): List<RepairIteration> {
         val original = compileC(
             fixture.caseRoot,
             "repair-original",
@@ -376,11 +406,15 @@ class BuiltinDefaultRouteIntegrationTest {
         val reports = fixture.project.resolve("reports")
         val harness = AcpHarnessFactory.fromEnvironment(environment(api, fixture.caseRoot, runId))
             .createRepairHarness(BuiltinUsageContext("repair", listOf(fixture.project, reports)))
+        val boundary = object : GeneratedCRepairValidationBoundary by TestOnlyGeneratedCRepairValidationBoundary {
+            override fun compile(projectDir: Path, logPath: Path, budget: RepairResourceBudget) =
+                TestOnlyGeneratedCRepairValidationBoundary.compile(projectDir, logPath, budget).also { builds += it }
+        }
         return TraceGuidedRepairLoop.forTesting(
             harness,
             RepairHistory(reports.resolve("repair_history.json")),
             GeneratedCRepairIndexProfile,
-            GeneratedCRepairValidationStrategy(TestOnlyGeneratedCRepairValidationBoundary),
+            GeneratedCRepairValidationStrategy(boundary),
             CapturedRepairStagingAuthority,
         ).use { it.runRepair(fixture.project, original, listOf(ProcessInput("default")), reports, 1).iterations }
     }

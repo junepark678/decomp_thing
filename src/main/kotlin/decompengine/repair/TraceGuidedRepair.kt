@@ -1171,7 +1171,7 @@ class TraceGuidedRepairLoop private constructor(
         registeredProfile = requireNotNull(registeredProfileCandidate) { "registered repair profile is required" }
         validationStrategy = requireNotNull(validationStrategyCandidate) { "repair validation strategy is required" }
         stagingAuthority = requireNotNull(stagingAuthorityCandidate) { "repair staging authority is required" }
-        limits = limitsCandidate ?: AgentExecutionLimits()
+        limits = limitsCandidate ?: harness.defaultLimits()
         cancellation = cancellationCandidate ?: AgentCancellation.NONE
         onAgentEvent = onAgentEventCandidate ?: {}
         resourceBudget = resourceBudgetCandidate ?: RepairResourceBudget()

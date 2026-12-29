@@ -49,7 +49,7 @@ internal data class WebPrerequisite(val available: Boolean, val reasonCode: Stri
         val HARNESS_UNSUPPORTED = WebPrerequisite(false, "HARNESS_UNSUPPORTED", "The configured harness selection is not supported.")
         val HARNESS_MISSING = WebPrerequisite(false, "HARNESS_NOT_CONFIGURED", "No agent harness is configured.")
         val HARNESS_INVALID = WebPrerequisite(false, "HARNESS_CONFIGURATION_INVALID", "The agent harness configuration is invalid.")
-        val AGENT_FAILED = WebPrerequisite(false, WebAgentPreflight.REASON_FAILED, "The last operator inspection could not start the configured agent.")
+        val AGENT_FAILED = WebPrerequisite(false, WebAgentPreflight.REASON_FAILED, "The last operator inspection did not accept the configured agent.")
 
         private val refusals = listOf(UNKNOWN, EXPLORATION_OWNERSHIP, MODULE_COMPILATION, REPAIR_VALIDATOR,
             SANDBOX_UNCHECKED, SANDBOX_MISSING, SANDBOX_FAILED, SANDBOX_TIMEOUT, GHIDRA_MISSING,
@@ -141,12 +141,12 @@ internal data class WebHarnessReadiness(
     fun withAgentInspection(status: String?): WebHarnessReadiness = when {
         state != "supported" -> this
         status == "failed" -> failedInspection()
-        status == "ready" -> copy(message = "An agent harness and sandbox helpers are available; the last operator inspection started the configured agent.")
-        else -> copy(message = "An agent harness and sandbox helpers are available. The agent has not been started by an operator inspection, so its readiness is unproven.")
+        status == "ready" -> copy(message = "An agent harness and sandbox helpers are available; the last operator inspection accepted the configured agent.")
+        else -> copy(message = "An agent harness and sandbox helpers are available. The agent has not been checked by an operator inspection, so its readiness is unproven.")
     }
 
     private fun failedInspection() = WebHarnessReadiness("unavailable", WebAgentPreflight.REASON_FAILED,
-        "The last operator inspection could not start the configured agent. Inspect the agent configuration and retry.",
+        "The last operator inspection did not accept the configured agent. Inspect the agent configuration and retry.",
         prerequisites = prerequisites?.copy(agent = WebPrerequisite.AGENT_FAILED))
 }
 
@@ -427,18 +427,7 @@ internal class WebHarnessReadinessProjector(
                     "Helper identity changed during inspection. Inspect the agent again to check readiness.", identity,
                     prerequisites = facts(WebPrerequisite.AVAILABLE, null))
             }
-            val routeMessage = if (selection.kind == decompengine.acp.AcpHarnessKind.BUILTIN) {
-                val limits = checkNotNull(selection.builtinLimits)
-                val usage = selection.usageLabel?.let { " Usage recording enabled for $it." }
-                    ?: " Usage recording disabled."
-                "Configured builtin route for model ${selection.model}; context=${limits.maxContextBytes} bytes, " +
-                    "tool result=${limits.maxToolResultBytes} bytes, input=${limits.maxInputTokens} tokens, " +
-                    "output=${limits.maxOutputTokens} tokens, request timeout=${limits.provider.requestTimeout.toMillis()} ms, " +
-                    "stream idle=${limits.provider.streamIdleTimeout.toMillis()} ms, " +
-                    "overall timeout=${limits.provider.overallTimeout.toMillis()} ms.$usage"
-            } else "An agent harness is configured."
-            return WebHarnessReadiness("supported", null,
-                "$routeMessage Sandbox helpers and bundled Ghidra are available.", identity, key,
+            return WebHarnessReadiness("supported", null, "An agent harness, sandbox helpers and bundled Ghidra are available.", identity, key,
                 facts(WebPrerequisite.AVAILABLE, true))
         }
 

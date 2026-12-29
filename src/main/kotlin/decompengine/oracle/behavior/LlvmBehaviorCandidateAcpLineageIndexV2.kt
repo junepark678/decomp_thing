@@ -392,6 +392,9 @@ private fun renderIndex(derivation: DerivedArchiveLineage): RenderedLineageIndex
     if (contributions.isEmpty()) {
         lineageFail("candidate archive contains no accepted first-class ACP contribution")
     }
+    if (contributions.any { it.session == null }) {
+        lineageFail("candidate archive contains a contribution without a verified ACP session")
+    }
     if (contributions.size > MAXIMUM_ACCEPTED_ACP_CONTRIBUTIONS) {
         lineageFail("candidate archive exceeds the accepted ACP contribution bound")
     }
@@ -519,12 +522,7 @@ private fun receiptLeafSha256(contribution: VerifiedCandidateAcpContribution): S
 private fun sessionLeafSha256(contribution: VerifiedCandidateAcpContribution): String =
     domainDigest("candidate-acp-session-leaf-v2") {
         contributionIdentity(contribution)
-        val session = contribution.session
-        if (session == null) {
-            // Built-in receipts are authenticated without ACP negotiation or session claims.
-            field("providerSessionKind", "none")
-            return@domainDigest
-        }
+        val session = checkNotNull(contribution.session)
         field("factoryImplementationId", session.factoryImplementationId)
         field("factoryConfigurationSha256", session.factoryConfigurationSha256)
         field("factoryDescriptor", session.factoryDescriptor)

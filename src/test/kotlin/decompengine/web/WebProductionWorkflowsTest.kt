@@ -841,7 +841,7 @@ class WebProductionWorkflowsTest {
                 NewWorkflowAttempt(WorkflowKind.RECONSTRUCT, lowered, harnessCapabilityId = "agent-acp"), "retry_limits_first_01").attempt
             assertEquals(WorkflowRunState.FAILED, failed.state); assertEquals(lowered, failed.limits)
             val calls = engines.calls.get()
-            val agentMissing = WebWorkflowPrerequisites(WebPrerequisite(false, "AGENT_PREFLIGHT_FAILED", "The last operator inspection could not start the configured agent."),
+            val agentMissing = WebWorkflowPrerequisites(WebPrerequisite(false, "AGENT_PREFLIGHT_FAILED", "The last operator inspection did not accept the configured agent."),
                 WebPrerequisite.AVAILABLE, WebPrerequisite.AVAILABLE)
             val refused = assertFailsWith<WebJobServiceException> {
                 service.requestDurableRecovery(job.id, failed.runId, failed.version, WorkflowRecoveryMode.RETRY, null, "retry_without_agent_1", agentMissing)

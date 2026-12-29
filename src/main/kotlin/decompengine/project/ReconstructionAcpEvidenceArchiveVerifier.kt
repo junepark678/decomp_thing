@@ -781,10 +781,14 @@ internal object ReconstructionAcpEvidenceArchiveVerifier {
     ): VerifiedAcpExecutionReceiptDocument {
         val bounds = verifyGenericReceiptRequest(root, allowMissingWirePrompt = true)
         val request = root.requiredObject("request", "built-in receipt")
+        // The built-in route never wrote the older identities, whose access policy cannot be recomputed.
+        require(checkpoint.reconstructorIdentity.endsWith(":v5") && expectedAccessPolicySha256 != null) {
+            "built-in receipt requires the current role-bound reconstruction identity: $moduleId"
+        }
+        verifyReconstructionRequestIds(request)
         require(bounds.requestSha256 == checkpoint.executionRequestSha256 &&
             request.requiredSha256("promptSha256", "built-in receipt request") == checkpoint.promptSha256 &&
-            (expectedAccessPolicySha256 == null ||
-                request.requiredSha256("accessPolicySha256", "built-in receipt request") in expectedAccessPolicySha256) &&
+            request.requiredSha256("accessPolicySha256", "built-in receipt request") in expectedAccessPolicySha256 &&
             request.getValue("wirePromptSha256") is JsonNull &&
             request.requiredBoolean("filesystemCapabilityEnabled", "built-in receipt request") &&
             !request.requiredBoolean("terminalCapabilityEnabled", "built-in receipt request")
@@ -868,6 +872,29 @@ internal object ReconstructionAcpEvidenceArchiveVerifier {
             wirePromptSha256 == checkpoint.promptSha256) {
             "module-minimal ACP wire prompt digest differs from its complete prompt commitment"
         }
+        verifyReconstructionRequestIds(request)
+        require(request.requiredBoolean("filesystemCapabilityEnabled", "ACP receipt request") &&
+            !request.requiredBoolean("terminalCapabilityEnabled", "ACP receipt request")
+        ) { "reconstruction ACP receipt has unexpected tool capabilities" }
+        val maximumTurns = request.requiredNonNegativeLong("maximumTurns", "ACP receipt request")
+        require(maximumTurns >= 1L) { "ACP receipt request excludes its recorded turn" }
+        val maximumToolCalls = request.requiredNonNegativeLong("maximumToolCalls", "ACP receipt request")
+        val maximumOutputBytes = request.requiredNonNegativeLong("maximumOutputBytes", "ACP receipt request")
+        requireNonNegativeDecimal(request.requiredString("wallClockTimeoutNanos", "ACP receipt request"))
+        requireNonNegativeDecimal(request.requiredString("idleTimeoutNanos", "ACP receipt request"))
+        val maximumInputTokens = request.optionalNonNegativeLong("maximumInputTokens", "ACP receipt request")
+        val maximumOutputTokens = request.optionalNonNegativeLong("maximumOutputTokens", "ACP receipt request")
+        return ReceiptBounds(
+            requestSha256,
+            maximumTurns,
+            maximumToolCalls,
+            maximumOutputBytes,
+            maximumInputTokens,
+            maximumOutputTokens,
+        )
+    }
+
+    private fun verifyReconstructionRequestIds(request: JsonObject) {
         verifyTextCommitmentList(
             request.requiredObject("workspaceRootIds", "ACP receipt request"),
             listOf("project"),
@@ -877,25 +904,6 @@ internal object ReconstructionAcpEvidenceArchiveVerifier {
             request.requiredObject("contextInputIds", "ACP receipt request"),
             listOf("recovered-module-evidence", "observed-behavior"),
             "ACP context input IDs",
-        )
-        require(request.requiredBoolean("filesystemCapabilityEnabled", "ACP receipt request") &&
-            !request.requiredBoolean("terminalCapabilityEnabled", "ACP receipt request")
-        ) { "reconstruction ACP receipt has unexpected tool capabilities" }
-        require(request.requiredNonNegativeLong("maximumTurns", "ACP receipt request") >= 1L) {
-            "ACP receipt request excludes its recorded turn"
-        }
-        val maximumToolCalls = request.requiredNonNegativeLong("maximumToolCalls", "ACP receipt request")
-        val maximumOutputBytes = request.requiredNonNegativeLong("maximumOutputBytes", "ACP receipt request")
-        requireNonNegativeDecimal(request.requiredString("wallClockTimeoutNanos", "ACP receipt request"))
-        requireNonNegativeDecimal(request.requiredString("idleTimeoutNanos", "ACP receipt request"))
-        val maximumInputTokens = request.optionalNonNegativeLong("maximumInputTokens", "ACP receipt request")
-        val maximumOutputTokens = request.optionalNonNegativeLong("maximumOutputTokens", "ACP receipt request")
-        return ReceiptBounds(
-            requestSha256,
-            maximumToolCalls,
-            maximumOutputBytes,
-            maximumInputTokens,
-            maximumOutputTokens,
         )
     }
 
@@ -917,7 +925,7 @@ internal object ReconstructionAcpEvidenceArchiveVerifier {
         ) { "built-in receipt provider did not complete cleanup" }
         val modelCalls = provider.requiredNonNegativeLong("modelCalls", "built-in receipt provider")
         val toolCalls = provider.requiredNonNegativeLong("toolCalls", "built-in receipt provider")
-        require(modelCalls > 0 && toolCalls > 0 && toolCalls <= bounds.maximumToolCalls) {
+        require(modelCalls in 1..bounds.maximumTurns && toolCalls in 1..bounds.maximumToolCalls) {
             "built-in receipt call counts exceed their request bounds"
         }
         val inputTokens = provider.requiredNonNegativeLong("inputTokens", "built-in receipt provider")
@@ -954,13 +962,30 @@ internal object ReconstructionAcpEvidenceArchiveVerifier {
         ) { "built-in receipt contains unsupported ACP provider evidence" }
         verifyEmptyBuiltinPolicyAudits(root.requiredObject("policyAudits", "built-in receipt"))
 
-        val eventChanges = verifyReceiptEvents(root.requiredObject("events", "built-in receipt"))
-        val resultChanges = verifyGenericReceiptOutcome(
-            root.requiredObject("outcome", "built-in receipt"),
-            bounds,
-        )
+        val events = root.requiredObject("events", "built-in receipt")
+        val eventChanges = verifyReceiptEvents(events)
+        val outcome = root.requiredObject("outcome", "built-in receipt")
+        val resultChanges = verifyGenericReceiptOutcome(outcome, bounds)
+        val usage = outcome.requiredObject("result", "built-in receipt outcome").requiredObject("usage", "built-in receipt result")
+        require(usage.optionalNonNegativeLong("inputTokens", "built-in receipt usage") == inputTokens &&
+            usage.optionalNonNegativeLong("outputTokens", "built-in receipt usage") == outputTokens &&
+            usage.optionalNonNegativeLong("toolCalls", "built-in receipt usage") == toolCalls
+        ) { "built-in receipt usage differs from its provider accounting" }
+        val toolEvents = events.requiredArray("records", "built-in receipt events")
+            .map { it.requiredObject("built-in receipt event") }
+            .filter { it.requiredString("type", "built-in receipt event") == "tool" }
+            .map { event ->
+                BuiltinToolEventClaim(
+                    event.requiredObject("toolCallId", "built-in tool event").requiredSha256("sha256", "built-in tool call"),
+                    event.requiredObject("title", "built-in tool event").requiredSha256("sha256", "built-in tool name"),
+                    event.requiredString("status", "built-in tool event"),
+                )
+            }
+        require(builtinAuditMatchesToolEvents(audit as JsonObject, toolCalls, toolEvents)) {
+            "built-in receipt tool events differ from its audited operations"
+        }
         require(eventChanges == resultChanges.records && candidateChangesSha256 == resultChanges.aggregateSha256 &&
-            builtinAuditCoversReceiptChanges(audit as JsonObject, resultChanges.records)
+            builtinAuditCoversReceiptChanges(audit, resultChanges.records)
         ) {
             "built-in receipt event, candidate, and returned changes differ"
         }
@@ -1041,9 +1066,8 @@ internal object ReconstructionAcpEvidenceArchiveVerifier {
         )
         request.requiredBoolean("filesystemCapabilityEnabled", "ACP receipt request")
         request.requiredBoolean("terminalCapabilityEnabled", "ACP receipt request")
-        require(request.requiredNonNegativeLong("maximumTurns", "ACP receipt request") >= 1L) {
-            "ACP receipt request excludes its recorded turn"
-        }
+        val maximumTurns = request.requiredNonNegativeLong("maximumTurns", "ACP receipt request")
+        require(maximumTurns >= 1L) { "ACP receipt request excludes its recorded turn" }
         val maximumToolCalls = request.requiredNonNegativeLong("maximumToolCalls", "ACP receipt request")
         val maximumOutputBytes = request.requiredNonNegativeLong("maximumOutputBytes", "ACP receipt request")
         require(maximumOutputBytes > 0L) { "ACP receipt request has no output-byte capacity" }
@@ -1053,6 +1077,7 @@ internal object ReconstructionAcpEvidenceArchiveVerifier {
         val maximumOutputTokens = request.optionalNonNegativeLong("maximumOutputTokens", "ACP receipt request")
         return ReceiptBounds(
             requestSha256,
+            maximumTurns,
             maximumToolCalls,
             maximumOutputBytes,
             maximumInputTokens,
@@ -1864,6 +1889,7 @@ internal object ReconstructionAcpEvidenceArchiveVerifier {
 
     private data class ReceiptBounds(
         val requestSha256: String,
+        val maximumTurns: Long,
         val maximumToolCalls: Long,
         val maximumOutputBytes: Long,
         val maximumInputTokens: Long?,

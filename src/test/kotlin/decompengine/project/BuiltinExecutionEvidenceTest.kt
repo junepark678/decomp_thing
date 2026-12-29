@@ -58,7 +58,7 @@ class BuiltinExecutionEvidenceTest {
             )
             var edited = false
             val session = object : BuiltinToolSession {
-                override val definitions = listOf(ModelToolDefinition("edit", "Edit fixture source", buildJsonObject {
+                override val definitions = listOf(ModelToolDefinition("write_text", "Edit fixture source", buildJsonObject {
                     put("type", "object")
                     put("additionalProperties", false)
                     putJsonObject("properties") { putJsonObject("text") { put("type", "string") } }
@@ -96,7 +96,7 @@ class BuiltinExecutionEvidenceTest {
             val provider = ModelProvider { _, emit ->
                 calls++
                 val response = if (calls == 1) {
-                    ModelResponse("", listOf(ModelToolCall("call-1", "edit", buildJsonObject { put("text", "source") })),
+                    ModelResponse("", listOf(ModelToolCall("call-1", "write_text", buildJsonObject { put("text", "source") })),
                         ModelFinishReason.TOOL_CALLS, ModelUsage(10, 5, false), 1)
                 } else {
                     ModelResponse("complete", emptyList(), ModelFinishReason.STOP, ModelUsage(10, 5, false), 1)
@@ -154,6 +154,20 @@ class BuiltinExecutionEvidenceTest {
                 putJsonArray("restoration") { }
                 putJsonArray("context") { }
             }, listOf(change)))
+            val audit = assertNotNull(loop.toolAudit)
+            fun event(call: String, tool: String, status: String) =
+                BuiltinToolEventClaim(sha256(call.toByteArray()), sha256(tool.toByteArray()), status)
+            val started = event("call-1", "write_text", "in-progress")
+            val succeeded = event("call-1", "write_text", "succeeded")
+            assertTrue(builtinAuditMatchesToolEvents(audit, 1, listOf(started, succeeded)))
+            assertFalse(builtinAuditMatchesToolEvents(audit, 2, listOf(started, succeeded)), "uncounted call")
+            assertFalse(builtinAuditMatchesToolEvents(audit, 0, emptyList()), "operation without a tool event")
+            assertFalse(builtinAuditMatchesToolEvents(audit, 1, listOf(succeeded)), "call that never started")
+            assertFalse(builtinAuditMatchesToolEvents(audit, 1, listOf(started, event("call-1", "write_text", "failed"))))
+            assertFalse(builtinAuditMatchesToolEvents(audit, 1,
+                listOf(event("call-2", "write_text", "in-progress"), event("call-2", "write_text", "succeeded"))), "other call")
+            assertFalse(builtinAuditMatchesToolEvents(audit, 1,
+                listOf(event("call-1", "read_text", "in-progress"), event("call-1", "read_text", "succeeded"))), "a read is not a write")
             assertEquals("builtin", kotlinx.serialization.json.Json.parseToJsonElement(json)
                 .jsonObject.getValue("provider").jsonObject.getValue("id").jsonPrimitive.content)
 

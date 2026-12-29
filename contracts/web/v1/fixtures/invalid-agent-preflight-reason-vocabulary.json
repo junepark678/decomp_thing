@@ -5,6 +5,7 @@
   "data": {
     "status": "failed",
     "inspectionId": "inspection_fixture",
-    "reasonCode": "SOME_OTHER_REASON"
+    "reasonCode": "SOME_OTHER_REASON",
+    "selection": null
   }
 }

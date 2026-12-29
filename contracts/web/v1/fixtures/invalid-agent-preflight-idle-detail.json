@@ -5,6 +5,7 @@
   "data": {
     "status": "idle",
     "inspectionId": "inspection_fixture",
-    "reasonCode": "AGENT_PREFLIGHT_FAILED"
+    "reasonCode": "AGENT_PREFLIGHT_FAILED",
+    "selection": null
   }
 }

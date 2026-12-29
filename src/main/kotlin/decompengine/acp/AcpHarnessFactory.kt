@@ -18,14 +18,9 @@ import decompengine.repair.HttpOpenAiCompatibleRepairClient
 import decompengine.repair.RepairClientAgentHarness
 import java.net.URI
 import java.nio.ByteBuffer
-import java.nio.channels.FileChannel
 import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
-import java.nio.file.Files
-import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
-import java.nio.file.StandardOpenOption.READ
-import java.nio.file.attribute.PosixFilePermission
 import java.security.MessageDigest
 import java.time.Duration
 import java.util.Collections
@@ -219,6 +214,7 @@ object AcpHarnessFactory {
             model = model,
             reasoningEffort = reasoningEffort,
         )
+        requirePublicSettings(configuration, "MODEL" to model, "API_USER_LABEL" to usageLabel, "API_RUN_ID" to requestedRunId)
         val limits = BuiltinLoopLimits(
             provider = ModelCallLimits(
                 requestTimeout = Duration.ofMinutes(10),
@@ -385,66 +381,19 @@ private fun validateBaseUrl(value: String): String {
     return uri.normalize().toASCIIString().trimEnd('/')
 }
 
+/** These settings appear in reports and archives, so a value pasted into the wrong one must not get that far. */
+private fun requirePublicSettings(configuration: BuiltinHarnessConfiguration, vararg settings: Pair<String, String?>) {
+    val host = URI(configuration.baseUrl).host
+    settings.forEach { (name, value) ->
+        require(value == null || !value.contains(configuration.apiKey) && "://" !in value &&
+            !('.' in host && value.contains(host, ignoreCase = true))) { "$name must not contain the API address or key" }
+    }
+}
+
 private fun readApiKeyFile(rawPath: String): String {
-    val path = try { Path.of(rawPath) } catch (_: Exception) {
-        throw IllegalArgumentException("API_KEY_FILE must be an absolute private regular file")
-    }
-    require(path.isAbsolute) { "API_KEY_FILE must be an absolute private regular file" }
-    val normalized = path.normalize()
-    val before = try { Files.readAttributes(normalized, java.nio.file.attribute.BasicFileAttributes::class.java, NOFOLLOW_LINKS) }
-    catch (_: Exception) { throw IllegalArgumentException("API_KEY_FILE must be an absolute private regular file") }
-    require(before.isRegularFile && !before.isSymbolicLink && before.size() in 1..MAXIMUM_API_KEY_FILE_BYTES.toLong() &&
-        before.fileKey() != null
-    ) { "API_KEY_FILE must be a regular file no larger than 8192 bytes" }
-    val owner = try { Files.getOwner(normalized, NOFOLLOW_LINKS) } catch (_: Exception) {
-        throw IllegalArgumentException("API_KEY_FILE ownership could not be verified")
-    }
-    val currentUser = try {
-        val name = System.getProperty("user.name")?.takeIf(String::isNotBlank)
-            ?: throw IllegalStateException()
-        java.nio.file.FileSystems.getDefault().userPrincipalLookupService.lookupPrincipalByName(name)
-    } catch (_: Exception) { throw IllegalArgumentException("API_KEY_FILE ownership could not be verified") }
-    require(owner == currentUser) { "API_KEY_FILE must be owned by the current user" }
-    val permissions = try { Files.getPosixFilePermissions(normalized, NOFOLLOW_LINKS) } catch (_: Exception) {
-        throw IllegalArgumentException("API_KEY_FILE permissions could not be verified")
-    }
-    val nonPrivatePermissions = setOf(
-        PosixFilePermission.GROUP_READ, PosixFilePermission.GROUP_WRITE, PosixFilePermission.GROUP_EXECUTE,
-        PosixFilePermission.OTHERS_READ, PosixFilePermission.OTHERS_WRITE, PosixFilePermission.OTHERS_EXECUTE,
-    )
-    require(permissions.none { it in nonPrivatePermissions }) {
-        "API_KEY_FILE must not grant group or other access"
-    }
-    val bytes = try {
-        FileChannel.open(normalized, READ, NOFOLLOW_LINKS).use { channel ->
-            val buffer = ByteBuffer.allocate(MAXIMUM_API_KEY_FILE_BYTES + 1)
-            while (buffer.hasRemaining()) {
-                val count = channel.read(buffer)
-                if (count < 0) break
-            }
-            require(buffer.position() <= MAXIMUM_API_KEY_FILE_BYTES) {
-                "API_KEY_FILE must be no larger than 8192 bytes"
-            }
-            buffer.array().copyOf(buffer.position())
-        }
-    } catch (failure: IllegalArgumentException) {
-        throw failure
-    } catch (_: Exception) {
-        throw IllegalArgumentException("API_KEY_FILE could not be read safely")
-    }
-    val after = try {
-        Files.readAttributes(normalized, java.nio.file.attribute.BasicFileAttributes::class.java, NOFOLLOW_LINKS)
-    } catch (_: Exception) { throw IllegalArgumentException("API_KEY_FILE changed while being read") }
-    val afterOwner = try { Files.getOwner(normalized, NOFOLLOW_LINKS) } catch (_: Exception) {
-        throw IllegalArgumentException("API_KEY_FILE changed while being read")
-    }
-    val afterPermissions = try { Files.getPosixFilePermissions(normalized, NOFOLLOW_LINKS) } catch (_: Exception) {
-        throw IllegalArgumentException("API_KEY_FILE changed while being read")
-    }
-    require(after.isRegularFile && !after.isSymbolicLink && after.fileKey() == before.fileKey() &&
-        after.size() == before.size() && after.lastModifiedTime() == before.lastModifiedTime() &&
-        afterOwner == owner && afterPermissions == permissions
-    ) { "API_KEY_FILE changed while being read" }
+    val path = try { Path.of(rawPath) } catch (_: Exception) { null }
+    require(path != null && path.isAbsolute) { "API_KEY_FILE must be an absolute path to a private regular file" }
+    val bytes = readOwnerPrivateFile(path.normalize(), "API_KEY_FILE", MAXIMUM_API_KEY_FILE_BYTES)
     val key = try {
         StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
             .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes)).toString().trimEnd('\r', '\n')

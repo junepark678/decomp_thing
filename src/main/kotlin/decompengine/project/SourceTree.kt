@@ -259,6 +259,7 @@ class BoundedLlmModuleReconstructor(
                         policyId = "declared-role-reconstruction-v1",
                     ),
                 ),
+                limits = harness.defaultLimits(),
                 sessionContinuation = sessionContinuation(request),
             )
             val eventRecorder = BoundedAgentExecutionEventRecorder()

@@ -2457,6 +2457,8 @@ The lexical path-returning `WebJobService.resolveArtifact` was removed.
 
 `GET /api/v1/agent/preflight` returns `agentPreflight` with `status` (`idle`, `inspecting`, `ready`, `failed`, `cancelled`), an application-generated `inspectionId` and a fixed `reasonCode` (`AGENT_PREFLIGHT_FAILED` only). `POST` with the exact body `{"action":"inspect"}` starts one inspection and returns `202`; a second request while one runs returns `409 AGENT_PREFLIGHT_IN_PROGRESS`. The inspection runs the configured harness's `preflight(WEB)` (initialize negotiation, no session, no model prompt) and is cancelled when the server stops. Exception text, inventories and configuration are discarded and never appear in the response.
 
+`selection` is `null` while `status` is `idle` or `inspecting`. After an inspection it names the agent that was used: the route, the model, the reasoning effort, whether usage is recorded, the accounting user label and, for the built-in harness, its limits. It stays `null` when the settings were too incomplete to choose an agent. It never contains the API address, the key or the key file path.
+
 The schema ties the detail fields to the status: `idle` has neither an inspection id nor a reason; `inspecting`, `ready` and `cancelled` have an id and no reason; `failed` has an id and exactly `AGENT_PREFLIGHT_FAILED`. The typed client submits the `POST` with the CSRF token only: this action has no resource version, so `If-Match` and `Idempotency-Key` are refused rather than given an undefined meaning. Server shutdown cancels a running inspection and waits for its provider cleanup before returning.
 
 The server rejects resource conditional headers and replay keys before inspection work. The typed

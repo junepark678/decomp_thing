@@ -106,6 +106,10 @@ class BuiltinLoopEvidence(
     val candidateChanges: List<AgentFileChange> = Collections.unmodifiableList(ArrayList(candidateChanges))
 }
 
+/** A reasoning model can stay silent for minutes; the provider's stream limit decides when that is a stall. */
+internal fun builtinDefaultLimits(limits: BuiltinLoopLimits): AgentExecutionLimits =
+    AgentExecutionLimits().let { it.copy(idleTimeout = maxOf(it.idleTimeout, limits.provider.streamIdleTimeout)) }
+
 /** Built-in implementation of the unchanged AgentHarness v1 seam. */
 class BuiltinAgentHarness(
     private val provider: ModelProvider,
@@ -122,6 +126,7 @@ class BuiltinAgentHarness(
     }
     // Refuse inadmissible declared secrets before any provider, tool or journal effect.
     private val secrets = admitBuiltinSecrets(secrets)
+    override fun defaultLimits() = builtinDefaultLimits(limits)
     override fun implementationIdentifier() = factoryProvenance?.implementationId ?: "builtin-loop-v1"
     override fun execute(request: AgentExecutionRequest, onEvent: (AgentExecutionEvent) -> Unit): AgentExecutionResult =
         executeReceipt(request, onEvent).requireResult()
