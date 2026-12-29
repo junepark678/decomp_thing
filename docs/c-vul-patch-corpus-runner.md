@@ -30,8 +30,10 @@ with a reason, and is never credited as repaired.
 
 The current summary does not expose token usage to this runner, so tokens are
 reported as `not available`. Reports are limited to fixed status fields,
-case identifiers, hashes and timings; CLI output and provider responses are
-discarded. The offline test uses a local fake API and fake installed CLI:
+case identifiers, hashes and timings. Effective compiler arguments are also
+`not available` because the application summary does not publish them. CLI
+output and provider responses are discarded. The offline test uses a local
+fake API and fake installed CLI:
 
 ```sh
 python3 scripts/test-run-c-vul-patch-corpus.py

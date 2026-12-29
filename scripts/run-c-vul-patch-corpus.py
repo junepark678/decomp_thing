@@ -69,6 +69,8 @@ def summary_facts(path, case):
             "recoveredSource": pre or "not available",
             "patchedSanitizer": checks.get("patched sanitizer build", "not available"),
             "hardenedRelease": checks.get("hardened release build", "not available"),
+            "compilerOptions": "not available",
+            "compilerOptionsReason": "the application summary does not expose compiler arguments",
         },
         "behaviorChecks": {
             "securityValidation": post or "not available",

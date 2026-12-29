@@ -103,6 +103,7 @@ sys.exit(0 if case == '01' else 2)
             assert rows[("01", 1)]["weaknessBeforePatch"] == "weakness still there"
             assert rows[("01", 1)]["weaknessAfterPatch"] == "weakness already gone"
             assert rows[("01", 1)]["sandbox"] == {"networkIsolated": True, "credentialsIsolated": True}
+            assert rows[("01", 1)]["build"]["compilerOptions"] == "not available"
             assert all(rows[(n, 1)]["tokens"] == "not available" for n in ("01", "02"))
             assert rows[("03", 1)]["status"] == "not run"
             assert report["totals"]["notRunFailedOrRefused"] == 9
