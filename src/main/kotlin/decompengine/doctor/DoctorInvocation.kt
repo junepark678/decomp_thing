@@ -26,7 +26,7 @@ internal fun parseDoctorInvocation(args: List<String>, defaultOutput: Path): Doc
                 index++
             }
             "--harness" -> {
-                harnessOverride = nextValue("--harness requires acp or legacy-openai")
+                harnessOverride = nextValue("--harness requires builtin, acp or legacy-openai")
                 index += 2
             }
             "--workflow" -> {

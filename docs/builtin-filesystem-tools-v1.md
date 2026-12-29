@@ -16,7 +16,8 @@ authority, and writes reach its `BoundedRepairOutput` sink through `AcpCapturedR
 The namespace-only anchor is never accessed on the host. Exact readonly oracle rules and file,
 patch and staging limits remain under the existing authority. Ordinary host-backed execution of
 this captured harness fails with a configuration result; it cannot silently fall back to a host
-workspace. The production harness factory remains ACP-only pending C1 qualification.
+workspace. The production factory selects the built-in route by default and retains these shared
+filesystem and captured repair authorities.
 
 Invocation evidence wraps the loop receipt with immutable shared filesystem audit records and
 final candidate change hashes. Callback audit session identifiers are the stable built-in call
@@ -42,10 +43,9 @@ writes, policy denial and symlink rejection alongside direct ACP callbacks.
 #74 remains open. General host-directory inspection, general patch operations, terminal permission
 parity and full sandbox cancellation/cleanup qualification remain incomplete. Profile-bound process
 operations are documented in [the process contract](builtin-process-tools-v1.md); they still require
-positive hosted evidence and production profiles. Durable archive/restart integration is #75;
-full reconstruction/repair acceptance, factory selection and comparative release evidence remain
-C1/C2 work. The captured integration is a usable shared tool boundary, not a completed production
-repair workflow or a release verdict.
+positive hosted evidence and production profiles. Durable archive/restart integration is #75, and
+comparative release evidence remains C1/C2 work. Selecting the built-in route does not itself grant
+publication authority or a release verdict.
 
 ## Captured directories and immutable evidence
 

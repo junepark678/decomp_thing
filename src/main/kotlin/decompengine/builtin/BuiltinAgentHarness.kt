@@ -1,6 +1,7 @@
 package decompengine.builtin
 
 import decompengine.agent.*
+import decompengine.acp.AcpHarnessProvenance
 import decompengine.builtin.provider.*
 import io.github.optimumcode.json.schema.JsonSchema
 import kotlinx.serialization.json.*
@@ -95,6 +96,8 @@ class BuiltinLoopEvidence(
     val journal: BuiltinJournalEvidence? = null,
     val checkpoint: BuiltinCheckpointReference? = null,
     candidateChanges: List<AgentFileChange> = emptyList(),
+    val toolAudit: JsonObject? = null,
+    val factoryProvenance: AcpHarnessProvenance? = null,
 ) : AgentExecutionProviderEvidence {
     override val providerId = "builtin"
     override val schemaVersion = 1
@@ -103,7 +106,7 @@ class BuiltinLoopEvidence(
     val candidateChanges: List<AgentFileChange> = Collections.unmodifiableList(ArrayList(candidateChanges))
 }
 
-/** Optional implementation of the unchanged AgentHarness v1 seam; not registered in the production factory yet. */
+/** Built-in implementation of the unchanged AgentHarness v1 seam. */
 class BuiltinAgentHarness(
     private val provider: ModelProvider,
     private val openTools: (AgentExecutionRequest, BuiltinExecutionControl) -> BuiltinToolSession,
@@ -111,11 +114,15 @@ class BuiltinAgentHarness(
     secrets: Collection<String> = emptyList(),
     private val journalConfiguration: BuiltinJournalConfiguration? = null,
     private val checkpointConfiguration: BuiltinCheckpointConfiguration? = null,
+    private val factoryProvenance: AcpHarnessProvenance? = null,
 ) : AgentHarness {
-    init { require(checkpointConfiguration == null || journalConfiguration != null) }
+    init {
+        require(checkpointConfiguration == null || journalConfiguration != null)
+        require(factoryProvenance == null || factoryProvenance.harness == "builtin")
+    }
     // Refuse inadmissible declared secrets before any provider, tool or journal effect.
     private val secrets = admitBuiltinSecrets(secrets)
-    override fun implementationIdentifier() = "builtin-loop-v1"
+    override fun implementationIdentifier() = factoryProvenance?.implementationId ?: "builtin-loop-v1"
     override fun execute(request: AgentExecutionRequest, onEvent: (AgentExecutionEvent) -> Unit): AgentExecutionResult =
         executeReceipt(request, onEvent).requireResult()
 
@@ -224,6 +231,13 @@ class BuiltinAgentHarness(
             try { session?.finalChanges()?.let { changes = it.toList() } } catch (_: Exception) {
                 stop = BuiltinStop.TOOL_FAILED; failureKind = AgentFailureKind.INTERNAL
             }
+            if (stop in setOf(BuiltinStop.COMPLETED, BuiltinStop.VALIDATION_REQUIRED)) {
+                try {
+                    changes.forEach { onEvent(AgentFileChangeEvent(eventSequence++, it)) }
+                } catch (_: Exception) {
+                    stop = BuiltinStop.TOOL_FAILED; failureKind = AgentFailureKind.INTERNAL
+                }
+            }
             try { finalAudit = session?.finalToolAudit() } catch (_: Exception) {
                 stop = BuiltinStop.TOOL_FAILED; failureKind = AgentFailureKind.INTERNAL
             }
@@ -245,7 +259,7 @@ class BuiltinAgentHarness(
             try { journal?.close() } catch (_: Exception) { stop = BuiltinStop.TOOL_FAILED; failureKind = AgentFailureKind.INTERNAL }
             records += BuiltinTraceRecord(records.size, BuiltinLoopState.TERMINATED)
             val evidence = BuiltinLoopEvidence(stop, records, modelCalls, toolCalls, inputTokens, outputTokens, estimated, cleanup, contextEntries,
-                journal?.evidence, checkpoint.takeIf { stop == BuiltinStop.SUSPENDED }, changes)
+                journal?.evidence, checkpoint.takeIf { stop == BuiltinStop.SUSPENDED }, changes, finalAudit, factoryProvenance)
             val ordinary = when (stop) {
                 BuiltinStop.COMPLETED, BuiltinStop.VALIDATION_REQUIRED -> AgentStopReason.COMPLETED
                 BuiltinStop.NO_CHANGE -> AgentStopReason.NO_CHANGES

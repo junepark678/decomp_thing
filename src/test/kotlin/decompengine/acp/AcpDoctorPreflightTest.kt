@@ -216,7 +216,7 @@ class AcpDoctorPreflightTest {
         requireLiveSandboxHost()
         val temporary = createTempDirectory("doctor-auth-reason-")
         val config = provisionedConfig(1, temporary.resolve("acp.json"), mode = "doctor-auth-duplicate")
-        val doctor = Doctor(environment = mapOf("ACP_CONFIG_FILE" to config.toString()),
+        val doctor = Doctor(environment = mapOf("ACP_HARNESS" to "acp", "ACP_CONFIG_FILE" to config.toString()),
             commandProbe = CommandProbe { _, _ -> CommandProbeResult(0, "available") },
             connectivityProbe = ConnectivityProbe { _, _ -> error("inspection must not use direct HTTP") })
         val report = doctor.inspect(DoctorOptions(temporary.resolve("output"), showAuthMethods = true))
@@ -240,6 +240,7 @@ class AcpDoctorPreflightTest {
             includeSecret = true,
         )
         val values = mapOf(
+            "ACP_HARNESS" to "acp",
             "ACP_CONFIG_FILE" to configuration.toString(),
             "DOCTOR_TEST_TOKEN" to SECRET_CANARY,
             "GHIDRA_HOME" to ghidra.parent.parent.toString(),
@@ -429,7 +430,9 @@ class AcpDoctorPreflightTest {
     }
 
     private fun factoryHarness(configuration: Path): AcpAgentHarness {
-        val selection = AcpHarnessFactory.fromEnvironment(mapOf("ACP_CONFIG_FILE" to configuration.toString()))
+        val selection = AcpHarnessFactory.fromEnvironment(
+            mapOf("ACP_HARNESS" to "acp", "ACP_CONFIG_FILE" to configuration.toString()),
+        )
         return selection.createHarness() as AcpAgentHarness
     }
 

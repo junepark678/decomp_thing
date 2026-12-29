@@ -70,7 +70,7 @@ If it happened during an effect, that commitment fails the exact-tail check.
 
 This is a continuation API for a workflow that can reopen verified staged bytes. It does not recover
 missing source files from hashes, reconstruct redacted inputs, restore an absent process sandbox,
-or reconcile an uncertain publication. Factory selection, archived source rehydration,
+or reconcile an uncertain publication. Archived source rehydration,
 accepted/rejected revision events and archive verification remain required under #75 and C1/C2.
 Private directory ancestors must be protected by the workflow, as for the journal boundary.
 Clock fields are operational values; full live checkpoints are not claimed byte-identical across runs.

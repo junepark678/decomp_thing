@@ -1,8 +1,8 @@
 # Built-in agent loop v1
 
-`BuiltinAgentHarness` is an optional implementation of the existing `AgentHarness` contract.
-It consumes the neutral `ModelProvider` API and an invocation-owned `BuiltinToolSession`.
-The production factory continues to select ACP; no legacy one-shot path is relabeled built-in.
+`BuiltinAgentHarness` implements the existing `AgentHarness` contract for the default built-in route.
+It consumes the neutral `ModelProvider` API and an invocation-owned `BuiltinToolSession`. ACP and
+the deprecated one-shot adapter remain explicit selections with their own provenance.
 
 The state machine prepares context, requests a model action, authorizes each registered tool,
 executes the tool, observes its result, and independently validates model completion before

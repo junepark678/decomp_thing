@@ -10,10 +10,12 @@ import kotlin.test.assertTrue
 
 class WebHarnessReadinessTest {
     @Test
-    fun `missing config is unavailable with a fixed reason and unknown selection is unsupported`() {
+    fun `default built-in config is unavailable with a fixed reason and unknown selection is unsupported`() {
         val missing = WebHarnessReadinessProjector.probeEnvironment(emptyMap())
         assertEquals("unavailable", missing.state)
-        assertEquals("HARNESS_NOT_CONFIGURED", missing.reasonCode)
+        assertEquals("HARNESS_CONFIGURATION_INVALID", missing.reasonCode)
+        val unconfiguredAcp = WebHarnessReadinessProjector.probeEnvironment(mapOf("ACP_HARNESS" to "acp"))
+        assertEquals("HARNESS_NOT_CONFIGURED", unconfiguredAcp.reasonCode)
         val unknown = WebHarnessReadinessProjector.probeEnvironment(mapOf("ACP_HARNESS" to "direct"))
         assertEquals("unsupported", unknown.state)
         assertEquals("HARNESS_UNSUPPORTED", unknown.reasonCode)
@@ -23,7 +25,7 @@ class WebHarnessReadinessTest {
     fun `invalid configuration never discloses environment or exception text`() {
         val secret = "sk-secret-value-123"
         val result = WebHarnessReadinessProjector.probeEnvironment(
-            mapOf("ACP_CONFIG_FILE" to "/nonexistent/$secret.json", "API_KEY" to secret),
+            mapOf("ACP_HARNESS" to "acp", "ACP_CONFIG_FILE" to "/nonexistent/$secret.json", "API_KEY" to secret),
         )
         assertEquals("unavailable", result.state)
         assertEquals("HARNESS_CONFIGURATION_INVALID", result.reasonCode)

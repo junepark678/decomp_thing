@@ -250,7 +250,7 @@ class ReconstructionCliTest {
     }
 
     @Test
-    fun `legacy API variables do not trigger an implicit direct reconstruction`() {
+    fun `the default built-in route refuses API KEY and requires API KEY FILE`() {
         val failure = assertFailsWith<IllegalArgumentException> {
             selectReconstructionStrategy(
                 evidenceOnly = false,
@@ -260,7 +260,7 @@ class ReconstructionCliTest {
             )
         }
 
-        assertTrue(failure.message.orEmpty().contains("ACP_CONFIG_FILE is required"))
+        assertTrue(failure.message.orEmpty().contains("API_KEY_FILE"))
     }
 
     @Test

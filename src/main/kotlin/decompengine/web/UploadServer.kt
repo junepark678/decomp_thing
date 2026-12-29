@@ -168,6 +168,8 @@ internal fun renderWebReconstructionHarnessSelection(strategy: WebReconstruction
             put("harness", provenance.harness)
             put("implementationId", provenance.implementationId)
             put("agentExecutionContractVersion", provenance.agentExecutionContractVersion)
+            put("model", provenance.model?.let(::JsonPrimitive) ?: JsonNull)
+            put("reasoningEffort", provenance.reasoningEffort?.let(::JsonPrimitive) ?: JsonNull)
             put(
                 "acpProtocolVersion",
                 provenance.acpProtocolVersion?.let(::JsonPrimitive) ?: JsonNull,
@@ -318,6 +320,8 @@ class UploadServer(
     private val harnessReadiness = WebHarnessReadinessProjector()
     private val agentPreflight = WebAgentPreflight(configurationIdentity = {
         (authenticationInspector as? WebObservedAuthenticationInspector)?.configurationIdentity()
+    }, routeSummary = {
+        (authenticationInspector as? WebObservedAuthenticationInspector)?.routeSummary()
     }) { cancellation ->
         check(withActiveRequest {
             authenticationInspector(decompengine.agent.AgentCancellation {

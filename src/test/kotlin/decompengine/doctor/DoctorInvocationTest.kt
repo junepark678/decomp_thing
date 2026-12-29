@@ -304,7 +304,7 @@ class DoctorInvocationTest {
     @Test
     fun `missing values report the relevant option`() {
         val messages = mapOf(
-            "--harness" to "--harness requires acp or legacy-openai",
+            "--harness" to "--harness requires builtin, acp or legacy-openai",
             "--workflow" to "--workflow requires all, patch, reconstruct, repair, or web",
             "--output" to "--output requires a directory",
             "--profile" to "--profile requires a profile id",

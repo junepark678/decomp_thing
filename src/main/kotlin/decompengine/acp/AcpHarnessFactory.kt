@@ -2,11 +2,29 @@ package decompengine.acp
 
 import decompengine.agent.AGENT_EXECUTION_CONTRACT_VERSION
 import decompengine.agent.AgentHarness
+import decompengine.builtin.BuiltinLoopLimits
+import decompengine.builtin.BuiltinProductionHarness
+import decompengine.builtin.provider.OpenAiCompatibleConfiguration
+import decompengine.builtin.provider.OpenAiCompatibleModelProvider
+import decompengine.builtin.provider.ModelCallLimits
+import decompengine.builtin.provider.ModelProvider
 import decompengine.repair.HttpOpenAiCompatibleRepairClient
 import decompengine.repair.RepairClientAgentHarness
+import java.net.URI
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
+import java.nio.charset.CodingErrorAction
+import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import java.nio.file.Path
+import java.nio.file.StandardOpenOption.READ
+import java.nio.file.attribute.PosixFilePermission
+import java.security.MessageDigest
+import java.time.Duration
 import java.util.Collections
 
-enum class AcpHarnessKind { ACP, LEGACY_OPENAI }
+enum class AcpHarnessKind { BUILTIN, ACP, LEGACY_OPENAI }
 
 /** Stable, non-secret identity for the selected agent-execution boundary. */
 data class AcpHarnessProvenance(
@@ -17,9 +35,11 @@ data class AcpHarnessProvenance(
     val acpSdkVersion: String?,
     val configurationSha256: String?,
     val deprecated: Boolean,
+    val model: String? = null,
+    val reasoningEffort: String? = null,
 ) {
     init {
-        require(harness in setOf(ACP_HARNESS_NAME, LEGACY_OPENAI_HARNESS_NAME)) {
+        require(harness in setOf(BUILTIN_HARNESS_NAME, ACP_HARNESS_NAME, LEGACY_OPENAI_HARNESS_NAME)) {
             "unknown harness provenance: $harness"
         }
         require(implementationId.matches(Regex("[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}"))) {
@@ -37,33 +57,55 @@ data class AcpHarnessProvenance(
         require(configurationSha256 == null || configurationSha256.matches(Regex("[0-9a-f]{64}"))) {
             "harness configuration digest must be lowercase SHA-256"
         }
+        require(model == null || model.matches(BUILTIN_MODEL_ID)) { "harness model identifier is invalid" }
+        require(reasoningEffort == null || reasoningEffort in REASONING_EFFORTS) {
+            "harness reasoning effort is invalid"
+        }
         when (harness) {
+            BUILTIN_HARNESS_NAME -> require(
+                !deprecated && acpProtocolVersion == null && acpSdkVersion == null &&
+                    configurationSha256 != null && model != null
+            ) { "built-in harness provenance must bind its model and configuration without ACP metadata" }
             ACP_HARNESS_NAME -> require(
                 !deprecated &&
                     acpProtocolVersion == ACP_STABLE_PROTOCOL_VERSION &&
                     acpSdkVersion == ACP_KOTLIN_SDK_VERSION &&
-                    configurationSha256 != null
+                    configurationSha256 != null && model == null && reasoningEffort == null
             ) { "ACP harness provenance must bind its protocol, SDK, and configuration" }
             LEGACY_OPENAI_HARNESS_NAME -> require(
                 deprecated &&
                     acpProtocolVersion == null &&
                     acpSdkVersion == null &&
-                    configurationSha256 == null
+                    configurationSha256 == null && model == null && reasoningEffort == null
             ) { "legacy OpenAI harness provenance must be deprecated and must not claim ACP metadata" }
         }
     }
 
     /** A canonical identifier suitable for checkpoints and archive metadata. */
-    val stableDescriptor: String = listOf(
-        "agent-harness-v1",
-        harness,
-        "contract-$agentExecutionContractVersion",
-        acpProtocolVersion?.let { "acp-$it" } ?: "acp-none",
-        acpSdkVersion?.let { "sdk-$it" } ?: "sdk-none",
-        "implementation-$implementationId",
-        configurationSha256?.let { "configuration-$it" } ?: "configuration-none",
-        if (deprecated) "deprecated" else "supported",
-    ).joinToString(":")
+    val stableDescriptor: String = if (harness == BUILTIN_HARNESS_NAME) {
+        listOf(
+            "agent-harness-v1",
+            harness,
+            "contract-$agentExecutionContractVersion",
+            "provider-contract-$MODEL_PROVIDER_CONTRACT_VERSION",
+            "model-${sha256(checkNotNull(model))}",
+            reasoningEffort?.let { "reasoning-$it" } ?: "reasoning-default",
+            "implementation-$implementationId",
+            "configuration-${checkNotNull(configurationSha256)}",
+            "supported",
+        ).joinToString(":")
+    } else {
+        listOf(
+            "agent-harness-v1",
+            harness,
+            "contract-$agentExecutionContractVersion",
+            acpProtocolVersion?.let { "acp-$it" } ?: "acp-none",
+            acpSdkVersion?.let { "sdk-$it" } ?: "sdk-none",
+            "implementation-$implementationId",
+            configurationSha256?.let { "configuration-$it" } ?: "configuration-none",
+            if (deprecated) "deprecated" else "supported",
+        ).joinToString(":")
+    }
 }
 
 /**
@@ -75,32 +117,52 @@ class AcpHarnessSelection internal constructor(
     val configuration: AcpProcessConfiguration?,
     val provenance: AcpHarnessProvenance,
     private val configurationValidation: () -> Unit = {},
+    internal val builtinConfiguration: BuiltinHarnessConfiguration? = null,
+    val builtinLimits: BuiltinLoopLimits? = null,
+    private val repairHarnessProvider: (() -> AgentHarness)? = null,
     private val harnessProvider: () -> AgentHarness,
 ) {
+    val model: String? get() = builtinConfiguration?.model
+    val reasoningEffort: String? get() = builtinConfiguration?.reasoningEffort
+
     /** Validate frozen settings without constructing an execution adapter. */
     fun validateConfiguration() = configurationValidation()
 
     fun createHarness(): AgentHarness = harnessProvider()
+
+    /** Repair owns a captured staging authority and needs its matching harness adapter. */
+    fun createRepairHarness(): AgentHarness = repairHarnessProvider?.invoke() ?: createHarness()
+}
+
+/** Frozen provider settings. Its key and base URL are never rendered or included in provenance. */
+internal class BuiltinHarnessConfiguration(
+    internal val baseUrl: String,
+    internal val apiKey: String,
+    val model: String,
+    val reasoningEffort: String?,
+) {
+    override fun toString(): String = "BuiltinHarnessConfiguration(redacted)"
 }
 
 /**
  * Application-owned harness resolver.
  *
- * ACP is the default. Its complete process and containment authority comes from one bounded,
- * strict JSON document named by `ACP_CONFIG_FILE`. The legacy HTTP adapter remains available only
- * through the explicit `ACP_HARNESS=legacy-openai` compatibility selection.
+ * The built-in OpenAI-compatible model route is the default. ACP retains its bounded, strict JSON
+ * provisioning through `ACP_CONFIG_FILE`; the legacy HTTP adapter remains an explicit compatibility
+ * selection.
  */
 object AcpHarnessFactory {
     fun fromEnvironment(environment: Map<String, String> = System.getenv()): AcpHarnessSelection {
-        val selected = environment[ACP_HARNESS_ENVIRONMENT] ?: ACP_HARNESS_NAME
+        val selected = environment[ACP_HARNESS_ENVIRONMENT] ?: BUILTIN_HARNESS_NAME
         require(selected.isNotBlank()) { "$ACP_HARNESS_ENVIRONMENT must not be blank" }
 
         return when (selected) {
+            BUILTIN_HARNESS_NAME -> builtinSelection(environment)
             ACP_HARNESS_NAME -> acpSelection(environment)
             LEGACY_OPENAI_HARNESS_NAME -> legacySelection(environment)
             else -> throw IllegalArgumentException(
                 "unknown $ACP_HARNESS_ENVIRONMENT value " +
-                    "(expected exactly $ACP_HARNESS_NAME or $LEGACY_OPENAI_HARNESS_NAME; " +
+                    "(expected exactly $BUILTIN_HARNESS_NAME, $ACP_HARNESS_NAME or $LEGACY_OPENAI_HARNESS_NAME; " +
                     "direct is no longer supported)",
             )
         }
@@ -114,6 +176,80 @@ object AcpHarnessFactory {
         return selection.configuration
     }
 
+    private fun builtinSelection(environment: Map<String, String>): AcpHarnessSelection {
+        require(!environment.containsKey("API_KEY")) {
+            "API_KEY is not supported for the built-in harness; use API_KEY_FILE"
+        }
+        val baseUrl = requiredSetting(environment, "BASE_URL")
+        val model = requiredSetting(environment, "MODEL")
+        require(model.matches(BUILTIN_MODEL_ID)) { "MODEL must be a valid model identifier" }
+        val reasoningEffort = environment["REASONING_EFFORT"]
+        require(reasoningEffort == null || reasoningEffort in REASONING_EFFORTS) {
+            "REASONING_EFFORT must be one of low, medium, high, xhigh or max"
+        }
+        val configuration = BuiltinHarnessConfiguration(
+            baseUrl = validateBaseUrl(baseUrl),
+            apiKey = readApiKeyFile(requiredSetting(environment, "API_KEY_FILE")),
+            model = model,
+            reasoningEffort = reasoningEffort,
+        )
+        val limits = BuiltinLoopLimits(
+            provider = ModelCallLimits(
+                requestTimeout = Duration.ofMinutes(10),
+                streamIdleTimeout = Duration.ofMinutes(2),
+                overallTimeout = Duration.ofMinutes(20),
+                maxOutputTokens = 128_000,
+            ),
+        )
+        val configurationSha256 = sha256(
+            listOf(
+                "builtin-route-v1",
+                configuration.baseUrl,
+                configuration.model,
+                configuration.reasoningEffort.orEmpty(),
+                limits.toString(),
+            )
+                .joinToString("\u0000"),
+        )
+        val provenance = AcpHarnessProvenance(
+            harness = BUILTIN_HARNESS_NAME,
+            implementationId = BUILTIN_IMPLEMENTATION_ID,
+            agentExecutionContractVersion = AGENT_EXECUTION_CONTRACT_VERSION,
+            acpProtocolVersion = null,
+            acpSdkVersion = null,
+            configurationSha256 = configurationSha256,
+            deprecated = false,
+            model = configuration.model,
+            reasoningEffort = configuration.reasoningEffort,
+        )
+        fun provider(): ModelProvider = createBuiltinProvider(configuration)
+        return AcpHarnessSelection(
+            kind = AcpHarnessKind.BUILTIN,
+            configuration = null,
+            provenance = provenance,
+            builtinConfiguration = configuration,
+            builtinLimits = limits,
+            repairHarnessProvider = {
+                BuiltinProductionHarness.createCapturedRepair(provider(), limits, listOf(configuration.apiKey), provenance)
+            },
+        ) {
+            BuiltinProductionHarness.create(provider(), limits, listOf(configuration.apiKey), provenance)
+        }
+    }
+
+    /** The provider decorator for request accounting belongs at this single construction point. */
+    private fun createBuiltinProvider(configuration: BuiltinHarnessConfiguration): ModelProvider {
+        // Keep adapter configuration at this call site; #2176's accounting decorator wraps this provider.
+        return OpenAiCompatibleModelProvider(
+            OpenAiCompatibleConfiguration(
+                baseUrl = configuration.baseUrl,
+                model = configuration.model,
+                apiKey = configuration.apiKey,
+                reasoningEffort = configuration.reasoningEffort,
+            ),
+        )
+    }
+
     private fun acpSelection(environment: Map<String, String>): AcpHarnessSelection {
         val obsolete = OBSOLETE_ACP_ENVIRONMENT.firstOrNull(environment::containsKey)
         require(obsolete == null) {
@@ -121,7 +257,7 @@ object AcpHarnessFactory {
         }
         val configuredPath = environment[ACP_CONFIG_FILE_ENVIRONMENT]
             ?: throw IllegalArgumentException(
-                "$ACP_CONFIG_FILE_ENVIRONMENT is required because ACP is the default harness",
+                "$ACP_CONFIG_FILE_ENVIRONMENT is required when ACP is selected",
             )
         require(configuredPath.isNotBlank()) { "$ACP_CONFIG_FILE_ENVIRONMENT must not be blank" }
         val provisioned = AcpHarnessProvisioning.load(configuredPath, environment)
@@ -165,8 +301,14 @@ object AcpHarnessFactory {
 
 private const val ACP_HARNESS_ENVIRONMENT = "ACP_HARNESS"
 private const val ACP_CONFIG_FILE_ENVIRONMENT = "ACP_CONFIG_FILE"
+private const val BUILTIN_HARNESS_NAME = "builtin"
 private const val ACP_HARNESS_NAME = "acp"
 private const val LEGACY_OPENAI_HARNESS_NAME = "legacy-openai"
+private const val BUILTIN_IMPLEMENTATION_ID = "builtin-loop-v1"
+private const val MODEL_PROVIDER_CONTRACT_VERSION = 1
+private const val MAXIMUM_API_KEY_FILE_BYTES = 8 * 1024
+private val BUILTIN_MODEL_ID = Regex("[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}")
+private val REASONING_EFFORTS = setOf("low", "medium", "high", "xhigh", "max")
 private val LEGACY_OPENAI_ENVIRONMENT = listOf("BASE_URL", "API_KEY", "MODEL", "REASONING_EFFORT")
 private val OBSOLETE_ACP_ENVIRONMENT = listOf(
     "ACP_AGENT_EXECUTABLE",
@@ -174,3 +316,91 @@ private val OBSOLETE_ACP_ENVIRONMENT = listOf(
     "ACP_PERMISSION_MODE",
     "ACP_TIMEOUT_SECONDS",
 )
+
+private fun requiredSetting(environment: Map<String, String>, name: String): String =
+    environment[name]?.takeIf(String::isNotBlank)
+        ?: throw IllegalArgumentException("$name is required and must not be blank")
+
+private fun validateBaseUrl(value: String): String {
+    val uri = try { URI(value) } catch (_: Exception) {
+        throw IllegalArgumentException("BASE_URL must be a valid HTTPS URL")
+    }
+    require(value == value.trim() && uri.scheme == "https" && !uri.host.isNullOrBlank() &&
+        uri.userInfo == null && uri.query == null && uri.fragment == null &&
+        (uri.port == -1 || uri.port in 1..65535)
+    ) { "BASE_URL must be a valid HTTPS URL without credentials, query or fragment" }
+    return uri.normalize().toASCIIString().trimEnd('/')
+}
+
+private fun readApiKeyFile(rawPath: String): String {
+    val path = try { Path.of(rawPath) } catch (_: Exception) {
+        throw IllegalArgumentException("API_KEY_FILE must be an absolute private regular file")
+    }
+    require(path.isAbsolute) { "API_KEY_FILE must be an absolute private regular file" }
+    val normalized = path.normalize()
+    val before = try { Files.readAttributes(normalized, java.nio.file.attribute.BasicFileAttributes::class.java, NOFOLLOW_LINKS) }
+    catch (_: Exception) { throw IllegalArgumentException("API_KEY_FILE must be an absolute private regular file") }
+    require(before.isRegularFile && !before.isSymbolicLink && before.size() in 1..MAXIMUM_API_KEY_FILE_BYTES.toLong() &&
+        before.fileKey() != null
+    ) { "API_KEY_FILE must be a regular file no larger than 8192 bytes" }
+    val owner = try { Files.getOwner(normalized, NOFOLLOW_LINKS) } catch (_: Exception) {
+        throw IllegalArgumentException("API_KEY_FILE ownership could not be verified")
+    }
+    val currentUser = try {
+        val name = System.getProperty("user.name")?.takeIf(String::isNotBlank)
+            ?: throw IllegalStateException()
+        java.nio.file.FileSystems.getDefault().userPrincipalLookupService.lookupPrincipalByName(name)
+    } catch (_: Exception) { throw IllegalArgumentException("API_KEY_FILE ownership could not be verified") }
+    require(owner == currentUser) { "API_KEY_FILE must be owned by the current user" }
+    val permissions = try { Files.getPosixFilePermissions(normalized, NOFOLLOW_LINKS) } catch (_: Exception) {
+        throw IllegalArgumentException("API_KEY_FILE permissions could not be verified")
+    }
+    val nonPrivatePermissions = setOf(
+        PosixFilePermission.GROUP_READ, PosixFilePermission.GROUP_WRITE, PosixFilePermission.GROUP_EXECUTE,
+        PosixFilePermission.OTHERS_READ, PosixFilePermission.OTHERS_WRITE, PosixFilePermission.OTHERS_EXECUTE,
+    )
+    require(permissions.none { it in nonPrivatePermissions }) {
+        "API_KEY_FILE must not grant group or other access"
+    }
+    val bytes = try {
+        FileChannel.open(normalized, READ, NOFOLLOW_LINKS).use { channel ->
+            val buffer = ByteBuffer.allocate(MAXIMUM_API_KEY_FILE_BYTES + 1)
+            while (buffer.hasRemaining()) {
+                val count = channel.read(buffer)
+                if (count < 0) break
+            }
+            require(buffer.position() <= MAXIMUM_API_KEY_FILE_BYTES) {
+                "API_KEY_FILE must be no larger than 8192 bytes"
+            }
+            buffer.array().copyOf(buffer.position())
+        }
+    } catch (failure: IllegalArgumentException) {
+        throw failure
+    } catch (_: Exception) {
+        throw IllegalArgumentException("API_KEY_FILE could not be read safely")
+    }
+    val after = try {
+        Files.readAttributes(normalized, java.nio.file.attribute.BasicFileAttributes::class.java, NOFOLLOW_LINKS)
+    } catch (_: Exception) { throw IllegalArgumentException("API_KEY_FILE changed while being read") }
+    val afterOwner = try { Files.getOwner(normalized, NOFOLLOW_LINKS) } catch (_: Exception) {
+        throw IllegalArgumentException("API_KEY_FILE changed while being read")
+    }
+    val afterPermissions = try { Files.getPosixFilePermissions(normalized, NOFOLLOW_LINKS) } catch (_: Exception) {
+        throw IllegalArgumentException("API_KEY_FILE changed while being read")
+    }
+    require(after.isRegularFile && !after.isSymbolicLink && after.fileKey() == before.fileKey() &&
+        after.size() == before.size() && after.lastModifiedTime() == before.lastModifiedTime() &&
+        afterOwner == owner && afterPermissions == permissions
+    ) { "API_KEY_FILE changed while being read" }
+    val key = try {
+        StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes)).toString().trimEnd('\r', '\n')
+    } catch (_: Exception) { throw IllegalArgumentException("API_KEY_FILE must contain a valid API key") }
+    require(key.isNotBlank() && key.length <= MAXIMUM_API_KEY_FILE_BYTES && key.all { it.code in 33..126 }) {
+        "API_KEY_FILE must contain a valid API key"
+    }
+    return key
+}
+
+private fun sha256(value: String): String = MessageDigest.getInstance("SHA-256")
+    .digest(value.toByteArray(StandardCharsets.UTF_8)).joinToString("") { "%02x".format(it) }

@@ -53,12 +53,12 @@ class SourceTreeJobReconstructorTest {
             val failure = assertFailsWith<IllegalArgumentException> {
                 SourceTreeJobReconstructor(emptyMap()).reconstruct(job, reports)
             }
-            assertTrue(failure.message.orEmpty().contains("ACP_CONFIG_FILE is required"))
+            assertTrue(failure.message.orEmpty().contains("BASE_URL is required"))
         }
     }
 
     @Test
-    fun `web reconstruction defaults to ACP and never infers legacy use from credentials`() {
+    fun `web reconstruction defaults to built-in and never reads API KEY`() {
         val failure = assertFailsWith<IllegalArgumentException> {
             selectWebReconstructionStrategy(
                 mapOf(
@@ -69,7 +69,7 @@ class SourceTreeJobReconstructorTest {
             )
         }
 
-        assertTrue(failure.message.orEmpty().contains("ACP_CONFIG_FILE is required"))
+        assertTrue(failure.message.orEmpty().contains("API_KEY_FILE"))
     }
 
     @Test

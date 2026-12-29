@@ -55,17 +55,21 @@ behavior or release qualification.
 
 ## Current production and compatibility paths
 
-`AcpHarnessFactory` selects `AcpAgentHarness` when the harness setting is omitted or explicitly `acp`. It loads the
-strict private `ACP_CONFIG_FILE` document and binds its identity into factory provenance. Missing or invalid
-configuration and unknown harness names fail before model-driven work. CLI reconstruction, repair and patch, web
-reconstruction, and doctor use this factory. See [operator provisioning](acp-v1-client.md#operator-provisioning-and-preflight)
-for supported host and agent capabilities.
+`AcpHarnessFactory` selects the built-in model route when `ACP_HARNESS` is omitted. It requires an HTTPS `BASE_URL`, a
+`MODEL`, and an absolute private `API_KEY_FILE`; the key is not accepted through `API_KEY`. Optional
+`REASONING_EFFORT` is validated, sent to the adapter when configured, and retained in provenance. The built-in route
+allows 10 minutes per request, 2 minutes between stream events, 20 minutes overall, and up to 128,000 output tokens,
+subject to the workflow's stricter limits. CLI reconstruction, repair and patch, web reconstruction,
+and doctor use this selection. `ACP_HARNESS=acp` selects the strict private `ACP_CONFIG_FILE` document and binds its
+identity into factory provenance. Missing or invalid configuration and unknown route names fail before model-driven
+work. See [operator provisioning](acp-v1-client.md#operator-provisioning-and-preflight) for ACP host and agent
+capabilities.
 
 `RepairClientAgentHarness` adapts the deprecated direct OpenAI-compatible one-shot client and requires the explicit
 `legacy-openai` selection. It interprets chat-returned replacement JSON, validates each target against the request, atomically
 replaces each authorized file with rollback on installation failure, and returns first-class `AgentFileChange`
-records. Its provenance remains explicitly deprecated and carries no ACP protocol, SDK or containment claim.
-The planned built-in harness is separate roadmap work; this compatibility adapter does not implement it.
+records. Its provenance remains explicitly deprecated and carries no ACP protocol, SDK or containment claim. It is
+available only through the explicit `ACP_HARNESS=legacy-openai` selection.
 
 The shared interface permits additional harnesses without moving provider response parsing into reconstruction or
 repair logic. Each adapter must still satisfy the consuming workflow's acceptance and evidence requirements.

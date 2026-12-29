@@ -180,7 +180,7 @@ internal fun verifyBuiltinInvocationArchive(bytes: ByteArray, identity: BuiltinI
     check(inspection.complete)
     inspection.records.filter { it["kind"] == JsonPrimitive(BuiltinJournalKind.CHECKPOINT.name) }.forEach { record ->
         record.getValue("payload").jsonObject["resumeState"]?.jsonObject?.get("toolAudit")?.let {
-            verifyBuiltinArchiveAudit(it, limits.maximumRecords)
+            verifyBuiltinCapturedAudit(it, limits.maximumRecords)
         }
     }
     val receipt = root.getValue("receipt").jsonObject
@@ -237,7 +237,7 @@ internal fun verifyBuiltinInvocationArchive(bytes: ByteArray, identity: BuiltinI
     check(terminal["state"] == JsonPrimitive(BuiltinLoopState.TERMINATED.name))
     check(terminal["candidateChanges"] == changes)
     check(terminal["toolAudit"] == receipt["toolAudit"])
-    verifyBuiltinArchiveAudit(receipt.getValue("toolAudit"), limits.maximumRecords)
+    verifyBuiltinCapturedAudit(receipt.getValue("toolAudit"), limits.maximumRecords)
     check(terminal["resultChangesSha256"] == JsonPrimitive(resultDigest))
     val usage = terminal.getValue("usage").jsonObject
     listOf("modelCalls", "toolCalls", "inputTokens", "outputTokens").forEach { key ->
@@ -357,7 +357,7 @@ private fun validateBuiltinArchivedArguments(schema: JsonObject, value: JsonElem
     }
 }
 
-private fun verifyBuiltinArchiveAudit(value: JsonElement, maximumRecords: Int) {
+internal fun verifyBuiltinCapturedAudit(value: JsonElement, maximumRecords: Int = 4_096) {
     if (value == JsonNull) return
     val audit = value.jsonObject
     check(audit.keys == setOf("filesystem", "restoration", "context"))

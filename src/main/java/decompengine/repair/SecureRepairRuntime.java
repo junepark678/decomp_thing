@@ -68,7 +68,7 @@ public final class SecureRepairRuntime {
         AcpHarnessSelection harnessSelection = AcpHarnessFactory.INSTANCE.fromEnvironment(
             effectiveEnvironment
         );
-        AgentHarness harness = harnessSelection.createHarness();
+        AgentHarness harness = harnessSelection.createRepairHarness();
         RepairHistory history = new RepairHistory(
             configuration.getHistoryPath(),
             configuration.getResourceBudget().getMaximumProjectionBytes()

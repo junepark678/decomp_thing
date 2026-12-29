@@ -50,12 +50,13 @@ import org.junit.jupiter.api.Timeout
 @ExtendWith(AcpHostMountChurnRestartReport::class)
 class MvpPatchAcpIntegrationTest {
     @Test
-    fun `default ACP patch turns use captured filesystem callbacks and archive both executions`() {
+    fun `explicit ACP patch turns use captured filesystem callbacks and archive both executions`() {
         clearFailedReconstructionEvidence()
         requireLiveSandboxHost()
         val temporary = createTempDirectory("mvp-patch-acp-")
         val config = writeProvisioning(temporary.resolve("acp.json"))
         val environment = mapOf(
+            "ACP_HARNESS" to "acp",
             "ACP_CONFIG_FILE" to config.toString(),
             // These values must neither select nor become a fallback transport.
             "BASE_URL" to "http://127.0.0.1:1/v1",
@@ -118,7 +119,7 @@ class MvpPatchAcpIntegrationTest {
         requireLiveSandboxHost()
         val temporary = createTempDirectory("mvp-patch-acp-rejected-")
         val config = writeProvisioning(temporary.resolve("acp.json"), mode = "mvp-patch-bad-fix")
-        val environment = mapOf("ACP_CONFIG_FILE" to config.toString())
+        val environment = mapOf("ACP_HARNESS" to "acp", "ACP_CONFIG_FILE" to config.toString())
         val strategy = selectPatchStrategy(null, environment)
         val input = compileC(temporary, "original", originalSource())
         val output = temporary.resolve("output")
@@ -158,7 +159,7 @@ class MvpPatchAcpIntegrationTest {
         listOf("stop-refusal", "crash-prompt").forEach { mode ->
             val temporary = createTempDirectory("mvp-patch-acp-$mode-")
             val config = writeProvisioning(temporary.resolve("acp.json"), mode = mode)
-            val environment = mapOf("ACP_CONFIG_FILE" to config.toString())
+            val environment = mapOf("ACP_HARNESS" to "acp", "ACP_CONFIG_FILE" to config.toString())
             val strategy = selectPatchStrategy(null, environment)
             val input = compileC(temporary, "original", originalSource())
             val output = temporary.resolve("output")

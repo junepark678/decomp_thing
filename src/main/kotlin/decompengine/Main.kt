@@ -17,6 +17,7 @@ import decompengine.mvp.MvpArtifactRedactor
 import decompengine.mvp.MvpPatchException
 import decompengine.mvp.BinaryRunnerService
 import decompengine.acp.AcpHarnessFactory
+import decompengine.acp.AcpHarnessSelection
 import decompengine.project.GeneratedCMakeReconstructionProfile
 import decompengine.project.ReconstructionProfiles
 import decompengine.project.ReconstructionOutputWorkspace
@@ -200,7 +201,7 @@ private fun runReconstruct(args: List<String>) {
                 index += 2
             }
             "--harness" -> {
-                if (index + 1 >= args.size) reconstructUsageError("--harness requires acp or legacy-openai")
+                if (index + 1 >= args.size) reconstructUsageError("--harness requires builtin, acp or legacy-openai")
                 harnessOverride = args[index + 1]; index += 2
             }
             else -> {
@@ -212,9 +213,16 @@ private fun runReconstruct(args: List<String>) {
     if (binary == null || output == null) reconstructUsageError("reconstruct requires an input binary and output directory")
     val environment = System.getenv()
     val exitCode = runReconstructionCliAction(environment.values) { redactor ->
+        val resolvedHarness = if (evidenceOnly) null else try {
+            AcpHarnessFactory.fromEnvironment(withHarnessOverride(environment, harnessOverride))
+        } catch (failure: IllegalArgumentException) {
+            reconstructUsageError(failure.message ?: "invalid harness configuration")
+        }
         withReconstructionCliProgress(output, environment.values, inputPath = checkNotNull(binary)) { progress ->
             val strategy = try {
-                selectReconstructionStrategy(evidenceOnly, maximumContext, harnessOverride, environment, progress, profile)
+                selectReconstructionStrategy(
+                    evidenceOnly, maximumContext, harnessOverride, environment, progress, profile, resolvedHarness,
+                )
             } catch (e: IllegalArgumentException) {
                 progress.phase(AgentWorkflowPhase.FAILED)
                 progress.close()
@@ -293,6 +301,7 @@ internal fun selectReconstructionStrategy(
     environment: Map<String, String>,
     progress: AgentWorkflowProgress = AgentWorkflowProgress.NONE,
     profile: ReconstructionProfile = ReconstructionProfiles.default,
+    resolvedHarness: AcpHarnessSelection? = null,
 ): ReconstructionStrategy {
     require(!evidenceOnly || harnessOverride == null) {
         "--harness cannot be used with --evidence-only"
@@ -304,7 +313,7 @@ internal fun selectReconstructionStrategy(
     }
 
     val effectiveEnvironment = withHarnessOverride(environment, harnessOverride)
-    val selection = AcpHarnessFactory.fromEnvironment(effectiveEnvironment)
+    val selection = resolvedHarness ?: AcpHarnessFactory.fromEnvironment(effectiveEnvironment)
     return ReconstructionStrategy(
         BoundedLlmModuleReconstructor(
             selection.createHarness(),
@@ -402,7 +411,7 @@ private fun runRepair(args: List<String>) {
             }
             "--explore" -> { exploreInputs = true; index++ }
             "--harness" -> {
-                if (index + 1 >= args.size) repairUsageError("--harness requires acp or legacy-openai")
+                if (index + 1 >= args.size) repairUsageError("--harness requires builtin, acp or legacy-openai")
                 harnessOverride = args[index + 1]; index += 2
             }
             else -> {
@@ -538,15 +547,15 @@ internal fun renderRepairUsageError(
 
 internal enum class WorkflowCliCommand(val usage: String, val failurePrefix: String) {
     RECONSTRUCT(
-        "usage: llm_bin_patch reconstruct <binary> --output <directory> [--profile generated-c-make-v1|generated-c-ninja-v1] [--evidence-only] [--max-context-chars <count>] [--harness acp|legacy-openai]",
+        "usage: llm_bin_patch reconstruct <binary> --output <directory> [--profile generated-c-make-v1|generated-c-ninja-v1] [--evidence-only] [--max-context-chars <count>] [--harness builtin|acp|legacy-openai]",
         "reconstruction failed",
     ),
     PATCH(
-        "usage: llm_bin_patch patch <input-elf> --output <directory> [--yes] [--case 01..10] [--profile generated-c-make-v1|generated-c-ninja-v1] [--harness acp|legacy-openai]",
+        "usage: llm_bin_patch patch <input-elf> --output <directory> [--yes] [--case 01..10] [--profile generated-c-make-v1|generated-c-ninja-v1] [--harness builtin|acp|legacy-openai]",
         "patch failed",
     ),
     REPAIR(
-        "usage: llm_bin_patch repair <original-binary> <project-dir> [--reports <directory>] [--max-iterations <count>] [--explore] [--harness acp|legacy-openai]",
+        "usage: llm_bin_patch repair <original-binary> <project-dir> [--reports <directory>] [--max-iterations <count>] [--explore] [--harness builtin|acp|legacy-openai]",
         "repair unavailable or failed",
     ),
 }
@@ -703,7 +712,7 @@ private fun runPatch(args: List<String>) {
                 index += 2
             }
             "--harness" -> {
-                if (index + 1 >= args.size) patchUsageError("--harness requires acp or legacy-openai")
+                if (index + 1 >= args.size) patchUsageError("--harness requires builtin, acp or legacy-openai")
                 harnessOverride = args[index + 1]; index += 2
             }
             "--profile" -> {
@@ -894,7 +903,7 @@ internal fun renderDoctorUsageError(
         return 2
     }
     val usage = "usage: llm_bin_patch doctor --tools-only [--output <directory>] [--profile <id>]\n" +
-        "   or: llm_bin_patch doctor [--output <directory>] [--profile <id>] [--harness acp|legacy-openai] [--workflow all|patch|reconstruct|repair|web] [--auth-methods]\n"
+        "   or: llm_bin_patch doctor [--output <directory>] [--profile <id>] [--harness builtin|acp|legacy-openai] [--workflow all|patch|reconstruct|repair|web] [--auth-methods]\n"
     val detail = when {
         toolsOnly -> "invalid doctor configuration; check the options below"
         message.length > 16_384 - usage.length - 1 -> redactor.text(message, 0)
@@ -989,14 +998,14 @@ private fun printHelp() {
         """
         Usage:
           llm_bin_patch doctor --tools-only [--output <directory>] [--profile <id>] [--auth-methods]
-          llm_bin_patch doctor [--output <directory>] [--profile <id>] [--harness acp|legacy-openai] [--workflow all|patch|reconstruct|repair|web] [--auth-methods]
-          llm_bin_patch patch <input-elf> --output <directory> [--yes] [--case 01..10] [--profile generated-c-make-v1|generated-c-ninja-v1] [--harness acp|legacy-openai]
+          llm_bin_patch doctor [--output <directory>] [--profile <id>] [--harness builtin|acp|legacy-openai] [--workflow all|patch|reconstruct|repair|web] [--auth-methods]
+          llm_bin_patch patch <input-elf> --output <directory> [--yes] [--case 01..10] [--profile generated-c-make-v1|generated-c-ninja-v1] [--harness builtin|acp|legacy-openai]
           llm_bin_patch runner [--control-dir <directory>] [--root <directory>]...
-          llm_bin_patch repair <original-binary> <project-dir> [--reports <directory>] [--max-iterations <count>] [--explore] [--harness acp|legacy-openai]
+          llm_bin_patch repair <original-binary> <project-dir> [--reports <directory>] [--max-iterations <count>] [--explore] [--harness builtin|acp|legacy-openai]
           llm_bin_patch repair-history <project-dir> [--page N] [--case-page N] [--graph SHA256]
           llm_bin_patch runs list|replay|follow <output-directory> [run-id]
           llm_bin_patch explore <binary> --reports <directory> [--arg <value>] [--stdin <value>]
-          llm_bin_patch reconstruct <binary> --output <directory> [--profile generated-c-make-v1|generated-c-ninja-v1] [--evidence-only] [--max-context-chars <count>] [--harness acp|legacy-openai]
+          llm_bin_patch reconstruct <binary> --output <directory> [--profile generated-c-make-v1|generated-c-ninja-v1] [--evidence-only] [--max-context-chars <count>] [--harness builtin|acp|legacy-openai]
           llm_bin_patch gcc-engine-plan <cc1|lto1> <stripped-binary> --profile <file> --ghidra-archive <file> --output <empty-private-directory> --scratch <provisioned-mount>
           llm_bin_patch gcc-engine-runtime-diagnostic cc1 <stripped-binary> --profile <file> --ghidra-archive <file> --output <empty-private-directory> --scratch <provisioned-mount>
           llm_bin_patch gcc-engine-full-export <cc1|driver> <stripped-binary> --profile <file> --ghidra-archive <file> --output <empty-private-directory> --scratch <provisioned-mount>
@@ -1005,9 +1014,10 @@ private fun printHelp() {
           llm_bin_patch web [--host 127.0.0.1] [--port 8000] [--listen-backlog 64] [--data-dir .decomp_engine/jobs] [--ui legacy|spa] [--base-path /] [--dev-frontend-origin http://127.0.0.1:5173] [--git-import-root <directory>]
 
         Agent harness selection for doctor, patch, reconstruction, and repair:
-          --harness acp            use the ACP agent provisioned by ACP_CONFIG_FILE (default)
+          --harness builtin       use BASE_URL, API_KEY_FILE and MODEL (default)
+          --harness acp            use the ACP agent provisioned by ACP_CONFIG_FILE
           --harness legacy-openai  use the deprecated direct OpenAI-compatible adapter
-          Doctor performs an initialize-only ACP v1 preflight for all workflows by default.
+          Doctor reports the built-in route, model and limits without a model request; ACP performs initialize-only preflight.
           Doctor's --tools-only mode is agent-free and cannot be combined with agent selectors.
           Doctor's --profile selects generated-c-make-v1 (default) or generated-c-ninja-v1.
           Reconstruction's --evidence-only mode is agent-free and cannot be combined with --harness.

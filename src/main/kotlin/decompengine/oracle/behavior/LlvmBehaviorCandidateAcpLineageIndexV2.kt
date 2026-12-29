@@ -520,6 +520,11 @@ private fun sessionLeafSha256(contribution: VerifiedCandidateAcpContribution): S
     domainDigest("candidate-acp-session-leaf-v2") {
         contributionIdentity(contribution)
         val session = contribution.session
+        if (session == null) {
+            // Built-in receipts are authenticated without ACP negotiation or session claims.
+            field("providerSessionKind", "none")
+            return@domainDigest
+        }
         field("factoryImplementationId", session.factoryImplementationId)
         field("factoryConfigurationSha256", session.factoryConfigurationSha256)
         field("factoryDescriptor", session.factoryDescriptor)

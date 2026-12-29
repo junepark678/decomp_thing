@@ -432,7 +432,8 @@ class AgentExecutionEvidenceTest {
         assertEquals(evidencePath, contribution.receiptPath)
         assertEquals(sha256(evidenceFile.readBytes()), contribution.receiptSha256)
         assertEquals(harness.requestBinding.requestSha256, contribution.requestSha256)
-        assertEquals(digest(sessionId), contribution.session.sessionId.sha256)
+        val verifiedSession = requireNotNull(contribution.session)
+        assertEquals(digest(sessionId), verifiedSession.sessionId.sha256)
         assertEquals("src/modules/parse.c", contribution.changes.single().path)
         assertEquals(
             captureBuildSourceRevision(extracted).sha256,
@@ -446,7 +447,7 @@ class AgentExecutionEvidenceTest {
             (contribution.changes as MutableList).clear()
         }
         assertFailsWith<UnsupportedOperationException> {
-            (contribution.session.negotiatedCapabilities as MutableMap).clear()
+            (verifiedSession.negotiatedCapabilities as MutableMap).clear()
         }
         assertFailsWith<UnsupportedOperationException> {
             (candidateLineage.source.sourceRevision.inputs as MutableList).clear()

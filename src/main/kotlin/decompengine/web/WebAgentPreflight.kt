@@ -14,11 +14,67 @@ import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** Public, fixed-vocabulary view of the last explicit agent preflight. */
+internal data class WebAgentRouteSummary(
+    val route: String,
+    val model: String?,
+    val reasoningEffort: String?,
+    val maxContextBytes: Int?,
+    val maxToolResultBytes: Int?,
+    val maxInputTokens: Long?,
+    val maxOutputTokens: Long?,
+    val requestTimeoutMillis: Long?,
+    val streamIdleTimeoutMillis: Long?,
+    val overallTimeoutMillis: Long?,
+    val maxRequestBytes: Int?,
+    val maxResponseBytes: Int?,
+    val maxProviderToolCalls: Int?,
+) {
+    companion object {
+        fun from(selection: decompengine.acp.AcpHarnessSelection): WebAgentRouteSummary {
+            val limits = selection.builtinLimits
+            return WebAgentRouteSummary(
+                route = selection.kind.name.lowercase(),
+                model = selection.model,
+                reasoningEffort = selection.reasoningEffort,
+                maxContextBytes = limits?.maxContextBytes,
+                maxToolResultBytes = limits?.maxToolResultBytes,
+                maxInputTokens = limits?.maxInputTokens,
+                maxOutputTokens = limits?.maxOutputTokens,
+                requestTimeoutMillis = limits?.provider?.requestTimeout?.toMillis(),
+                streamIdleTimeoutMillis = limits?.provider?.streamIdleTimeout?.toMillis(),
+                overallTimeoutMillis = limits?.provider?.overallTimeout?.toMillis(),
+                maxRequestBytes = limits?.provider?.maxRequestBytes,
+                maxResponseBytes = limits?.provider?.maxResponseBytes,
+                maxProviderToolCalls = limits?.provider?.maxToolCalls,
+            )
+        }
+    }
+
+    fun toJson() = buildJsonObject {
+        put("route", route)
+        put("model", model?.let(::JsonPrimitive) ?: JsonNull)
+        put("reasoningEffort", reasoningEffort?.let(::JsonPrimitive) ?: JsonNull)
+        put("limits", buildJsonObject {
+            put("maxContextBytes", maxContextBytes?.let(::JsonPrimitive) ?: JsonNull)
+            put("maxToolResultBytes", maxToolResultBytes?.let(::JsonPrimitive) ?: JsonNull)
+            put("maxInputTokens", maxInputTokens?.let(::JsonPrimitive) ?: JsonNull)
+            put("maxOutputTokens", maxOutputTokens?.let(::JsonPrimitive) ?: JsonNull)
+            put("requestTimeoutMillis", requestTimeoutMillis?.let(::JsonPrimitive) ?: JsonNull)
+            put("streamIdleTimeoutMillis", streamIdleTimeoutMillis?.let(::JsonPrimitive) ?: JsonNull)
+            put("overallTimeoutMillis", overallTimeoutMillis?.let(::JsonPrimitive) ?: JsonNull)
+            put("maxRequestBytes", maxRequestBytes?.let(::JsonPrimitive) ?: JsonNull)
+            put("maxResponseBytes", maxResponseBytes?.let(::JsonPrimitive) ?: JsonNull)
+            put("maxProviderToolCalls", maxProviderToolCalls?.let(::JsonPrimitive) ?: JsonNull)
+        })
+    }
+}
+
 internal data class WebAgentPreflightSnapshot(
     val status: String,
     val inspectionId: String?,
     val reasonCode: String?,
     val configurationIdentity: String? = null,
+    val selection: WebAgentRouteSummary? = null,
 )
 
 /**
@@ -29,9 +85,10 @@ internal data class WebAgentPreflightSnapshot(
  */
 internal class WebAgentPreflight(
     private val configurationIdentity: () -> String?,
+    private val routeSummary: () -> WebAgentRouteSummary? = { null },
     private val inspect: (AgentCancellation) -> Unit,
 ) : AutoCloseable {
-    constructor(inspect: (AgentCancellation) -> Unit) : this({ null }, inspect)
+    constructor(inspect: (AgentCancellation) -> Unit) : this({ null }, { null }, inspect)
 
     sealed interface Start {
         data class Started(val snapshot: WebAgentPreflightSnapshot) : Start
@@ -66,11 +123,11 @@ internal class WebAgentPreflight(
     private fun run(id: String) {
         val outcome = try {
             inspect(AgentCancellation { cancelled.get() })
-            WebAgentPreflightSnapshot("ready", id, null, knownConfigurationIdentity())
+            WebAgentPreflightSnapshot("ready", id, null, knownConfigurationIdentity(), knownRouteSummary())
         } catch (_: AcpPreflightCancelledException) {
             WebAgentPreflightSnapshot("cancelled", id, null)
         } catch (_: Throwable) {
-            WebAgentPreflightSnapshot("failed", id, REASON_FAILED, knownConfigurationIdentity())
+            WebAgentPreflightSnapshot("failed", id, REASON_FAILED, knownConfigurationIdentity(), knownRouteSummary())
         }
         synchronized(lock) {
             if (current.inspectionId == id) current = if (cancelled.get())
@@ -79,6 +136,7 @@ internal class WebAgentPreflight(
     }
 
     private fun knownConfigurationIdentity(): String? = try { configurationIdentity() } catch (_: Throwable) { null }
+    private fun knownRouteSummary(): WebAgentRouteSummary? = try { routeSummary() } catch (_: Throwable) { null }
 
     /** Publish cancellation without waiting; close retains the provider-owned cleanup lifetime. */
     fun requestStop() {
@@ -143,6 +201,7 @@ internal class WebAgentPreflightController(
             put("status", snapshot.status)
             put("inspectionId", snapshot.inspectionId?.let { JsonPrimitive(it) } ?: JsonNull)
             put("reasonCode", snapshot.reasonCode?.let { JsonPrimitive(it) } ?: JsonNull)
+            put("selection", snapshot.selection?.toJson() ?: JsonNull)
         })
     }
 

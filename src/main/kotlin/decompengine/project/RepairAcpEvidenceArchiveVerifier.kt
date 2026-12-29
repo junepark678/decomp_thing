@@ -290,7 +290,6 @@ internal object RepairAcpEvidenceArchiveVerifier {
         val acceptedContributions = graph.nodes.filter { it.id in qualifiedContributions }.map { node ->
             val invocation = requireNotNull(node.repairMetadata?.agentInvocation)
             val verifiedReceipt = requireNotNull(verifiedReceipts[node.id])
-            val releaseFacts = requireNotNull(verifiedReceipt.releaseFacts)
             val parent = requireNotNull(nodesById[node.parentId])
             VerifiedCandidateAcpContribution(
                 workflow = "repair",
@@ -303,7 +302,7 @@ internal object RepairAcpEvidenceArchiveVerifier {
                 requestSha256 = verifiedReceipt.requestSha256,
                 promptSha256 = verifiedReceipt.promptSha256,
                 resultChangesSha256 = verifiedReceipt.resultChangesSha256,
-                session = releaseFacts.session,
+                session = verifiedReceipt.releaseFacts?.session,
                 changes = node.changes.map { change ->
                     VerifiedCandidateAcpChange(
                         path = change.path,
@@ -626,22 +625,20 @@ internal object RepairAcpEvidenceArchiveVerifier {
                 verified.terminalOutcome == invocation.terminalOutcome &&
                 verified.releaseComplete == invocation.releaseComplete
             ) { "repair ACP receipt content is cross-paired with its workflow assessment: ${node.id}" }
-            verified.releaseFacts?.let { releaseFacts ->
-                val expectedChanges = node.changes.map { change ->
-                    VerifiedAcpReceiptChange(
-                        rootId = expectedAcpTextCommitment("project"),
-                        relativePath = expectedAcpTextCommitment(change.path),
-                        kind = "modified",
-                        beforeSha256 = change.beforeSha256,
-                        afterSha256 = change.afterSha256,
-                        sizeBytes = change.afterBytes,
-                    )
-                }
-                require(releaseFacts.changes == expectedChanges &&
-                    verified.resultChangesSha256 == agentChangeSetSha256(node.changes)
-                ) {
-                    "repair ACP receipt records differ from the exact workflow change set: ${node.id}"
-                }
+            val expectedChanges = node.changes.map { change ->
+                VerifiedAcpReceiptChange(
+                    rootId = expectedAcpTextCommitment("project"),
+                    relativePath = expectedAcpTextCommitment(change.path),
+                    kind = "modified",
+                    beforeSha256 = change.beforeSha256,
+                    afterSha256 = change.afterSha256,
+                    sizeBytes = change.afterBytes,
+                )
+            }
+            require(verified.changes == expectedChanges &&
+                verified.resultChangesSha256 == agentChangeSetSha256(node.changes)
+            ) {
+                "repair agent receipt records differ from the exact workflow change set: ${node.id}"
             }
             check(verifiedByNode.put(node.id, verified) == null)
         }
