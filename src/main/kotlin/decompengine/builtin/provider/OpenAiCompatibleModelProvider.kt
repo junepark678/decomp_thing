@@ -106,11 +106,16 @@ class OpenAiCompatibleModelProvider(
                                 else -> ModelFailureKind.TRANSPORT
                             }
                             val transient = status in setOf(408, 429, 500, 502, 503, 504)
-                            val refusal = isPolicyRefusal(readErrorClassificationBody(stream, request, attemptDeadline))
+                            val errorBody = readErrorClassificationBody(stream, request, attemptDeadline)
                             stream.close() // Discard the bounded classification body immediately.
-                            if (refusal) {
+                            if (errorBody != null && isPolicyRefusal(errorBody)) {
                                 observe(failure = ModelFailureKind.REFUSAL)
                                 throw ModelProviderException(ModelFailureKind.REFUSAL, false, status)
+                            }
+                            // A body too large to classify could hide a refusal, so it is never retried.
+                            if (errorBody == null) {
+                                observe(failure = kind)
+                                throw ModelProviderException(kind, false, status)
                             }
                             if (!transient || attempt > limits.maxRetries) {
                                 observe(failure = kind)
@@ -337,9 +342,11 @@ private fun isPolicyRefusal(value: JsonElement?): Boolean {
     }
 }
 
-private fun readErrorClassificationBody(body: BoundedBody, request: ModelRequest, attemptDeadline: Long): ByteArray {
+/** Returns null when the body exceeds its limit, and an empty array when it does not finish in time. */
+private fun readErrorClassificationBody(body: BoundedBody, request: ModelRequest, attemptDeadline: Long): ByteArray? {
     val deadline = minOf(attemptDeadline, System.nanoTime() + ERROR_CLASSIFICATION_TIMEOUT.toNanos())
     val result = ByteArrayOutputStream()
+    var tooLarge = false
     val complete = try {
         while (true) {
             val bytes = body.next(request, deadline, Duration.ofNanos(maxOf(1, deadline - System.nanoTime()))) ?: break
@@ -348,10 +355,11 @@ private fun readErrorClassificationBody(body: BoundedBody, request: ModelRequest
         true
     } catch (failure: ModelProviderException) {
         if (failure.kind == ModelFailureKind.CANCELLED) throw failure
+        tooLarge = failure.kind == ModelFailureKind.RESOURCE_EXHAUSTED
         false
     }
     if (request.cancellation.isCancellationRequested() || Thread.currentThread().isInterrupted) fail(ModelFailureKind.CANCELLED)
-    return if (complete) result.toByteArray() else ByteArray(0)
+    return if (tooLarge) null else if (complete) result.toByteArray() else ByteArray(0)
 }
 
 private fun isPolicyRefusal(body: ByteArray): Boolean = try {

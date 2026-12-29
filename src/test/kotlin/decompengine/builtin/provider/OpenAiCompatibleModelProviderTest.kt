@@ -160,13 +160,22 @@ class OpenAiCompatibleModelProviderTest {
         assertFalse(failure.stackTraceToString().contains(key))
     }
 
-    @Test fun `error bodies above the caller response limit use normal status classification`() =
-        server({ exchange, _ -> exchange.reply(400, "{\"error\":{\"code\":\"cyber_policy\"}}" + " ".repeat(100)) }) { provider, count ->
-            val limits = ModelCallLimits(maxResponseBytes = 32, maxEventBytes = 32)
-            assertEquals(ModelFailureKind.INVALID_REQUEST,
-                assertFailsWith<ModelProviderException> { provider.generate(request(limits)) {} }.kind)
-            assertEquals(1, count.get())
+    @Test fun `error bodies too large to classify keep their status kind and are never retried`() {
+        val small = ModelCallLimits(maxResponseBytes = 32, maxEventBytes = 32)
+        for ((limits, status, kind) in listOf(Triple(small, 400, ModelFailureKind.INVALID_REQUEST),
+            Triple(small, 429, ModelFailureKind.RATE_LIMIT), Triple(ModelCallLimits(), 429, ModelFailureKind.RATE_LIMIT))) {
+            val padding = if (limits === small) 100 else 64 * 1024
+            server({ exchange, _ ->
+                // The client may close the connection before it has read the whole body.
+                runCatching { exchange.reply(status, "{\"error\":{\"code\":\"cyber_policy\"}}" + " ".repeat(padding)) }
+            }) { provider, count ->
+                val failure = assertFailsWith<ModelProviderException> { provider.generate(request(limits)) {} }
+                assertEquals(kind, failure.kind)
+                assertFalse(failure.retryable)
+                assertEquals(1, count.get())
+            }
         }
+    }
 
     @Test fun `caller supplied long limits retain bounded output controls`() = server({ exchange, _ ->
         val body = Json.parseToJsonElement(exchange.requestBody.readAllBytes().decodeToString()).jsonObject
