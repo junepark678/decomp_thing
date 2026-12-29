@@ -2,6 +2,7 @@
 """Offline integrity, resume, usage, and child cleanup test for the corpus runner."""
 
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -18,6 +19,35 @@ RUNNER = ROOT / "scripts/run-c-vul-patch-corpus.py"
 def call(command, env, timeout=20):
     return subprocess.run(command, cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                           text=True, timeout=timeout)
+
+
+def check_weakness_rules(area):
+    """Failures that the workflow can write, and claims that no workflow run can support."""
+    spec = importlib.util.spec_from_file_location("runner", RUNNER)
+    runner = importlib.util.module_from_spec(spec); spec.loader.exec_module(runner)
+    early = ["original-behavior", "reconstruction", "reconstructed-sanitizer-build"]
+    patched = early + ["case-reproduction", "source-patch-approval", "patched-sanitizer-build"]
+    release = patched + ["sanitizer-security-validation", "hardened-release-build", "binary-hardening-inspection"]
+    path = area / "weakness.json"
+
+    def classify(phase, checks, before, after):
+        at = runner.PHASES.index(phase)
+        path.write_text(json.dumps({
+            "schemaVersion": 1, "kind": "mvp-patch-result-v1", "case": "02", "cwe": "CWE-125", "inputSha256": "0" * 64,
+            "result": "FAIL", "failurePhase": phase, "failureCode": "validation-failed",
+            "phases": {p: "PASS" if i < at else "FAIL" if i == at else "NOT_RUN" for i, p in enumerate(runner.PHASES)},
+            "checks": [{"id": c, "status": "PASS"} for c in checks], "networkIsolated": True, "credentialsIsolated": True,
+            "weaknessBefore": before, "weaknessAfter": after}))
+        return runner.result_evidence(path, "02", "0" * 64, 1)
+
+    for case in (("reproduce", early, "not-seen", "undetermined"), ("reproduce", early, "undetermined", "undetermined"),
+                 ("reproduce", early + ["case-reproduction"], "seen", "undetermined"), ("verify", patched, "seen", "seen"),
+                 ("verify", release[:-2], "seen", "not-seen"), ("verify", release, "seen", "seen")):
+        assert classify(*case)["weaknessBefore"] == case[2] and classify(*case)["reason"] == "validation-failed", case
+    for case in (("reproduce", early, "seen", "undetermined"), ("verify", patched[:-1], "seen", "seen"),
+                 ("verify", patched, "seen", "not-seen"), ("verify", release[:-2], "seen", "seen"),
+                 ("patch", patched[:-1], "seen", "seen")):
+        assert classify(*case)["reason"] == "inconsistent evidence", case
 
 
 def main():
@@ -99,6 +129,10 @@ sys.exit(1 if case=='02' or mode=='unsupported-weakness' else 0)
         contents = report_path.read_text()
         assert all(s not in contents + resumed.stdout + resumed.stderr for s in
                    ("fake-base", "not-opened", "test-model", "test-label", "192.0.2.20", str(area)))
+        spent = json.loads(report_path.read_text()); spent['results'][0]['attempts'][0]['usage'] = None
+        report_path.write_text(json.dumps(spent)); assert call(cmd, env).returncode == 2
+        report_path.write_text(contents)
+        check_weakness_rules(area)
         duplicate = call([sys.executable, str(RUNNER), "--cli", str(cli), "--input-dir", str(inputs),
                           "--output-dir", str(area / "duplicate"), "--programs", "01", "01"], env)
         assert duplicate.returncode == 2

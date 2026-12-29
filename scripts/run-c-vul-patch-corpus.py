@@ -126,10 +126,14 @@ def result_evidence(path, number, input_hash, exit_code):
             at = PHASES.index(failure)
             if any(phases[p] != ("PASS" if i < at else "FAIL" if i == at else "NOT_RUN") for i, p in enumerate(PHASES)):
                 raise ValueError()
-        # A definite weakness fact needs the step that observes it.
-        if ((before == "seen") != (phases["reproduce"] == "PASS") or (before == "not-seen" and phases["reproduce"] != "FAIL") or
-                (after != "undetermined" and phases["verify"] == "NOT_RUN") or
-                (after == "not-seen" and found.get("sanitizer-security-validation") != "PASS")):
+        # A definite weakness fact needs the check that observes it. The phase can still fail after its check passed.
+        reproduced = found.get("cwe-787-reproduction" if number == "01" else "case-reproduction") == "PASS"
+        validated = found.get("sanitizer-security-validation") == "PASS"
+        if ((before == "seen") != reproduced or (before == "not-seen" and phases["reproduce"] != "FAIL") or
+                (after != "undetermined" and (phases["verify"] == "NOT_RUN" or found.get("patched-sanitizer-build") != "PASS")) or
+                (after == "not-seen" and not validated) or
+                # Once the instrumented run passed, only the release build can still show the weakness.
+                (after == "seen" and validated and found.get("binary-hardening-inspection") != "PASS")):
             raise ValueError()
         refused = value["failureCode"] == "agent-stop-refused"
         return {"status": "validated" if passed else "refused" if refused else "failed",
@@ -217,7 +221,7 @@ def valid_report(report, output, args, inputs, config):
         expected = build_row(output, number, repeat, row["attempts"], args.programs, inputs)
         if row != expected or (row["attempts"] and row["attempts"][-1]["status"] not in ("running", row["status"])):
             return False
-    return True
+    return "totals" not in report or report["totals"] == totals_for(report["results"])
 
 
 def totals_for(rows):
