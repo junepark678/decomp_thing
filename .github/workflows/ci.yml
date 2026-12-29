@@ -516,6 +516,9 @@ jobs:
       - name: Check recovery scenario coverage controls
         if: matrix.shard == 'core'
         run: python3 scripts/test-web-job-recovery-inventory.py
+      - name: Check offline c-vul patch corpus runner
+        if: matrix.shard == 'core'
+        run: python3 -B scripts/test-run-c-vul-patch-corpus.py
       - name: Verify real Angr qualification selection and pin controls
         if: matrix.shard == 'core'
         run: python3 scripts/test-angr-qualification-selection.py

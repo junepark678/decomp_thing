@@ -17,6 +17,14 @@ CASES = {
     "05": "CWE-134", "06": "CWE-190", "07": "CWE-476", "08": "CWE-908",
     "09": "CWE-401", "10": "CWE-78",
 }
+PHASES = ("inspect", "reconstruct", "compile", "reproduce", "patch", "verify")
+FAILURE_REASON_PREFIX = "reconstructed program did not reproduce CWE-"
+PATCHED_BUILD = "patched sanitizer build"
+CHECK_LABELS = {
+    "original behavior observation", "meaningful standalone reconstruction", "reconstructed sanitizer build",
+    "CWE-787 reproduction", "case-specific reproduction", "source patch approval", "patched sanitizer build",
+    "sanitizer security validation", "hardened release build", "binary hardening inspection", "behavior validation",
+}
 
 
 class RunInterrupted(Exception):
@@ -36,6 +44,21 @@ def digest(path):
 
 
 def publish(path, report):
+    rows = report.get("results", [])
+    requested = set(report.get("selectedPrograms", []))
+    requested_runs = sum(row.get("program") in requested for row in rows)
+    report["totals"] = {
+        "requestedRuns": report.get("requestedRuns", requested_runs),
+        "denominatorRuns": report.get("denominatorRuns", 10 * report.get("repeats", 1)),
+        "validatedRuns": sum(row.get("validated") is True for row in rows),
+        "publishedRuns": sum(row.get("published") is True for row in rows),
+        "validatedWithWeaknessPresentBeforePatch": sum(
+            row.get("validated") is True and row.get("weaknessBeforePatch") == "seen" for row in rows),
+        "finishedRuns": sum(row.get("status") in ("validated", "failed", "refused") for row in rows),
+        "notRunFailedOrRefused": sum(row.get("status") != "validated" for row in rows),
+        "requestedNotValidated": sum(
+            row.get("program") in requested and row.get("validated") is not True for row in rows),
+    }
     temporary = path.with_suffix(".tmp")
     with temporary.open("w", encoding="utf-8") as stream:
         json.dump(report, stream, indent=2, sort_keys=True)
@@ -45,56 +68,64 @@ def publish(path, report):
     os.replace(temporary, path)
 
 
-def summary_facts(path, case):
+def summary_facts(path):
     if not path.is_file() or path.is_symlink():
         return None
     text = path.read_text(encoding="utf-8", errors="replace")
-    result = re.search(r"^- Result: (PASS|NON_RELEASE|FAIL|UNAVAILABLE)$", text, re.MULTILINE)
-    checks = {}
+    phases = {}
     for line in text.splitlines():
-        match = re.match(r"^\| ([^|]+) \| (PASS|FAIL|NOT_RUN|RUNNING) \|", line)
+        match = re.match(r"^\| (inspect|reconstruct|compile|reproduce|patch|verify) \| (PASS|FAIL|NOT_RUN|RUNNING) \|", line)
         if match:
-            checks[match.group(1).strip()] = match.group(2)
-    reproduction = "CWE-787 reproduction" if case == "01" else "case-specific reproduction"
+            phases[match.group(1)] = match.group(2)
+    failure = re.search(r"^- Failure phase and reason: (inspect|reconstruct|compile|reproduce|patch|verify)(?::|;)(.*)$",
+                        text, re.MULTILINE)
+    failure_phase = failure.group(1) if failure else None
+    failure_reason = failure.group(2).strip() if failure else ""
+    checks = set(re.findall(r"^\| ([^|]+) \| PASS \|", text, re.MULTILINE)) & CHECK_LABELS
     isolation = re.search(r"^- Execution isolation: .*networkIsolated=(true|false); credentialsIsolated=(true|false)$",
                           text, re.MULTILINE)
-    pre = checks.get("reconstructed sanitizer build")
-    finding = checks.get(reproduction)
-    post = checks.get("sanitizer security validation")
+    result_match = re.search(r"^- Result: (PASS|NON_RELEASE|FAIL|UNAVAILABLE)$", text, re.MULTILINE)
+    result = result_match.group(1) if result_match else "not available"
+    compile_status = phases.get("compile")
+    reproduce_status = phases.get("reproduce")
+    if compile_status == "PASS" and reproduce_status == "PASS":
+        before, before_reason = "seen", "compile and reproduce phases passed"
+    elif (compile_status == "PASS" and reproduce_status == "FAIL" and failure_phase == "reproduce" and
+          failure_reason.startswith(FAILURE_REASON_PREFIX)):
+        before, before_reason = "not seen", "reproduce: recovered source did not reproduce the selected weakness"
+    else:
+        before, before_reason = "could not be checked", failure_phase or "phase facts unavailable or withheld"
+    if "sanitizer security validation" in checks:
+        after, after_reason = "not seen", "sanitizer security validation passed"
+    elif (phases.get("verify") == "FAIL" and PATCHED_BUILD in checks):
+        after, after_reason = "security check failed", "verify: patched sanitizer build passed; later validation did not"
+    else:
+        after, after_reason = "could not be checked", failure_phase or "phase facts unavailable or withheld"
+    refusal = bool(re.search(r"\b(?:refused|refusal)\b", failure_reason, re.IGNORECASE) and
+                   not re.search(r"\bnot (?:a )?refusal\b|\bnot refused\b", failure_reason, re.IGNORECASE))
+    validated = result in ("PASS", "NON_RELEASE")
     return {
-        "result": result.group(1) if result else "not available",
+        "result": result,
+        "validated": validated,
+        "published": result == "PASS",
+        "status": "validated" if validated else "refused" if refusal else "failed",
         "sandbox": ({"networkIsolated": isolation.group(1) == "true",
                      "credentialsIsolated": isolation.group(2) == "true"} if isolation else "not available"),
+        "phases": {phase: phases.get(phase, "not available") for phase in PHASES},
         "build": {
-            "recoveredSource": pre or "not available",
-            "patchedSanitizer": checks.get("patched sanitizer build", "not available"),
-            "hardenedRelease": checks.get("hardened release build", "not available"),
-            "compilerOptions": "not available",
-            "compilerOptionsReason": "the application summary does not expose compiler arguments",
+            "recoveredSource": "PASS" if "reconstructed sanitizer build" in checks else "not available",
+            "patchedSanitizer": "PASS" if PATCHED_BUILD in checks else "not available",
+            "hardenedRelease": "PASS" if "hardened release build" in checks else "not available",
         },
         "behaviorChecks": {
-            "securityValidation": post or "not available",
-            "behaviorValidation": checks.get("behavior validation", "not available"),
+            "sanitizerSecurityValidation": "PASS" if "sanitizer security validation" in checks else "not available",
+            "behaviorValidation": "PASS" if "behavior validation" in checks else "not available",
         },
-        "weaknessBeforePatch": (
-            "weakness still there" if pre == "PASS" and finding == "PASS" else
-            "could not be checked"
-        ),
-        "weaknessBeforeReason": (
-            "the application recorded the recovered-source build and reproduction as passing" if pre == "PASS" and finding == "PASS" else
-            "the application recorded a recovered-source build but the reproduction check did not pass" if pre == "PASS" else
-            "the application summary did not record a passing recovered-source build and reproduction"
-        ),
-        "weaknessAfterPatch": (
-            "weakness already gone" if post == "PASS" else
-            "weakness still there" if post == "FAIL" else
-            "could not be checked"
-        ),
-        "weaknessAfterReason": (
-            "the application recorded sanitizer security validation as passing" if post == "PASS" else
-            "the application recorded sanitizer security validation as failing" if post == "FAIL" else
-            "the application summary did not record sanitizer security validation"
-        ),
+        "checks": sorted(checks),
+        "weaknessBeforePatch": before,
+        "weaknessBeforeReason": before_reason,
+        "weaknessAfterPatch": after,
+        "weaknessAfterReason": after_reason,
     }
 
 
@@ -119,6 +150,16 @@ def main(arguments=None):
     cli = args.cli.resolve()
     if not cli.is_file() or not os.access(cli, os.X_OK):
         parser.error("installed application is not executable")
+    def safe_setting(name):
+        value = os.environ.get(name, "")
+        return value if re.fullmatch(r"[A-Za-z0-9._-]{1,128}", value) else "not available"
+    jars = list((cli.parent.parent / "lib").glob("llm-bin-patch-*.jar"))
+    configuration = {
+        "model": safe_setting("MODEL"),
+        "reasoningEffort": safe_setting("REASONING_EFFORT"),
+        "launcherSha256": digest(cli),
+        "mainJarSha256": digest(jars[0]) if len(jars) == 1 else "not available",
+    }
     inputs = {}
     for number in args.programs:
         path = input_dir / f"binary_{number}"
@@ -134,12 +175,16 @@ def main(arguments=None):
             parser.error("report path must not be a symbolic link")
         report = json.loads(report_path.read_text(encoding="utf-8"))
         if (report.get("inputs") != identities or report.get("repeats") != args.repeats or
-                report.get("harness") != args.harness or report.get("selectedPrograms") != list(args.programs)):
+                report.get("harness") != args.harness or report.get("selectedPrograms") != list(args.programs) or
+                report.get("configuration") != configuration):
             parser.error("existing report does not match this invocation")
     else:
         report = {
             "schemaVersion": 1, "harness": args.harness, "repeats": args.repeats,
-            "inputs": identities, "selectedPrograms": list(args.programs), "results": [],
+            "inputs": identities, "selectedPrograms": list(args.programs),
+            "requestedRuns": len(args.programs) * args.repeats,
+            "denominatorRuns": len(CASES) * args.repeats,
+            "configuration": configuration, "results": [],
         }
         for number in CASES:
             if number not in args.programs:
@@ -147,13 +192,14 @@ def main(arguments=None):
                     report["results"].append({
                         "program": number, "cwe": CASES[number], "repeat": repeat,
                         "status": "not run", "exitCode": "not available",
+                        "validated": False, "published": False, "tokens": "not available",
                         "weaknessBeforePatch": "could not be checked",
                         "weaknessBeforeReason": "program was not selected",
                         "weaknessAfterPatch": "could not be checked",
                         "weaknessAfterReason": "program was not selected",
                     })
     completed = {(row["program"], row["repeat"]) for row in report["results"]
-                 if row.get("status") in ("passed", "failed", "refused")}
+                 if row.get("status") in ("validated", "failed", "refused")}
     for number in args.programs:
         if number in inputs:
             continue
@@ -165,6 +211,7 @@ def main(arguments=None):
                 report["results"].append({
                     "program": number, "cwe": CASES[number], "repeat": repeat,
                     "status": "not run", "exitCode": "not available",
+                    "validated": False, "published": False, "tokens": "not available",
                     "weaknessBeforePatch": "could not be checked",
                     "weaknessBeforeReason": "pinned input binary was unavailable",
                     "weaknessAfterPatch": "could not be checked",
@@ -186,6 +233,7 @@ def main(arguments=None):
                 "program": number, "cwe": CASES[number], "repeat": repeat,
                 "attempt": attempt,
                 "inputSha256": identities[number], "status": "running",
+                "validated": False, "published": False,
                 "exitCode": "not available", "elapsedSeconds": "not available",
                 "tokens": "not available", "build": "not available",
                 "behaviorChecks": "not available", "weaknessBeforePatch": "could not be checked",
@@ -218,29 +266,18 @@ def main(arguments=None):
                     raise
                 row["exitCode"] = exit_code
                 row["elapsedSeconds"] = round(time.monotonic() - started, 3)
-                facts = summary_facts(case_output / "summary/SUMMARY.md", number)
+                facts = summary_facts(case_output / "summary/SUMMARY.md")
                 if facts is not None:
                     row.update(facts)
-                row["status"] = ("passed" if row.get("result") == "PASS" else
-                                  "refused" if row.get("result") == "UNAVAILABLE" else "failed")
+                else:
+                    row["status"] = "failed"
             except OSError:
                 row["exitCode"] = "could not start"
                 row["elapsedSeconds"] = round(time.monotonic() - started, 3)
                 row["status"] = "failed"
             publish(report_path, report)
-    repaired = sum(row.get("weaknessBeforePatch") == "weakness still there" and
-                   row.get("weaknessAfterPatch") == "weakness already gone" and row.get("result") == "PASS"
-                   for row in report["results"])
-    report["totals"] = {
-        "requestedRuns": len(args.programs) * args.repeats,
-        "denominatorRuns": len(CASES) * args.repeats,
-        "finishedRuns": sum(row.get("status") in ("passed", "failed", "refused") for row in report["results"]),
-        "patchedUsualWay": sum(row.get("result") == "PASS" for row in report["results"]),
-        "patchedWithWeaknessPresentBeforePatch": repaired,
-        "notRunFailedOrRefused": sum(row.get("status") not in ("passed",) for row in report["results"]),
-    }
     publish(report_path, report)
-    return 0 if report["totals"]["notRunFailedOrRefused"] == 0 else 1
+    return 0 if report["totals"]["requestedNotValidated"] == 0 else 1
 
 
 if __name__ == "__main__":
