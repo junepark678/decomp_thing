@@ -13,7 +13,13 @@ class WebHarnessReadinessTest {
     fun `default built-in config is unavailable with a fixed reason and unknown selection is unsupported`() {
         val missing = WebHarnessReadinessProjector.probeEnvironment(emptyMap())
         assertEquals("unavailable", missing.state)
-        assertEquals("HARNESS_CONFIGURATION_INVALID", missing.reasonCode)
+        assertEquals("HARNESS_NOT_CONFIGURED", missing.reasonCode)
+        assertEquals("HARNESS_CONFIGURATION_INVALID", WebHarnessReadinessProjector.probeEnvironment(
+            mapOf("MODEL" to "fixture-model"),
+        ).reasonCode)
+        assertEquals("HARNESS_CONFIGURATION_INVALID", WebHarnessReadinessProjector.probeEnvironment(
+            mapOf("BASE_URL" to "https://example.invalid/v1", "MODEL" to "fixture-model"),
+        ).reasonCode)
         val unconfiguredAcp = WebHarnessReadinessProjector.probeEnvironment(mapOf("ACP_HARNESS" to "acp"))
         assertEquals("HARNESS_NOT_CONFIGURED", unconfiguredAcp.reasonCode)
         val unknown = WebHarnessReadinessProjector.probeEnvironment(mapOf("ACP_HARNESS" to "direct"))

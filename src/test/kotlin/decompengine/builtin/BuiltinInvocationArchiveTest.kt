@@ -374,7 +374,7 @@ class BuiltinInvocationArchiveTest {
             }
             val receipt = BuiltinAgentHarness(provider, { _, _ -> session }, secrets = secrets, journalConfiguration = configuration)
                 .executeReceipt(request) {}
-            assertEquals(BuiltinStop.VALIDATION_REQUIRED, assertIs<BuiltinLoopEvidence>(receipt.providerEvidence).stop, scenario)
+            assertEquals(BuiltinStop.NO_CHANGE, assertIs<BuiltinLoopEvidence>(receipt.providerEvidence).stop, scenario)
             val identity = BuiltinInvocationArchiveIdentity("repair", "alias-$scenario", "d".repeat(64),
                 AgentExecutionRequestBinding.capture(request), configuration.identity)
             val document = BuiltinInvocationArchiveDocument.capture(identity, request, receipt, configuration, secrets)

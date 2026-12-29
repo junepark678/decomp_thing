@@ -37,6 +37,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -71,7 +72,20 @@ class BuiltinExecutionEvidenceTest {
                 override fun changes(control: BuiltinExecutionControl): List<AgentFileChange> = if (edited) listOf(change) else emptyList()
                 override fun finalChanges(): List<AgentFileChange> = if (edited) listOf(change) else emptyList()
                 override fun finalToolAudit() = buildJsonObject {
-                    putJsonArray("filesystem") { }
+                    putJsonArray("filesystem") {
+                        add(buildJsonObject {
+                            put("sequence", 0)
+                            put("callIdSha256", sha256("call-1".toByteArray()))
+                            put("methodSha256", sha256("fs/write_text_file".toByteArray()))
+                            put("requestedPathSha256", sha256(target.relativePath.toByteArray()))
+                            putJsonObject("policyPath") {
+                                put("rootSha256", sha256(target.rootId.toByteArray()))
+                                put("pathSha256", sha256(target.relativePath.toByteArray()))
+                            }
+                            put("outcome", "ALLOWED")
+                            put("reason", "COMPLETED")
+                        })
+                    }
                     putJsonArray("restoration") { }
                     putJsonArray("context") { }
                 }
@@ -134,6 +148,12 @@ class BuiltinExecutionEvidenceTest {
             assertEquals("returned-completed", verified.terminalOutcome)
             assertEquals(agentFileChangeSetSha256(listOf(change)), verified.resultChangesSha256)
             assertEquals(null, verified.releaseFacts)
+            assertEquals(1, assertNotNull(verified.changes).size)
+            assertFalse(builtinAuditCoversChanges(buildJsonObject {
+                putJsonArray("filesystem") { }
+                putJsonArray("restoration") { }
+                putJsonArray("context") { }
+            }, listOf(change)))
             assertEquals("builtin", kotlinx.serialization.json.Json.parseToJsonElement(json)
                 .jsonObject.getValue("provider").jsonObject.getValue("id").jsonPrimitive.content)
 

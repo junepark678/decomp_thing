@@ -1,5 +1,6 @@
 package decompengine.acp
 
+import decompengine.selectPatchStrategy
 import decompengine.agent.AGENT_EXECUTION_CONTRACT_VERSION
 import decompengine.builtin.BuiltinAgentHarness
 import decompengine.builtin.BuiltinCapturedRepairHarness
@@ -90,9 +91,10 @@ class AcpHarnessFactoryTest {
             assertEquals(AcpHarnessKind.BUILTIN, selection.kind)
             assertIs<BuiltinAgentHarness>(selection.createHarness())
             assertIs<BuiltinCapturedRepairHarness>(selection.createRepairHarness())
+            assertIs<BuiltinCapturedRepairHarness>(selectPatchStrategy(null, environment).harness)
             val limits = assertNotNull(selection.builtinLimits)
             assertEquals(Duration.ofMinutes(10), limits.provider.requestTimeout)
-            assertEquals(Duration.ofMinutes(2), limits.provider.streamIdleTimeout)
+            assertEquals(Duration.ofMinutes(10), limits.provider.streamIdleTimeout)
             assertEquals(Duration.ofMinutes(20), limits.provider.overallTimeout)
             assertEquals(128_000, limits.provider.maxOutputTokens)
             assertEquals("fixture-model", selection.model)
@@ -106,6 +108,29 @@ class AcpHarnessFactoryTest {
             assertFalse(selection.provenance.stableDescriptor.contains("example.invalid"))
             assertFalse(selection.provenance.stableDescriptor.contains("fake-key"))
             assertFalse(selection.provenance.stableDescriptor.contains(keyFile.toString()))
+        } finally {
+            Files.deleteIfExists(keyFile)
+            Files.deleteIfExists(root)
+        }
+    }
+
+    @Test
+    fun `usage recording requires an explicit workflow and protected output context`() {
+        val root = Files.createTempDirectory(Path.of("build").toAbsolutePath().normalize(), "builtin-usage-context-")
+        val keyFile = root.resolve("model-key")
+        try {
+            keyFile.writeText("fake-key\n")
+            makePrivate(keyFile)
+            val environment = mapOf(
+                "BASE_URL" to "https://example.invalid/v1",
+                "API_KEY_FILE" to keyFile.toString(),
+                "MODEL" to "fixture-model",
+                "API_USER_LABEL" to "researcher",
+                "API_RUN_ID" to "run_2174",
+            )
+            val selection = AcpHarnessFactory.fromEnvironment(environment)
+            assertFailsWith<IllegalArgumentException> { selection.createHarness() }
+            assertIs<BuiltinAgentHarness>(selection.createHarness(BuiltinUsageContext("reconstruct", listOf(root))))
         } finally {
             Files.deleteIfExists(keyFile)
             Files.deleteIfExists(root)

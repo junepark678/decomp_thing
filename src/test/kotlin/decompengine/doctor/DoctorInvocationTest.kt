@@ -3,6 +3,7 @@ package decompengine.doctor
 import decompengine.acp.AcpPreflightWorkflow
 import decompengine.renderDoctorUsageError
 import decompengine.runDoctorCliAction
+import decompengine.doctorSensitiveValues
 import decompengine.project.ReconstructionProfiles
 import java.nio.file.Path
 import java.io.ByteArrayOutputStream
@@ -17,6 +18,25 @@ import kotlin.test.assertTrue
 
 class DoctorInvocationTest {
     private val defaultOutput = Path.of("caller-selected-output")
+
+    @Test
+    fun `doctor keeps nonsecret short route values visible and retains credential settings for redaction`() {
+        val environment = mapOf(
+            "ACP_HARNESS" to "builtin",
+            "MODEL" to "m",
+            "REASONING_EFFORT" to "low",
+            "API_USER_LABEL" to "a",
+            "API_RUN_ID" to "r",
+            "SHLVL" to "1",
+            "API_KEY_FILE" to "synthetic-key-path",
+            "BASE_URL" to "https://example.invalid/v1",
+        )
+        val sensitive = doctorSensitiveValues(environment)
+        assertFalse("m" in sensitive || "low" in sensitive || "a" in sensitive || "r" in sensitive || "1" in sensitive)
+        assertTrue("synthetic-key-path" in sensitive)
+        val diagnostics = DoctorDiagnostics(sensitive)
+        assertEquals("Selected model m for a", diagnostics.text("Selected model m for a"))
+    }
 
     @Test
     fun `tools only terminal output uses producer facts without reading private inventories or diagnostics`() {

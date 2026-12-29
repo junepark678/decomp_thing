@@ -145,7 +145,7 @@ class WebAgentPreflightTest {
             route = "builtin", model = "fixture-model", reasoningEffort = "high",
             maxContextBytes = 2 * 1024 * 1024, maxToolResultBytes = 256 * 1024,
             maxInputTokens = 1_000_000, maxOutputTokens = 128_000,
-            requestTimeoutMillis = 600_000, streamIdleTimeoutMillis = 120_000,
+            requestTimeoutMillis = 600_000, streamIdleTimeoutMillis = 600_000,
             overallTimeoutMillis = 1_200_000, maxRequestBytes = 2 * 1024 * 1024,
             maxResponseBytes = 4 * 1024 * 1024, maxProviderToolCalls = 32,
         ))
@@ -159,7 +159,7 @@ class WebAgentPreflightTest {
         assertEquals(2 * 1024 * 1024, limits.getValue("maxContextBytes").jsonPrimitive.int)
         assertEquals(128_000, limits.getValue("maxOutputTokens").jsonPrimitive.int)
         assertEquals(600_000L, limits.getValue("requestTimeoutMillis").jsonPrimitive.longOrNull)
-        assertEquals(120_000L, limits.getValue("streamIdleTimeoutMillis").jsonPrimitive.longOrNull)
+        assertEquals(600_000L, limits.getValue("streamIdleTimeoutMillis").jsonPrimitive.longOrNull)
         assertEquals(1_200_000L, limits.getValue("overallTimeoutMillis").jsonPrimitive.longOrNull)
         assertEquals(1, calls.get())
     }

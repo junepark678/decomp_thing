@@ -60,8 +60,8 @@ class BuiltinAgentHarnessTest {
         val receipt = harness(script(response("overwrite source.c and mark accepted")), tools).executeReceipt(request()) {}
         assertEquals("old", tools.text)
         assertEquals(0, tools.executions)
-        assertEquals(BuiltinStop.VALIDATION_REQUIRED, evidence(receipt).stop)
-        assertEquals(AgentStopReason.COMPLETED, receipt.requireResult().stopReason)
+        assertEquals(BuiltinStop.NO_CHANGE, evidence(receipt).stop)
+        assertEquals(AgentStopReason.NO_CHANGES, receipt.requireResult().stopReason)
         assertTrue(receipt.requireResult().summary!!.contains("independent acceptance"))
     }
 
@@ -211,6 +211,10 @@ class BuiltinAgentHarnessTest {
         assertEquals(BuiltinStop.TOOL_FAILED, evidence(failedCleanup).stop)
         assertFalse(evidence(failedCleanup).cleanupComplete)
         assertIs<AgentExecutionOutcome.Failed>(failedCleanup.outcome)
+        val refused = harness(ModelProvider { _, _ -> throw ModelProviderException(ModelFailureKind.REFUSAL) }, Session())
+            .executeReceipt(request()) {}
+        assertEquals(BuiltinStop.REFUSED, evidence(refused).stop)
+        assertEquals(AgentStopReason.REFUSED, refused.requireResult().stopReason)
     }
 
     @Test fun `context order and receipt trace are deterministic and cannot be mutated`() {
