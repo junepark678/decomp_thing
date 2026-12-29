@@ -40,7 +40,7 @@ public final class AcpCompatibilityPreflight {
         AcpAgentPreflightResult completedResult = null;
         try {
             selection = AcpHarnessFactory.INSTANCE.fromEnvironment(
-                Map.of("ACP_CONFIG_FILE", config.toString())
+                Map.of("ACP_HARNESS", "acp", "ACP_CONFIG_FILE", config.toString())
             );
             if (selection.getKind() != AcpHarnessKind.ACP) {
                 throw new IllegalStateException("compatibility qualification selected a non-ACP harness");
