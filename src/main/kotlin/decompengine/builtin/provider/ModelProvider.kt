@@ -13,7 +13,7 @@ enum class ModelFinishReason { STOP, TOOL_CALLS, LENGTH, REFUSED }
 enum class ModelFailureKind {
     CONFIGURATION, INVALID_REQUEST, AUTHENTICATION, AUTHORIZATION, RATE_LIMIT,
     MODEL_UNAVAILABLE, UNSUPPORTED_FEATURE, TRANSPORT, TIMEOUT, MALFORMED_RESPONSE,
-    CANCELLED, RESOURCE_EXHAUSTED, SECRET_EXPOSURE,
+    CANCELLED, RESOURCE_EXHAUSTED, SECRET_EXPOSURE, REFUSAL,
 }
 
 /** Diagnostic messages and exception causes never contain wire bodies, URLs or credentials. */
@@ -97,8 +97,13 @@ class ModelRequest(
     override fun toString() = "ModelRequest(schemaVersion=$schemaVersion, content=redacted)"
 }
 
-data class ModelUsage(val inputTokens: Long, val outputTokens: Long, val estimated: Boolean) {
-    init { require(inputTokens >= 0 && outputTokens >= 0) }
+data class ModelUsage(
+    val inputTokens: Long,
+    val outputTokens: Long,
+    val estimated: Boolean,
+    val reasoningTokens: Long? = null,
+) {
+    init { require(inputTokens >= 0 && outputTokens >= 0 && (reasoningTokens == null || reasoningTokens >= 0)) }
 }
 
 /** Stable configured identity exposed by the provider instance that performs the request. */
