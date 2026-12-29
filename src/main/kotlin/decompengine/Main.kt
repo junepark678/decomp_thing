@@ -67,7 +67,7 @@ fun main(args: Array<String>) {
         "web" -> runWeb(args.drop(1))
         null, "help", "--help", "-h" -> printHelp()
         else -> {
-            val exitCode = renderUnknownCommand(args.first(), System.getenv().values)
+            val exitCode = renderUnknownCommand(args.first(), environmentSensitiveValues(System.getenv()))
             printHelp()
             kotlin.system.exitProcess(exitCode)
         }
@@ -237,13 +237,14 @@ private fun runReconstruct(args: List<String>) {
     }
     if (binary == null || output == null) reconstructUsageError("reconstruct requires an input binary and output directory")
     val environment = System.getenv()
-    val exitCode = runReconstructionCliAction(environment.values) { redactor ->
+    val sensitiveValues = environmentSensitiveValues(environment)
+    val exitCode = runReconstructionCliAction(sensitiveValues) { redactor ->
         val resolvedHarness = if (evidenceOnly) null else try {
             AcpHarnessFactory.fromEnvironment(withHarnessOverride(environment, harnessOverride))
         } catch (failure: IllegalArgumentException) {
             reconstructUsageError(failure.message ?: "invalid harness configuration")
         }
-        withReconstructionCliProgress(output, environment.values, inputPath = checkNotNull(binary)) { progress ->
+        withReconstructionCliProgress(output, sensitiveValues, inputPath = checkNotNull(binary)) { progress ->
             val strategy = try {
                 selectReconstructionStrategy(
                     evidenceOnly, maximumContext, harnessOverride, environment, progress, profile, resolvedHarness,
@@ -265,7 +266,7 @@ private fun runReconstruct(args: List<String>) {
                 throw failure
             }
             renderReconstructionSuccess(result.projectDir.toString(), result.bundle.archivePath.toString(),
-                result.bundle.archiveSha256, environment.values)
+                result.bundle.archiveSha256, sensitiveValues)
         }
     }
     if (exitCode != 0) kotlin.system.exitProcess(exitCode)
@@ -354,7 +355,7 @@ internal fun selectReconstructionStrategy(
 }
 
 private fun reconstructUsageError(message: String): Nothing {
-    renderWorkflowUsageError(WorkflowCliCommand.RECONSTRUCT, message, System.getenv().values)
+    renderWorkflowUsageError(WorkflowCliCommand.RECONSTRUCT, message, environmentSensitiveValues(System.getenv()))
     kotlin.system.exitProcess(2)
 }
 
@@ -455,7 +456,8 @@ private fun runRepair(args: List<String>) {
     val projectDirectory: Path = project
     val reportsDir = decompengine.repair.repairReportsDirectory(projectDirectory, reports)
     val environment = System.getenv()
-    val exitCode = runRepairCliAction(environment.values) { redactor ->
+    val sensitiveValues = environmentSensitiveValues(environment)
+    val exitCode = runRepairCliAction(sensitiveValues) { redactor ->
         val configuration = prepareRepairCliConfiguration(
             reportsDir.resolve("repair_history.json"), harnessOverride,
             listOf(projectDirectory, reportsDir),
@@ -485,7 +487,7 @@ private fun runRepair(args: List<String>) {
                 }
             }
         }
-        renderRepairPresentation(presentRepairOutcome(result), environment.values)
+        renderRepairPresentation(presentRepairOutcome(result), sensitiveValues)
     }
     if (exitCode != 0) kotlin.system.exitProcess(exitCode)
 }
@@ -570,7 +572,7 @@ internal fun renderRepairExplorationSummary(
 }
 
 private fun repairUsageError(message: String): Nothing {
-    renderRepairUsageError(message, System.getenv().values)
+    renderRepairUsageError(message, environmentSensitiveValues(System.getenv()))
     kotlin.system.exitProcess(2)
 }
 
@@ -769,7 +771,8 @@ private fun runPatch(args: List<String>) {
     }
     if (input == null || output == null) patchUsageError("patch requires an input ELF and output directory")
     val environment = System.getenv()
-    val exitCode = runPatchCliAction(environment.values) { redactor ->
+    val sensitiveValues = environmentSensitiveValues(environment)
+    val exitCode = runPatchCliAction(sensitiveValues) { redactor ->
         val strategy = try {
             selectPatchStrategy(
                 harnessOverride, environment,
@@ -808,7 +811,7 @@ internal fun runPatchCliAction(
 }
 
 private fun patchUsageError(message: String): Nothing {
-    renderWorkflowUsageError(WorkflowCliCommand.PATCH, message, System.getenv().values)
+    renderWorkflowUsageError(WorkflowCliCommand.PATCH, message, environmentSensitiveValues(System.getenv()))
     kotlin.system.exitProcess(2)
 }
 
@@ -883,12 +886,7 @@ private fun runDoctor(args: List<String>) {
     if (exitCode != 0) kotlin.system.exitProcess(exitCode)
 }
 
-internal fun doctorSensitiveValues(environment: Map<String, String>): List<String> = environment
-    .filter { (key, value) ->
-        key !in setOf("ACP_HARNESS", "MODEL", "REASONING_EFFORT", "API_USER_LABEL", "API_RUN_ID") &&
-            (value.length >= 4 || Regex("(?i).*(key|token|secret|password|credential).*").matches(key))
-    }
-    .values.toList()
+internal fun doctorSensitiveValues(environment: Map<String, String>): List<String> = environmentSensitiveValues(environment)
 
 /** Doctor reports and escaping ordinary failures share the admitted terminal redactor. */
 internal fun runDoctorCliAction(
@@ -961,7 +959,8 @@ internal fun renderDoctorUsageError(
 }
 
 private fun doctorUsageError(message: String, toolsOnly: Boolean): Nothing {
-    renderDoctorUsageError(message, toolsOnly, if (toolsOnly) emptyList() else System.getenv().values)
+    renderDoctorUsageError(message, toolsOnly,
+        if (toolsOnly) emptyList() else environmentSensitiveValues(System.getenv()))
     kotlin.system.exitProcess(2)
 }
 

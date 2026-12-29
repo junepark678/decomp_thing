@@ -746,7 +746,7 @@ class MvpPatchWorkflowTest {
 
         // Every retained field is encoded before opening an existing or absent transcript.
         val encodingSecret = "a?b"
-        val encodingEvidence = MvpRunEvidence(mapOf("PLAIN_SETTING" to encodingSecret),
+        val encodingEvidence = MvpRunEvidence(mapOf("PLAIN_TOKEN" to encodingSecret),
             "fixture-harness", "fixture-profile", "a".repeat(64))
         val publicRequest = RepairRequest("fixture", "public objective", mapOf("target.c" to "public body"), emptyList())
         val publicResponse = RepairResponse("public summary", listOf(SourcePatch("target.c", "public body")))
@@ -1231,6 +1231,40 @@ class MvpPatchWorkflowTest {
         val patched = ProcessBuilder(output.resolve(".work/patched_release").pathString).start()
         assertEquals(0, patched.waitFor())
         assertEquals("[03] Alexandria Stone\n", patched.inputStream.bufferedReader().readText())
+    }
+
+    @Test
+    fun `retained patch remains applicable with short environment values`() {
+        val tempDir = createTempDirectory("mvp-short-environment-")
+        val input = compileC(tempDir, "original", originalSource())
+        val output = tempDir.resolve("output")
+        val shortToken = "qZ!"
+        val client = QueueRepairClient(
+            RepairResponse("reconstruct vulnerable source", listOf(SourcePatch("decompiled.c", vulnerableSource()))),
+            RepairResponse("patch explanation $shortToken", listOf(SourcePatch("patched.c", patchedSource()))),
+        )
+
+        MvpPatchWorkflow(
+            harness = RepairClientAgentHarness(client),
+            environment = mapOf("SHLVL" to "0", "ANOTHER_LEVEL" to "1", "BOOLEAN_SETTING" to "true", "SHORT_TOKEN" to shortToken),
+            approve = { true },
+            decompiler = BinaryDecompiler { _, _, _, raw -> raw.writeText("int main(void) { /* ghidra */ }\n") },
+            binaryExecution = testExecutionBoundary(),
+            publicationMode = MvpPublicationMode.TEST_ONLY_NON_RELEASE,
+        ).run(MvpPatchOptions(input, output))
+
+        val patch = output.resolve("evidence/approved.patch")
+        assertFalse(patch.readText().contains("[REDACTED]"))
+        val applied = output.resolve("applied.c")
+        val patchProcess = ProcessBuilder("patch", "--batch", "-o", applied.pathString,
+            "decompile/decompiled.c", "evidence/approved.patch").directory(output.toFile()).start()
+        assertEquals(0, patchProcess.waitFor(), patchProcess.errorStream.bufferedReader().readText())
+        assertEquals(output.resolve("patched_c/patched.c").readText(), applied.readText())
+
+        val summary = output.resolve("summary/SUMMARY.md").readText()
+        assertTrue(summary.contains("networkIsolated=true; credentialsIsolated=true"))
+        assertFalse(summary.contains(shortToken))
+        assertTrue(output.resolve("evidence/patch-response.md").readText().contains("[REDACTED]"))
     }
 
     @Test

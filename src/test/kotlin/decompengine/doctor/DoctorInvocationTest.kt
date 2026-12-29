@@ -4,6 +4,7 @@ import decompengine.acp.AcpPreflightWorkflow
 import decompengine.renderDoctorUsageError
 import decompengine.runDoctorCliAction
 import decompengine.doctorSensitiveValues
+import decompengine.environmentSensitiveValues
 import decompengine.project.ReconstructionProfiles
 import java.nio.file.Path
 import java.io.ByteArrayOutputStream
@@ -18,6 +19,39 @@ import kotlin.test.assertTrue
 
 class DoctorInvocationTest {
     private val defaultOutput = Path.of("caller-selected-output")
+
+    @Test
+    fun `shared environment rule hides secrets paths and opaque values only`() {
+        val environment = mapOf(
+            "SHORT_TOKEN" to "x7!",
+            "API_KEY" to "1",
+            "EMPTY_SECRET" to "  ",
+            "BASE_URL" to "url",
+            "HOME" to "/h",
+            "SHLVL" to "0",
+            "FLAG" to "true",
+            "FALSE_FLAG" to "false",
+            "YES_FLAG" to "yes",
+            "NO_FLAG" to "no",
+            "ON_FLAG" to "on",
+            "OFF_FLAG" to "off",
+            "NONE_VALUE" to "none",
+            "NULL_VALUE" to "null",
+            "AUTO_VALUE" to "auto",
+            "NUMBER" to "-12.5",
+            "INTEGER" to "1234",
+            "MODE" to "automatic",
+            "FOUR_CHARS" to "abcd",
+            "ACP_HARNESS" to "secretly-long-setting",
+            "MODEL" to "model-name",
+            "REASONING_EFFORT" to "medium",
+            "API_USER_LABEL" to "user-label",
+            "API_RUN_ID" to "run-label",
+        )
+        val sensitive = environmentSensitiveValues(environment)
+        assertEquals(setOf("x7!", "1", "url", "/h", "automatic", "abcd"), sensitive.toSet())
+        assertEquals(sensitive, doctorSensitiveValues(environment))
+    }
 
     @Test
     fun `doctor keeps nonsecret short route values visible and retains credential settings for redaction`() {
