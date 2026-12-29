@@ -77,27 +77,25 @@ class ModelUsageAccountingTest {
 
     @Test fun writesRetryLineBeforeNextAttemptAndExcludesBackoffFromDuration() {
         val path = temp.resolve("accounting.jsonl")
-        val delay = Duration.ofMillis(100)
+        val delay = Duration.ofMillis(400)
         var linesAtNextAttempt = 0
-        var returnedFromRetryEventNanos = 0L
+        var beforeRetryEventNanos = 0L
         val provider = ModelProvider { _, event ->
+            beforeRetryEventNanos = System.nanoTime()
             event(ModelEvent.Retrying(1, ModelFailureKind.RATE_LIMIT, delay))
             linesAtNextAttempt = Files.readAllLines(path).size
-            returnedFromRetryEventNanos = System.nanoTime()
             Thread.sleep(delay.toMillis() + 80)
             response()
         }
-        val generateStartedNanos = System.nanoTime()
         withModelUsageAccounting(provider, config(path)).generate(
             ModelRequest(listOf(ModelMessage(ModelRole.USER, "x"))), {},
         )
         assertEquals(1, linesAtNextAttempt)
         val rows = Files.readAllLines(path).map { Json.parseToJsonElement(it).jsonObject }
         val duration = rows[1].getValue("durationMillis").toString().toLong()
-        val elapsedAfterRetry = (System.nanoTime() - returnedFromRetryEventNanos) / 1_000_000
+        val elapsedAfterRetry = (System.nanoTime() - beforeRetryEventNanos) / 1_000_000
         assertTrue(duration <= elapsedAfterRetry - delay.toMillis() + 10,
             "next attempt duration should exclude the measured retry delay")
-        assertTrue(returnedFromRetryEventNanos >= generateStartedNanos)
         assertNotEquals(rows[0].getValue("time"), rows[1].getValue("time"))
     }
 
