@@ -24,9 +24,11 @@ services:
       # No value: passed on only when it is set, because a blank effort is refused.
       REASONING_EFFORT:
     tmpfs:
-      - /tmp:size=512m,nosuid,nodev,mode=1777
+      # Docker mounts these noexec unless told otherwise. The application loads its native library from its home
+      # and runs its own compiler probe in /tmp. `patch` runs analyzed programs in binary-runner, where /tmp stays noexec.
+      - /tmp:size=512m,exec,nosuid,nodev,mode=1777
       # Ghidra keeps its settings here; the image itself stays read-only.
-      - /home/llm-bin-patch:size=64m,nosuid,nodev,mode=1777
+      - /home/llm-bin-patch:size=64m,exec,nosuid,nodev,mode=1777
     volumes:
       - ${INPUT_DIR:-./input}:/input:ro
       - ${OUTPUT_DIR:-./output}:/output
