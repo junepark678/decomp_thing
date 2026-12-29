@@ -56,6 +56,19 @@ class ModelUsageAccountingTest {
         assertEquals(1, result.totals.single().unknownUsageRequests)
     }
 
+    @Test fun appendAfterAnIncompleteLineKeepsEveryCompleteRecord() {
+        val path = temp.resolve("usage.jsonl")
+        val observe = modelUsageAccountingObserver(config(path), "model-v1")
+        observe(attempt())
+        Files.writeString(path, "{\"user\":\"team-a\",\"mod", APPEND)
+        assertEquals(1, readModelUsageAccounting(path).let { it.totals.single().requests })
+        assertEquals(1, readModelUsageAccounting(path).skippedLines)
+        observe(attempt(2)); observe(attempt(3))
+        val result = readModelUsageAccounting(path)
+        assertEquals(3, result.totals.single().requests)
+        assertEquals(1, result.skippedLines)
+    }
+
     @Test fun appendsConcurrentAttemptsWithoutInterleaving() {
         val path = temp.resolve("usage.jsonl")
         val observe = modelUsageAccountingObserver(config(path), "model-v1")

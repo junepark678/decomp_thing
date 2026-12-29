@@ -63,18 +63,16 @@ class OpenAiCompatibleModelProvider(
                     checkActive(request, deadline)
                     val startedAt = Instant.now()
                     val startedNanos = System.nanoTime()
-                    var handedToClient = false
-                    var attemptObserved = false
+                    var observed = false
                     var observedUsage: ModelUsage? = null
+                    // Reports this attempt once; accounting can never change the result.
                     fun observe(finish: ModelFinishReason? = null, failure: ModelFailureKind? = null) {
-                        if (handedToClient && !attemptObserved) {
-                            attemptObserved = true
-                            try {
-                                attemptObserver?.invoke(ModelAttempt(attempt, startedAt,
-                                    Duration.ofNanos((System.nanoTime() - startedNanos).coerceAtLeast(0)),
-                                    finish, failure, observedUsage))
-                            } catch (_: Throwable) { }
-                        }
+                        if (observed) return
+                        observed = true
+                        try {
+                            attemptObserver?.invoke(ModelAttempt(attempt, startedAt,
+                                Duration.ofNanos(System.nanoTime() - startedNanos), finish, failure, observedUsage))
+                        } catch (_: Exception) { }
                     }
                     val attemptDeadline = minOf(deadline, System.nanoTime() + limits.requestTimeout.toNanos())
                     val wire = HttpRequest.newBuilder(configuration.endpoint)
@@ -90,7 +88,6 @@ class OpenAiCompatibleModelProvider(
                         stream
                     } }
                     catch (_: Exception) { fail(ModelFailureKind.TRANSPORT) }
-                    handedToClient = true
                     try {
                         val response = await(exchange, request, attemptDeadline)
                         val status = response.statusCode()
@@ -108,25 +105,16 @@ class OpenAiCompatibleModelProvider(
                             val transient = status in setOf(408, 429, 500, 502, 503, 504)
                             val errorBody = readErrorClassificationBody(stream, request, attemptDeadline)
                             stream.close() // Discard the bounded classification body immediately.
-                            if (errorBody != null && isPolicyRefusal(errorBody)) {
-                                observe(failure = ModelFailureKind.REFUSAL)
+                            if (errorBody != null && isPolicyRefusal(errorBody))
                                 throw ModelProviderException(ModelFailureKind.REFUSAL, false, status)
-                            }
                             // A body too large to classify could hide a refusal, so it is never retried.
-                            if (errorBody == null) {
-                                observe(failure = kind)
-                                throw ModelProviderException(kind, false, status)
-                            }
+                            if (errorBody == null) throw ModelProviderException(kind, false, status)
                             if (!transient || attempt > limits.maxRetries) {
-                                observe(failure = kind)
                                 throw ModelProviderException(kind, transient, status)
                             }
                             val guidance = response.headers().firstValue("Retry-After").orElse(null)
                             val delay = retryDelay(guidance, attempt, limits, kind, status)
-                            if (delay >= remaining(deadline)) {
-                                observe(failure = kind)
-                                throw ModelProviderException(kind, true, status)
-                            }
+                            if (delay >= remaining(deadline)) throw ModelProviderException(kind, true, status)
                             observe(failure = kind)
                             onEvent(ModelEvent.Retrying(attempt, kind, delay))
                             pause(delay, request, deadline)
@@ -140,9 +128,7 @@ class OpenAiCompatibleModelProvider(
                         observe(finish = result.finishReason)
                         return result
                     } catch (failure: Throwable) {
-                        if (handedToClient && !attemptObserved) {
-                            observe(failure = (failure as? ModelProviderException)?.kind)
-                        }
+                        observe(failure = (failure as? ModelProviderException)?.kind)
                         throw failure
                     } finally {
                         // Own and close the subscriber before headers arrive, including cancellation races.

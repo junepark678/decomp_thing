@@ -593,6 +593,25 @@ class OpenAiCompatibleModelProviderTest {
         }
     }
 
+    @Test fun `accounting never contains the key address prompt answer file name or error body`() {
+        val path = temp.resolve("content.jsonl")
+        val planted = listOf("planted prompt", "planted answer", "planted_source.c", "planted error body")
+        server({ exchange, n ->
+            exchange.responseHeaders.set("Retry-After", "0")
+            if (n == 1) exchange.reply(429, "{\"error\":{\"message\":\"${planted[3]} $key\"}}")
+            else if (n == 2) exchange.sse(success(planted[1]))
+            else exchange.reply(400, "{\"error\":{\"code\":\"cyber_policy\",\"message\":\"${planted[3]}\"}}")
+        }, attemptObserver = accounting(path)) { provider, count ->
+            val planting = ModelRequest(listOf(ModelMessage(ModelRole.USER, "${planted[0]} in ${planted[2]}")))
+            assertEquals(planted[1], provider.generate(planting) {}.text)
+            assertFailsWith<ModelProviderException> { provider.generate(planting) {} }
+            val content = Files.readString(path)
+            assertEquals(3, count.get())
+            assertEquals(count.get(), content.lines().count(String::isNotEmpty))
+            for (value in planted + listOf(key, "127.0.0.1", "http")) assertFalse(value in content, "accounting contains content")
+        }
+    }
+
     @Test fun `accounting observes retry and success as two sent requests`() {
         val path = temp.resolve("retry.jsonl")
         server({ exchange, n -> if (n == 1) exchange.reply(429, "transient") else exchange.sse(success()) },
