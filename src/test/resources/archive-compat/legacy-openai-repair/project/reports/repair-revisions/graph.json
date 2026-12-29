@@ -1,0 +1,78 @@
+{
+  "schemaVersion": 4,
+  "budget": {"maximumIndexedModules":100000,"maximumIndexedEntities":2000000,"maximumDependencyEdges":20000000,"maximumSourceFiles":500000,"maximumSourceFileBytes":134217728,"maximumSourceBytes":4294967296,"maximumIndexEvidenceBytes":536870912,"maximumDiagnosticCharacters":1000000,"maximumRegressionInputBytes":1048576,"maximumRegressionInputs":10000,"maximumRegressionArguments":100000,"maximumRequestBytes":4194304,"maximumResponseBytes":16777216,"maximumProjectionBytes":67108864,"maximumContextModules":64,"maximumContextFiles":256,"maximumContextBytes":2097152,"maximumStagingDirectories":512,"maximumStagingBytes":2097152,"maximumPatchFiles":32,"maximumPatchBytes":2097152,"maximumBehaviorStdoutBytes":8388608,"maximumBehaviorStderrBytes":8388608,"maximumBehaviorOutputBytes":16777216,"maximumBehaviorExecutionMillis":5000,"maximumDiscoveryEntries":1000000,"maximumDiscoveryDirectories":100000,"maximumDiscoveryDepth":128,"maximumStateDirectoryEntries":1000000,"maximumGraphLockWaitMillis":10000,"maximumRevisionNodes":10000,"maximumGraphBytes":268435456,"maximumStoredBlobBytes":4294967296},
+  "profileId": "generated-c-make-v1",
+  "profileSha256": "00fc99496420c34fbd9165476a839b2ebff81e6b2c24be76fc19acc9cd5b3391",
+  "editablePaths": ["Makefile", "include/modules/reconstructed.h", "src/main.c", "src/modules/reconstructed.c"],
+  "indexSha256": "3dd6d727bac58fa358d84a88ef83649fec85ec916f8c21dfc8c44d6aeae8f953",
+  "retainedRegressionInputs": [{"id":"hello_default","args":[],"stdinHex":""}],
+  "regressionCorpusSha256": "5be1967f0dff7ec0f9290c0b614fe428a148b4fbdeccc7c0cb3c388708704f38",
+  "headId": "revision_00000002_ff9ce3deb05824f7",
+  "provisionalHeadId": null,
+  "fullyAcceptedHeadId": "revision_00000002_ff9ce3deb05824f7",
+  "acceptedProof": {"sourceRevisionSha256":"9ef17054382c9cd5899465e42e4940bb1f5f776fc119a77833819b8a433e25a0","profileSha256":"00fc99496420c34fbd9165476a839b2ebff81e6b2c24be76fc19acc9cd5b3391","indexSha256":"3dd6d727bac58fa358d84a88ef83649fec85ec916f8c21dfc8c44d6aeae8f953","regressionCorpusSha256":"5be1967f0dff7ec0f9290c0b614fe428a148b4fbdeccc7c0cb3c388708704f38","originalBinarySha256":"0633ebe520ff4d63e5ad560739076708a82fd3b08df669df80fba65eeeeba333","rebuiltBinarySha256":"56ac6d0d15de2240939791965181f8984f5e4637ef26dab9ef8c0422402f4157","runtimeSha256":"18259fbcdc32b6f309597b7004173a6bb3201e44a55e328e1bb8bc0b2a550dc3","evidenceSha256":"4420e850314ff5d8b83d68cfef0b5fcfc8edd0ef0bda37b1d003756285a2457a","cleanupVerified":true,"assurance":"test_only_host_process"},
+  "runs": [{"schemaVersion":2,"id":"run_00000001","status":"fully_accepted","baselineId":"root_490bd7c9f195205db7e41e06","acceptedHeadId":"revision_00000002_ff9ce3deb05824f7","provisionalHeadId":null,"regressionCorpusSha256":"5be1967f0dff7ec0f9290c0b614fe428a148b4fbdeccc7c0cb3c388708704f38","maximumAttempts":2,"attemptedCount":2,"startedEpochMillis":1798581922345,"deadlineEpochMillis":1798583122345,"expectedObservationsSha256":"1faa1f85f29c05b406a5935f8f7ade5f769f1e4f89a4385e109846f07c8400fd","originalBinarySha256":"0633ebe520ff4d63e5ad560739076708a82fd3b08df669df80fba65eeeeba333","rollbackFailureAttemptId":null,"rollbackResolution":null,"lastEvidence":{"kind":"valid","summary":"all 1 regression case(s) compiled and matched","artifactPath":"reports/iteration_2_behavior.behavior.json"}}],
+  "nextOrdinal": 3,
+  "storedBlobBytes": 664,
+  "nodes": [
+    {
+      "id": "root_490bd7c9f195205db7e41e06",
+      "parentId": null,
+      "ordinal": 0,
+      "status": "root",
+      "sourceRevisionSha256": "baaca39a6709277c3102eca1348a80817ff940819645c34f34db77f5761725e5",
+      "changedModules": [],
+      "invalidatedModules": [],
+      "evidenceKind": "initial-source",
+      "evidenceArtifact": null,
+      "evidenceSummary": "imported source tree; no full repair validation is implied",
+      "repairMetadata": null,
+      "validationProof": null,
+      "recoveredAfterCrash": false,
+      "changes": [
+        {"path":"Makefile","beforeSha256":null,"beforeBytes":null,"afterSha256":"f4781a079910dc6794e3fd1e5d2daed43b59c3e3dd8195fc07672c196203c12f","beforeBlobSha256":null,"afterBlobSha256":"f4781a079910dc6794e3fd1e5d2daed43b59c3e3dd8195fc07672c196203c12f","afterBytes":267},
+        {"path":"include/modules/reconstructed.h","beforeSha256":null,"beforeBytes":null,"afterSha256":"621f7609f0390ddd92002c2beefa99304b2c0269237a64286e86e08528110946","beforeBlobSha256":null,"afterBlobSha256":"621f7609f0390ddd92002c2beefa99304b2c0269237a64286e86e08528110946","afterBytes":87},
+        {"path":"src/main.c","beforeSha256":null,"beforeBytes":null,"afterSha256":"540eb8e55f3b7bab60b4611c5324febd469bf05e99b007c323432f579fa13eb7","beforeBlobSha256":null,"afterBlobSha256":"540eb8e55f3b7bab60b4611c5324febd469bf05e99b007c323432f579fa13eb7","afterBytes":88},
+        {"path":"src/modules/reconstructed.c","beforeSha256":null,"beforeBytes":null,"afterSha256":"f578a4b2812e9377f162886b3ddd7540a81657d9d6f89bd9da6440d6ff2a3d7b","beforeBlobSha256":null,"afterBlobSha256":"f578a4b2812e9377f162886b3ddd7540a81657d9d6f89bd9da6440d6ff2a3d7b","afterBytes":86}
+      ]
+    },
+    {
+      "id": "revision_00000001_94a50d3855e6deb9",
+      "parentId": "root_490bd7c9f195205db7e41e06",
+      "ordinal": 1,
+      "status": "rejected",
+      "sourceRevisionSha256": "94cb13846acc4b21d2eaf5244018383072232514b6532c8c1767ac24f948fa45",
+      "changedModules": ["generated_path_7372632f6d6f64756c65732f7265636f6e73747275637465642e63"],
+      "invalidatedModules": [],
+      "evidenceKind": "no-validated-improvement",
+      "evidenceArtifact": "reports/iteration_1_behavior.diff.json",
+      "evidenceSummary": "candidate did not improve the bounded repair objective",
+      "repairMetadata": {"iterationIndex":1,"failureKind":"behavior","prompt":"0ef506938fb464d2282e92e0657a25bd2c5fbd669e41d3c28decd96b8fadfbcf","summary":null,"retainedRegressionIds":["hello_default"],"before":{"kind":"behavior","summary":"1 of 1 regression case(s) mismatched","artifactPath":"reports/run_00000001_initial_behavior.diff.json"},"regressionCorpusSha256":"5be1967f0dff7ec0f9290c0b614fe428a148b4fbdeccc7c0cb3c388708704f38","agentInvocation":null,"publicationMode":"test_only_non_release","runId":"run_00000001"},
+      "validationProof": null,
+      "rollbackRecord": {"schemaVersion":1,"attemptId":"revision_00000001_94a50d3855e6deb9","runId":"run_00000001","targetRevisionId":"root_490bd7c9f195205db7e41e06","expectedSourceRevisionSha256":"baaca39a6709277c3102eca1348a80817ff940819645c34f34db77f5761725e5","state":"not_required_verified","failureStage":null,"failureCode":null,"observedSourceRevisionSha256":"baaca39a6709277c3102eca1348a80817ff940819645c34f34db77f5761725e5","legacyPendingStateUnknown":false,"candidateSourceInstallStarted":false},
+      "recoveredAfterCrash": false,
+      "changes": [
+        {"path":"src/modules/reconstructed.c","beforeSha256":"f578a4b2812e9377f162886b3ddd7540a81657d9d6f89bd9da6440d6ff2a3d7b","beforeBytes":86,"afterSha256":"a3cad76d451b71f48c1d73afb794faaf6e49b6dd58440ff8e9dadc029b9c9749","beforeBlobSha256":"f578a4b2812e9377f162886b3ddd7540a81657d9d6f89bd9da6440d6ff2a3d7b","afterBlobSha256":"a3cad76d451b71f48c1d73afb794faaf6e49b6dd58440ff8e9dadc029b9c9749","afterBytes":43}
+      ]
+    },
+    {
+      "id": "revision_00000002_ff9ce3deb05824f7",
+      "parentId": "root_490bd7c9f195205db7e41e06",
+      "ordinal": 2,
+      "status": "accepted",
+      "sourceRevisionSha256": "9ef17054382c9cd5899465e42e4940bb1f5f776fc119a77833819b8a433e25a0",
+      "changedModules": ["generated_path_7372632f6d6f64756c65732f7265636f6e73747275637465642e63"],
+      "invalidatedModules": [],
+      "evidenceKind": "valid",
+      "evidenceArtifact": "reports/iteration_2_behavior.behavior.json",
+      "evidenceSummary": "all 1 regression case(s) compiled and matched",
+      "repairMetadata": {"iterationIndex":2,"failureKind":"behavior","prompt":"0ef506938fb464d2282e92e0657a25bd2c5fbd669e41d3c28decd96b8fadfbcf","summary":null,"retainedRegressionIds":["hello_default"],"before":{"kind":"behavior","summary":"1 of 1 regression case(s) mismatched","artifactPath":"reports/run_00000001_initial_behavior.diff.json"},"regressionCorpusSha256":"5be1967f0dff7ec0f9290c0b614fe428a148b4fbdeccc7c0cb3c388708704f38","agentInvocation":null,"publicationMode":"test_only_non_release","runId":"run_00000001"},
+      "validationProof": {"sourceRevisionSha256":"9ef17054382c9cd5899465e42e4940bb1f5f776fc119a77833819b8a433e25a0","profileSha256":"00fc99496420c34fbd9165476a839b2ebff81e6b2c24be76fc19acc9cd5b3391","indexSha256":"3dd6d727bac58fa358d84a88ef83649fec85ec916f8c21dfc8c44d6aeae8f953","regressionCorpusSha256":"5be1967f0dff7ec0f9290c0b614fe428a148b4fbdeccc7c0cb3c388708704f38","originalBinarySha256":"0633ebe520ff4d63e5ad560739076708a82fd3b08df669df80fba65eeeeba333","rebuiltBinarySha256":"56ac6d0d15de2240939791965181f8984f5e4637ef26dab9ef8c0422402f4157","runtimeSha256":"18259fbcdc32b6f309597b7004173a6bb3201e44a55e328e1bb8bc0b2a550dc3","evidenceSha256":"4420e850314ff5d8b83d68cfef0b5fcfc8edd0ef0bda37b1d003756285a2457a","cleanupVerified":true,"assurance":"test_only_host_process"},
+      "recoveredAfterCrash": false,
+      "changes": [
+        {"path":"src/modules/reconstructed.c","beforeSha256":"f578a4b2812e9377f162886b3ddd7540a81657d9d6f89bd9da6440d6ff2a3d7b","beforeBytes":86,"afterSha256":"fd88074d31c0f0e48ed07cb4bf0992a4a00f2010e105beafe5d38d24ade100d4","beforeBlobSha256":"f578a4b2812e9377f162886b3ddd7540a81657d9d6f89bd9da6440d6ff2a3d7b","afterBlobSha256":"fd88074d31c0f0e48ed07cb4bf0992a4a00f2010e105beafe5d38d24ade100d4","afterBytes":93}
+      ]
+    }
+  ],
+  "pending": null
+}

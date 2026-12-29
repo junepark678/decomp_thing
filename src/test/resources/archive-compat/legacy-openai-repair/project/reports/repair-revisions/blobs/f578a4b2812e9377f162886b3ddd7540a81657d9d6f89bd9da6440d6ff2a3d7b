@@ -1,0 +1,6 @@
+#include <stdio.h>
+
+int decomp_engine_main(void) {
+    puts("wrong");
+    return 0;
+}

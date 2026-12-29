@@ -1,0 +1,27 @@
+{
+  "id": "run_00000001_initial_behavior",
+  "matches": false,
+  "cases": [
+    {
+      "id": "hello_default",
+      "args": [],
+      "stdinHex": "",
+      "matches": false,
+      "exitCode": {
+        "expected": 0,
+        "actual": 0,
+        "matches": true
+      },
+      "stdout": {
+      "expectedHex": "68656c6c6f2c20776f726c640a",
+      "actualHex": "77726f6e670a",
+      "firstDifferenceOffset": 0
+    },
+      "stderr": {
+      "expectedHex": "",
+      "actualHex": "",
+      "firstDifferenceOffset": null
+    }
+    }
+  ]
+}

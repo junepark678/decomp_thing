@@ -1,0 +1,270 @@
+{
+  "fixtures": [
+    {
+      "path": "acp-reconstruction-source-tree.zip",
+      "sha256": "03ee0ce0f7e364b8d0d80623e14f7008266c829d961a89e4486ae2f3a3bd6dd3",
+      "sizeBytes": 41926,
+      "generatedAtCommit": "37009d0a866e02a089b8642149c265d8efeba262",
+      "madeBy": "ArchivalPackager.create after ReconstructionAcpEvidenceArchiveVerifierTest ran its scripted ArchiveEvidenceHarness on the synthetic parse_input program."
+    },
+    {
+      "path": "acp-repair-source-tree.zip",
+      "sha256": "e76492217ddcd0e180b260c6caf6d6b68babfafafe605e98d3b46cba0f04a374",
+      "sizeBytes": 109845,
+      "generatedAtCommit": "78553189c363bbad8c143f1edf9684cf3d30325f",
+      "madeBy": "ArchivalPackager.create after ModuleRevisionGraphTest.releaseRepairFixture completed one accepted ACP repair using its scripted receipt producer."
+    },
+    {
+      "path": "legacy-mvp/summary/SUMMARY.md",
+      "sha256": "d002baa24c561e1b17e57412d2d1ed85b65f921d4b839ed5cb8344e8f3234a9f",
+      "sizeBytes": 5300,
+      "generatedAtCommit": "78553189c363bbad8c143f1edf9684cf3d30325f",
+      "madeBy": "MvpPatchWorkflowTest scripted RepairClientAgentHarness run with legacy-openai provenance; summary checked as text."
+    },
+    {
+      "path": "legacy-mvp/summary/result.json",
+      "sha256": "b2d319e6bcfc2a56cc861e5e453e67d723ca7d411cddd7583929e2bf8699c874",
+      "sizeBytes": 931,
+      "generatedAtCommit": "78553189c363bbad8c143f1edf9684cf3d30325f",
+      "madeBy": "MvpPatchWorkflowTest scripted RepairClientAgentHarness run with legacy-openai provenance; result document retained beside SUMMARY.md."
+    },
+    {
+      "path": "legacy-openai-repair/project/BUILDING.md",
+      "sha256": "c858580caffd67566d16cb0f5c027ca20b07dbd2c4d88a211aba520c37a77839",
+      "sizeBytes": 746,
+      "generatedAtCommit": "78553189c363bbad8c143f1edf9684cf3d30325f",
+      "madeBy": "TraceGuidedRepairTest scripted RepairClientAgentHarness behavior repair with one rejected then one fully accepted attempt. The history and graph formats do not record the legacy route name; both attempt bindings have agentInvocation null."
+    },
+    {
+      "path": "legacy-openai-repair/project/Makefile",
+      "sha256": "f4781a079910dc6794e3fd1e5d2daed43b59c3e3dd8195fc07672c196203c12f",
+      "sizeBytes": 267,
+      "generatedAtCommit": "78553189c363bbad8c143f1edf9684cf3d30325f",
+      "madeBy": "TraceGuidedRepairTest scripted RepairClientAgentHarness behavior repair with one rejected then one fully accepted attempt. The history and graph formats do not record the legacy route name; both attempt bindings have agentInvocation null."
+    },
+    {
+      "path": "legacy-openai-repair/project/include/modules/reconstructed.h",
+      "sha256": "621f7609f0390ddd92002c2beefa99304b2c0269237a64286e86e08528110946",
+      "sizeBytes": 87,
+      "generatedAtCommit": "78553189c363bbad8c143f1edf9684cf3d30325f",
+      "madeBy": "TraceGuidedRepairTest scripted RepairClientAgentHarness behavior repair with one rejected then one fully accepted attempt. The history and graph formats do not record the legacy route name; both attempt bindings have agentInvocation null."
+    },
+    {
+      "path": "legacy-openai-repair/project/reports/agent-progress.json",
+      "sha256": "1243f2f13aac696eb972549cb70cd51f377f5ce7ec626719ef36c9480ef8e1a0",
+      "sizeBytes": 14559,
+      "generatedAtCommit": "78553189c363bbad8c143f1edf9684cf3d30325f",
+      "madeBy": "TraceGuidedRepairTest scripted RepairClientAgentHarness behavior repair with one rejected then one fully accepted attempt. The history and graph formats do not record the legacy route name; both attempt bindings have agentInvocation null."
+    },
+    {
+      "path": "legacy-openai-repair/project/reports/agent-progress.lock",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "sizeBytes": 0,
+      "generatedAtCommit": "78553189c363bbad8c143f1edf9684cf3d30325f",
+      "madeBy": "TraceGuidedRepairTest scripted RepairClientAgentHarness behavior repair with one rejected then one fully accepted attempt. The history and graph formats do not record the legacy route name; both attempt bindings have agentInvocation null."
+    },
+    {
+      "path": "legacy-openai-repair/project/reports/build/modules/_link.log",
+      "sha256": "b72fe2ac5a1f29534a1cda31b5fefaf7649cad97ac7b468824976b676ac9c0d3",
+      "sizeBytes": 155,
+      "generatedAtCommit": "78553189c363bbad8c143f1edf9684cf3d30325f",
+      "madeBy": "TraceGuidedRepairTest scripted RepairClientAgentHarness behavior repair with one rejected then one fully accepted attempt. The history and graph formats do not record the legacy route name; both attempt bindings have agentInvocation null."
+    },
+    {
+      "path": "legacy-openai-repair/project/reports/build/modules/entrypoint.log",
+      "sha256": "7bb3642512902264fbfaffc126047355c0352464e9780ecd6893f37c1b2b8dda",
+      "sizeBytes": 90,
+      "generatedAtCommit": "78553189c363bbad8c143f1edf9684cf3d30325f",
+      "madeBy": "TraceGuidedRepairTest scripted RepairClientAgentHarness behavior repair with one rejected then one fully accepted attempt. The history and graph formats do not record the legacy route name; both attempt bindings have agentInvocation null."
+    },
+    {
+      "path": "legacy-openai-repair/project/reports/build/modules/generated_path_7372632f6d6f64756c65732f7265636f6.log",
+      "sha256": "749bd4f5aff8a4bb918ef8a89ce48c2903ae736591c227f95f7e68c5b878750a",
+      "sizeBytes": 166,
+      "generatedAtCommit": "78553189c363bbad8c143f1edf9684cf3d30325f",
+      "madeBy": "TraceGuidedRepairTest scripted RepairClientAgentHarness behavior repair with one rejected then one fully accepted attempt. The history and graph formats do not record the legacy route name; both attempt bindings have agentInvocation null."
+    },
+    {
+      "path": "legacy-openai-repair/project/reports/build.log",
+      "sha256": "d557f2ab3dea998dbc3cb0acde2f45b84f1c3b5146c5ae2cd7e2c88dd4143d15",
+      "sizeBytes": 234,
+      "generatedAtCommit": "78553189c363bbad8c143f1edf9684cf3d30325f",
+      "madeBy": "TraceGuidedRepairTest scripted RepairClientAgentHarness behavior repair with one rejected then one fully accepted attempt. The history and graph formats do not record the legacy route name; both attempt bindings have agentInvocation null."
+    },
+    {
+      "path": "legacy-openai-repair/project/reports/build_contract.json",
+      "sha256": "15c4acba10a678b5895694d88f041ccf60838356fe45a6ba0a4b7be42b5ff2ab",
+      "sizeBytes": 2540,
+      "generatedAtCommit": "78553189c363bbad8c143f1edf9684cf3d30325f",
+      "madeBy": "TraceGuidedRepairTest scripted RepairClientAgentHarness behavior repair with one rejected then one fully accepted attempt. The history and graph formats do not record the legacy route name; both attempt bindings have agentInvocation null."
+    },
+    {
+      "path": "legacy-openai-repair/project/reports/iteration_1.compile.log",
+      "sha256": "d557f2ab3dea998dbc3cb0acde2f45b84f1c3b5146c5ae2cd7e2c88dd4143d15",
+      "sizeBytes": 234,
+      "generatedAtCommit": "78553189c363bbad8c143f1edf9684cf3d30325f",
+      "madeBy": "TraceGuidedRepairTest scripted RepairClientAgentHarness behavior repair with one rejected then one fully accepted attempt. The history and graph formats do not record the legacy route name; both attempt bindings have agentInvocation null."
+    },
+    {
+      "path": "legacy-openai-repair/project/reports/iteration_1_behavior.diff.json",
+      "sha256": "65dcdf2d6f4ebb19968a73e3c30ab57b6960e95f75986a90a24c210fc1dc7758",
+      "sizeBytes": 516,
+      "generatedAtCommit": "78553189c363bbad8c143f1edf9684cf3d30325f",
+      "madeBy": "TraceGuidedRepairTest scripted RepairClientAgentHarness behavior repair with one rejected then one fully accepted attempt. The history and graph formats do not record the legacy route name; both attempt bindings have agentInvocation null."
+    },
+    {
+      "path": "legacy-openai-repair/project/reports/iteration_2.compile.log",
+      "sha256": "d557f2ab3dea998dbc3cb0acde2f45b84f1c3b5146c5ae2cd7e2c88dd4143d15",
+      "sizeBytes": 234,
+      "generatedAtCommit": "78553189c363bbad8c143f1edf9684cf3d30325f",
+      "madeBy": "TraceGuidedRepairTest scripted RepairClientAgentHarness behavior repair with one rejected then one fully accepted attempt. The history and graph formats do not record the legacy route name; both attempt bindings have agentInvocation null."
+    },
+    {
+      "path": "legacy-openai-repair/project/reports/repair-revisions/blobs/540eb8e55f3b7bab60b4611c5324febd469bf05e99b007c323432f579fa13eb7",
+      "sha256": "540eb8e55f3b7bab60b4611c5324febd469bf05e99b007c323432f579fa13eb7",
+      "sizeBytes": 88,
+      "generatedAtCommit": "78553189c363bbad8c143f1edf9684cf3d30325f",
+      "madeBy": "TraceGuidedRepairTest scripted RepairClientAgentHarness behavior repair with one rejected then one fully accepted attempt. The history and graph formats do not record the legacy route name; both attempt bindings have agentInvocation null."
+    },
+    {
+      "path": "legacy-openai-repair/project/reports/repair-revisions/blobs/621f7609f0390ddd92002c2beefa99304b2c0269237a64286e86e08528110946",
+      "sha256": "621f7609f0390ddd92002c2beefa99304b2c0269237a64286e86e08528110946",
+      "sizeBytes": 87,
+      "generatedAtCommit": "78553189c363bbad8c143f1edf9684cf3d30325f",
+      "madeBy": "TraceGuidedRepairTest scripted RepairClientAgentHarness behavior repair with one rejected then one fully accepted attempt. The history and graph formats do not record the legacy route name; both attempt bindings have agentInvocation null."
+    },
+    {
+      "path": "legacy-openai-repair/project/reports/repair-revisions/blobs/a3cad76d451b71f48c1d73afb794faaf6e49b6dd58440ff8e9dadc029b9c9749",
+      "sha256": "a3cad76d451b71f48c1d73afb794faaf6e49b6dd58440ff8e9dadc029b9c9749",
+      "sizeBytes": 43,
+      "generatedAtCommit": "78553189c363bbad8c143f1edf9684cf3d30325f",
+      "madeBy": "TraceGuidedRepairTest scripted RepairClientAgentHarness behavior repair with one rejected then one fully accepted attempt. The history and graph formats do not record the legacy route name; both attempt bindings have agentInvocation null."
+    },
+    {
+      "path": "legacy-openai-repair/project/reports/repair-revisions/blobs/f4781a079910dc6794e3fd1e5d2daed43b59c3e3dd8195fc07672c196203c12f",
+      "sha256": "f4781a079910dc6794e3fd1e5d2daed43b59c3e3dd8195fc07672c196203c12f",
+      "sizeBytes": 267,
+      "generatedAtCommit": "78553189c363bbad8c143f1edf9684cf3d30325f",
+      "madeBy": "TraceGuidedRepairTest scripted RepairClientAgentHarness behavior repair with one rejected then one fully accepted attempt. The history and graph formats do not record the legacy route name; both attempt bindings have agentInvocation null."
+    },
+    {
+      "path": "legacy-openai-repair/project/reports/repair-revisions/blobs/f578a4b2812e9377f162886b3ddd7540a81657d9d6f89bd9da6440d6ff2a3d7b",
+      "sha256": "f578a4b2812e9377f162886b3ddd7540a81657d9d6f89bd9da6440d6ff2a3d7b",
+      "sizeBytes": 86,
+      "generatedAtCommit": "78553189c363bbad8c143f1edf9684cf3d30325f",
+      "madeBy": "TraceGuidedRepairTest scripted RepairClientAgentHarness behavior repair with one rejected then one fully accepted attempt. The history and graph formats do not record the legacy route name; both attempt bindings have agentInvocation null."
+    },
+    {
+      "path": "legacy-openai-repair/project/reports/repair-revisions/blobs/fd88074d31c0f0e48ed07cb4bf0992a4a00f2010e105beafe5d38d24ade100d4",
+      "sha256": "fd88074d31c0f0e48ed07cb4bf0992a4a00f2010e105beafe5d38d24ade100d4",
+      "sizeBytes": 93,
+      "generatedAtCommit": "78553189c363bbad8c143f1edf9684cf3d30325f",
+      "madeBy": "TraceGuidedRepairTest scripted RepairClientAgentHarness behavior repair with one rejected then one fully accepted attempt. The history and graph formats do not record the legacy route name; both attempt bindings have agentInvocation null."
+    },
+    {
+      "path": "legacy-openai-repair/project/reports/repair-revisions/graph.json",
+      "sha256": "6828abf4f6fc400784453f8aa0c660e5d206f0b57b54632f20d77cbf155dca32",
+      "sizeBytes": 9614,
+      "generatedAtCommit": "78553189c363bbad8c143f1edf9684cf3d30325f",
+      "madeBy": "TraceGuidedRepairTest scripted RepairClientAgentHarness behavior repair with one rejected then one fully accepted attempt. The history and graph formats do not record the legacy route name; both attempt bindings have agentInvocation null."
+    },
+    {
+      "path": "legacy-openai-repair/project/reports/repair-revisions/legacy-graph-3a6694e6917281b496c0a8a5b3606a7daee86d72acdb3c53adb98f4331b53bfb.json",
+      "sha256": "3a6694e6917281b496c0a8a5b3606a7daee86d72acdb3c53adb98f4331b53bfb",
+      "sizeBytes": 3381,
+      "generatedAtCommit": "78553189c363bbad8c143f1edf9684cf3d30325f",
+      "madeBy": "TraceGuidedRepairTest scripted RepairClientAgentHarness behavior repair with one rejected then one fully accepted attempt. The history and graph formats do not record the legacy route name; both attempt bindings have agentInvocation null."
+    },
+    {
+      "path": "legacy-openai-repair/project/reports/repair-revisions/recovery-binding.json",
+      "sha256": "8b011622e1089adf3142d6bf5bcf0295287b66ccfa68730d30e9f5d74b3f0154",
+      "sizeBytes": 545,
+      "generatedAtCommit": "78553189c363bbad8c143f1edf9684cf3d30325f",
+      "madeBy": "TraceGuidedRepairTest scripted RepairClientAgentHarness behavior repair with one rejected then one fully accepted attempt. The history and graph formats do not record the legacy route name; both attempt bindings have agentInvocation null."
+    },
+    {
+      "path": "legacy-openai-repair/project/reports/repair_history.json",
+      "sha256": "55929e8e1b020d91cfa5314c70cc745a5d27a11d9bee9a826849cce5c45e6042",
+      "sizeBytes": 3358,
+      "generatedAtCommit": "78553189c363bbad8c143f1edf9684cf3d30325f",
+      "madeBy": "TraceGuidedRepairTest scripted RepairClientAgentHarness behavior repair with one rejected then one fully accepted attempt. The history and graph formats do not record the legacy route name; both attempt bindings have agentInvocation null."
+    },
+    {
+      "path": "legacy-openai-repair/project/reports/run_00000001_initial.compile.log",
+      "sha256": "d557f2ab3dea998dbc3cb0acde2f45b84f1c3b5146c5ae2cd7e2c88dd4143d15",
+      "sizeBytes": 234,
+      "generatedAtCommit": "78553189c363bbad8c143f1edf9684cf3d30325f",
+      "madeBy": "TraceGuidedRepairTest scripted RepairClientAgentHarness behavior repair with one rejected then one fully accepted attempt. The history and graph formats do not record the legacy route name; both attempt bindings have agentInvocation null."
+    },
+    {
+      "path": "legacy-openai-repair/project/reports/run_00000001_initial_behavior.diff.json",
+      "sha256": "d228c185d3bb82d73020a88edd32f608b4f259ddda2cae8c6dab150154adcb72",
+      "sizeBytes": 536,
+      "generatedAtCommit": "78553189c363bbad8c143f1edf9684cf3d30325f",
+      "madeBy": "TraceGuidedRepairTest scripted RepairClientAgentHarness behavior repair with one rejected then one fully accepted attempt. The history and graph formats do not record the legacy route name; both attempt bindings have agentInvocation null."
+    },
+    {
+      "path": "legacy-openai-repair/project/reports/source_revisions.jsonl",
+      "sha256": "0eb86c05967f6ec96d687148677a0bef2139f8e186f31d473dacbc0cadeceff1",
+      "sizeBytes": 782,
+      "generatedAtCommit": "78553189c363bbad8c143f1edf9684cf3d30325f",
+      "madeBy": "TraceGuidedRepairTest scripted RepairClientAgentHarness behavior repair with one rejected then one fully accepted attempt. The history and graph formats do not record the legacy route name; both attempt bindings have agentInvocation null."
+    },
+    {
+      "path": "legacy-openai-repair/project/src/main.c",
+      "sha256": "540eb8e55f3b7bab60b4611c5324febd469bf05e99b007c323432f579fa13eb7",
+      "sizeBytes": 88,
+      "generatedAtCommit": "78553189c363bbad8c143f1edf9684cf3d30325f",
+      "madeBy": "TraceGuidedRepairTest scripted RepairClientAgentHarness behavior repair with one rejected then one fully accepted attempt. The history and graph formats do not record the legacy route name; both attempt bindings have agentInvocation null."
+    },
+    {
+      "path": "legacy-openai-repair/project/src/modules/reconstructed.c",
+      "sha256": "fd88074d31c0f0e48ed07cb4bf0992a4a00f2010e105beafe5d38d24ade100d4",
+      "sizeBytes": 93,
+      "generatedAtCommit": "78553189c363bbad8c143f1edf9684cf3d30325f",
+      "madeBy": "TraceGuidedRepairTest scripted RepairClientAgentHarness behavior repair with one rejected then one fully accepted attempt. The history and graph formats do not record the legacy route name; both attempt bindings have agentInvocation null."
+    },
+    {
+      "path": "web-agent-acp/eee2320a43e24564bef3d391e8e03aae/input.elf",
+      "sha256": "47ada31b5d3822fd200f46578a7a6795b17f54a04fa74847ceebf24396e0809f",
+      "sizeBytes": 64,
+      "generatedAtCommit": "78553189c363bbad8c143f1edf9684cf3d30325f",
+      "madeBy": "WorkflowAttemptStore wrote a completed reconstruct attempt with harnessCapabilityId agent-acp; copied from its persisted job folder."
+    },
+    {
+      "path": "web-agent-acp/eee2320a43e24564bef3d391e8e03aae/job.json",
+      "sha256": "1cac7a9a795e5b17ed81ba0059b4aed46899106510baa5f745dbd5727cee1d08",
+      "sizeBytes": 474,
+      "generatedAtCommit": "78553189c363bbad8c143f1edf9684cf3d30325f",
+      "madeBy": "WorkflowAttemptStore wrote a completed reconstruct job with harnessCapabilityId agent-acp; absolute binary_path was normalized to input.elf for this public fixture. The test restores the copy-local absolute path before opening."
+    },
+    {
+      "path": "web-agent-acp/eee2320a43e24564bef3d391e8e03aae/workflow-state.json",
+      "sha256": "b2de5e981517f4a5165c5f4fdd16e67a6cba3c6f9753b221a2ea91c8e9a97fc2",
+      "sizeBytes": 1221,
+      "generatedAtCommit": "78553189c363bbad8c143f1edf9684cf3d30325f",
+      "madeBy": "WorkflowAttemptStore wrote a completed reconstruct attempt with harnessCapabilityId agent-acp; copied from its persisted job folder."
+    },
+    {
+      "path": "web-agent-legacy-openai/651175a68a2749eaaa9320c9f02d68b5/input.elf",
+      "sha256": "47ada31b5d3822fd200f46578a7a6795b17f54a04fa74847ceebf24396e0809f",
+      "sizeBytes": 64,
+      "generatedAtCommit": "78553189c363bbad8c143f1edf9684cf3d30325f",
+      "madeBy": "WorkflowAttemptStore wrote a completed reconstruct attempt with harnessCapabilityId agent-legacy-openai; copied from its persisted job folder."
+    },
+    {
+      "path": "web-agent-legacy-openai/651175a68a2749eaaa9320c9f02d68b5/job.json",
+      "sha256": "3bade84462b1257206f9bf545b6d8caa376e84e77dc014e6d1152d2ac444af31",
+      "sizeBytes": 474,
+      "generatedAtCommit": "78553189c363bbad8c143f1edf9684cf3d30325f",
+      "madeBy": "WorkflowAttemptStore wrote a completed reconstruct job with harnessCapabilityId agent-legacy-openai; absolute binary_path was normalized to input.elf for this public fixture. The test restores the copy-local absolute path before opening."
+    },
+    {
+      "path": "web-agent-legacy-openai/651175a68a2749eaaa9320c9f02d68b5/workflow-state.json",
+      "sha256": "bdf4738b4eda1a17c56c6846146d77f4a7be420dc65d3cd55242741bab90e8c0",
+      "sizeBytes": 1231,
+      "generatedAtCommit": "78553189c363bbad8c143f1edf9684cf3d30325f",
+      "madeBy": "WorkflowAttemptStore wrote a completed reconstruct attempt with harnessCapabilityId agent-legacy-openai; copied from its persisted job folder."
+    }
+  ]
+}
