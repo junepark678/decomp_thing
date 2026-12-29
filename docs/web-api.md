@@ -486,9 +486,8 @@ Each adapter reuses the CLI implementation: `explore` is wired to the existing
 automatic explorer but production dispatch is disabled pending helper ownership
 and cancellation qualification (#71); `reconstruct`
 runs archival reconstruction with the bundled Ghidra analyzer and either the
-configured agent harness (ACP or the deprecated legacy adapter selected by
-`ACP_HARNESS`) or the explicit agent-free evidence-only profile, with no
-credential-based fallback between them; `repair` copies the selected recorded
+built-in model route or the explicit agent-free evidence-only profile; old
+records retain their opaque route identifiers when read; `repair` copies the selected recorded
 revision's retained source tree into the new attempt and runs the secure repair
 runtime there, so the selected revision's evidence is never modified.
 

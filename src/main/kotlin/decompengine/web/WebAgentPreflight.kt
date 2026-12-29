@@ -26,7 +26,7 @@ internal data class WebAgentRouteSummary(
 ) {
     companion object {
         fun from(selection: AcpHarnessSelection) = WebAgentRouteSummary(
-            selection.kind.name.lowercase(), selection.model, selection.reasoningEffort, selection.builtinLimits, selection.usageLabel,
+            "builtin", selection.model, selection.reasoningEffort, selection.builtinLimits, selection.usageLabel,
         )
     }
 

@@ -2,95 +2,27 @@
 
 LLM-assisted binary-to-C reconstruction tooling for Linux x86-64 ELF binaries.
 
-## Built-in model route (default)
+## Built-in model route
 
-The built-in OpenAI-compatible route is selected when `ACP_HARNESS` is unset. Set `BASE_URL` to an HTTPS API base,
-`MODEL` to the model identifier, and `API_KEY_FILE` to an absolute private regular file owned by the current user
-with no group or other permissions. `API_KEY` is rejected; the key is read only from `API_KEY_FILE`. Optional
-`REASONING_EFFORT` accepts `low`, `medium`, `high`, `xhigh`, or `max`.
-The route allows 10 minutes per request, 10 minutes between stream events, 20 minutes overall, and up to 128,000 output tokens,
-subject to the selected workflow's stricter limits.
+The application has one model route. Set `BASE_URL` to an HTTPS API base, `MODEL` to the model identifier, and `API_KEY_FILE` to an absolute private regular file owned by the current user with no group or other permissions. `API_KEY` is rejected. Optional `REASONING_EFFORT` accepts `low`, `medium`, `high`, `xhigh`, or `max`.
 
 ```bash
-export BASE_URL=https://example.invalid/v1
+export BASE_URL=https://api.example.invalid/v1
 export MODEL=your-model
 export API_KEY_FILE=/absolute/private/path/model-api-key
 ./gradlew installDist
-build/install/llm_bin_patch/bin/llm_bin_patch doctor --workflow all --output ./output
+build/install/llm_bin_patch/bin/llm_bin_patch doctor --output ./output
 ```
 
-Doctor reports the selected route, model, configured built-in limits, and usage-recording status without sending a model request. Set
-`API_USER_LABEL` to record one private JSONL usage row per provider attempt; `API_RUN_ID` is optional. `ACP_HARNESS=acp`
-continues to select the strict ACP v1 provisioning path described in
-[docs/acp-v1-client.md](docs/acp-v1-client.md#operator-provisioning-and-preflight); `ACP_HARNESS=legacy-openai` selects
-the deprecated compatibility route. `doctor --tools-only` remains agent-free and does not read or resolve harness
-configuration.
+Doctor reports the selected model, configured limits, and usage-recording status without sending a model request. `API_USER_LABEL` enables private JSONL usage recording; `API_RUN_ID` is optional. `doctor --tools-only` stays agent-free and does not read model settings. `--harness`, `ACP_HARNESS`, and `ACP_CONFIG_FILE` are obsolete and stop with a fixed message that does not show their values.
 
-Doctor's `--profile generated-c-make-v1|generated-c-ninja-v1` selects the compiler
-and build-tool diagnostics and works with tools-only mode. The default Make
-profile probes its configured `cc`; see
-[profile-selected diagnostics](docs/profiled-doctor-diagnostics.md) for API use
-and verification limits.
+Doctor's `--profile generated-c-make-v1|generated-c-ninja-v1` selects compiler and build-tool diagnostics. The default Make profile probes its configured `cc`; see [profile-selected diagnostics](docs/profiled-doctor-diagnostics.md) for API use and verification limits.
 
-### Docker qualification profile
+### Docker
 
-Host-native execution under a dedicated service UID is the primary supported ACP deployment. Compose exposes an
-explicit `acp-host` qualification profile for hosts that deliberately provide that same trust boundary. Copy
-`.env.example` to a private `.env`, fill in absolute paths, and run the real initialize preflight:
+Compose provides one application service and one separate runner. The application gets network access to the configured model API and reads its key from the mounted `API_KEY_FILE`. The runner has no network, receives no model credentials, mounts input and output read-only, and has only a narrow writable request volume. Both services keep read-only roots, dropped capabilities, `no-new-privileges`, and memory-only `/tmp`.
 
-```bash
-mkdir -p input output
-cp .env.example .env
-chmod 600 .env
-# Edit .env and finish config/acp-v1.example.json provisioning as documented.
-docker compose --profile acp-host build llm-bin-patch binary-runner-acp
-docker compose --profile acp-host run --rm --no-deps llm-bin-patch \
-  doctor --workflow all --output /output
-```
-
-This profile is qualified only when the container runs as the dedicated, uncompromised host service UID and can see
-that UID's live user-systemd bus, host PIDs, and cgroup-v2 hierarchy. The user bus and `/sys/fs/cgroup` are mounted
-read-only. `userns_mode: host` deliberately disables Docker UID remapping for these two non-root services so the numeric
-UID, user bus owner, and private runner volume share one honest host identity. The application has a read-only root,
-drops every capability, sets `no-new-privileges`, uses no `SYS_ADMIN`, privileged mode, or seccomp bypass, and has
-`network_mode: none`. Consequently the ACP agent must be a locally runnable, network-free native executable with an
-explicitly mounted runtime closure. Remote or provider-backed agents do not work in the production outer-agent
-namespace today. Rootless or remapped daemons may reject this host-namespace requirement. If user
-`systemd-run --scope`, cgroup inspection, nested unprivileged user namespaces, or the Docker runtime's default seccomp
-policy cannot satisfy the production boundary, `doctor` fails and that host is unqualified; do not weaken the profile
-to make it pass.
-
-The container includes JDK 21, headless Ghidra, GCC, Make, binutils, sanitizers, bubblewrap, Python, and a pinned angr
-installation. Input files are mounted read-only from `./input`; generated artifacts are written to `/output`.
-Analyzed binaries run in the separate `binary-runner`, which receives no agent or provider credentials, has no network,
-a read-only root, no Linux capabilities, read-only input/output mounts, and only a narrow writable request volume. The
-ACP profile uses its own `binary-runner-acp` and control volume built with the exact same dedicated UID/GID as the ACP
-application; the deprecated legacy profile retains the separate local-UID runner.
-
-Run the complete pinned c-vul acceptance flow deterministically and without credentials from a clean checkout:
-
-```bash
-git submodule update --init --recursive
-scripts/validate-mvp-docker.sh benchmarks/fixtures/mvp-c-vul/fake-provider.env
-```
-
-The checked fake provider is an explicit, deprecated `legacy-openai` MVP fixture, not reusable reconstruction logic,
-an ACP agent, or evidence of model quality. The script requires exact `ACP_HARNESS=legacy-openai`; the fixture is
-non-root, read-only, reachable only on an internal Compose network, accepts a bounded request body, and returns exactly
-the two fixture responses needed to exercise reconstruction and repair. The application and isolated binary-runner
-services still receive no fixture source. This acceptance fixture has not yet migrated to ACP. The same script can use
-a real OpenAI-compatible endpoint only through the explicit deprecated profile:
-
-```bash
-git submodule update --init --recursive
-cp .env.legacy-openai.example .env.legacy-openai
-# Keep this file private and edit the deprecated provider settings.
-chmod 600 .env.legacy-openai
-# Edit .env.legacy-openai, then:
-scripts/validate-mvp-docker.sh .env.legacy-openai
-```
-
-The script uses the no-network, read-only `fixture-builder` profile with a bounded temporary filesystem to compile only `01_out_of_bounds_write.c` with pinned Clang flags into an isolated `binary_01` input directory. Fixture source is mounted read-only only in that builder and is absent from both runtime services. The script then runs `llm_bin_patch patch` through Compose and checks original CWE-787 evidence, isolated execution guarantees, exact `[03] Alexandria Stone` behavior, hashes, logs, secret redaction, and stable output layout. Successful runs contain `decompile/decompiled.c`, `patched_c/patched.c`, `patched_binary/patched_binary`, `evidence/`, `logs/`, and `summary/SUMMARY.md`; failed runs keep available evidence but never publish the final binary.
+Copy `.env.example` to a private `.env`, fill in the built-in model settings and key-file path, then run `docker compose run --rm llm-bin-patch doctor --output /output`. The application service mounts the key file read-only at `/run/decomp-engine/api-key`; the private host path is never passed through as an application setting.
 
 ## Ten vulnerability cases
 
@@ -102,7 +34,7 @@ probe. Other cases use the appropriate ASan, UBSan, leak, or compiler diagnostic
 checks, with explicit safe behavior where the original execution is undefined.
 Clang and LLVM source-mapping tools are required for the supplemental checks;
 unsupported tools or isolation boundaries fail validation. Approval and
-authenticated ACP release requirements still apply.
+complete release evidence still applies.
 
 See [the ten-case qualification contracts](docs/c-vul-qualification.md) for
 expected outcomes and limitations. Authored-reference and workflow control tests
@@ -122,11 +54,10 @@ Start the local workbench and open `http://127.0.0.1:8000`:
 build/install/llm_bin_patch/bin/llm_bin_patch web
 ```
 
-On supported Linux hosts, `installDist` also builds and verifies the production ACP sandbox gate helper at
+On supported Linux hosts, `installDist` also builds and verifies the sandbox gate helper at
 `build/install/llm_bin_patch/libexec/decomp-acp-gate-helper`, with its content digest beside it. A static libc-capable
 `/usr/bin/cc` is required; use `-PacpGateHelperCompiler=/absolute/path/to/cc` only when provisioning an explicit
-alternative compiler. ACP configuration must pin the final installed helper and its final runtime manifest as
-described in [docs/acp-v1-client.md](docs/acp-v1-client.md#production-gate-helper-artifact).
+alternative compiler. Containment deployment guidance is in [docs/containment.md](docs/containment.md#production-gate-helper-artifact).
 
 The GUI provides persistent ELF uploads, recent-job navigation, metadata inspection, background automatic exploration, archival source-tree reconstruction, live status refresh, source browsing, coverage and confidence evidence, repair history, and verified archive downloads. Uploaded binaries are only executed after selecting **Start automatic exploration**, using the same mandatory sandbox as the CLI. Job data defaults to `.decomp_engine/jobs`; change it with `--data-dir`.
 

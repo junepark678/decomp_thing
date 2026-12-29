@@ -201,9 +201,9 @@ class WebAgentPreflightTest {
         val helper = Files.createFile(root.resolve("sentinel-helper"))
         helper.toFile().setExecutable(true)
         val environments = listOf(
-            // Unreadable explicitly selected ACP configuration: the path and key must not be echoed.
+            // Obsolete selector settings: neither the path nor the key may be echoed.
             mapOf("ACP_HARNESS" to "acp", "ACP_CONFIG_FILE" to sentinels[3], "API_KEY" to sentinels[0]),
-            // A valid legacy selection: support is reported without its endpoint, key or model.
+            // Legacy route settings are refused with the same fixed status.
             mapOf("ACP_HARNESS" to "legacy-openai", "BASE_URL" to "https://${sentinels[1]}/v1",
                 "API_KEY" to sentinels[0], "MODEL" to sentinels[2]),
             // An unsupported selection echoes neither the selection text nor other settings.
@@ -211,8 +211,8 @@ class WebAgentPreflightTest {
         )
         // Expected (state, reason) before any inspection, then after one failed explicit inspection.
         val expected = listOf(
-            "unavailable" to "HARNESS_CONFIGURATION_INVALID" to ("unavailable" to "HARNESS_CONFIGURATION_INVALID"),
-            ("supported" to null) to ("unavailable" to "AGENT_PREFLIGHT_FAILED"),
+            ("unsupported" to "HARNESS_UNSUPPORTED") to ("unsupported" to "HARNESS_UNSUPPORTED"),
+            ("unsupported" to "HARNESS_UNSUPPORTED") to ("unsupported" to "HARNESS_UNSUPPORTED"),
             "unsupported" to "HARNESS_UNSUPPORTED" to ("unsupported" to "HARNESS_UNSUPPORTED"),
         )
         for ((index, environment) in environments.withIndex()) {

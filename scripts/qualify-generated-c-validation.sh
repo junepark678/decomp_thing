@@ -41,8 +41,11 @@ sudo -n install --owner=root --group=root --mode=0444 \
   "$qualification_root/config/sandbox.json" /opt/decomp-generated-c-validation-ci/sandbox.json
 
 export GENERATED_C_REPAIR_CONFIG_FILE=/opt/decomp-generated-c-validation-ci/runtime.json
-export ACP_CONFIG_FILE="$qualification_root/config/acp.json"
-export ACP_HARNESS=acp
+qualification_key="$qualification_root/dummy-api-key"
+(umask 077 && printf '%s\n' 'offline qualification placeholder' > "$qualification_key")
+export BASE_URL=https://example.invalid/v1
+export MODEL=offline-qualification-model
+export API_KEY_FILE="$qualification_key"
 ./gradlew --no-daemon --console=plain generatedCRepairQualification \
   -PgeneratedCQualificationAction=qualify \
   "-PgeneratedCQualificationOutput=$qualification_root/evidence"

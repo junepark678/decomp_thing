@@ -27,21 +27,9 @@ import kotlin.test.assertTrue
 
 class SecureRepairRuntimeSurfaceTest {
     @Test
-    fun `repair configuration accepts only the exact gate-owned harness selectors`() {
+    fun `repair configuration contains no caller selected route`() {
         val history = createTempDirectory("repair-harness-selection-").resolve("history.json")
-
-        assertEquals(null, RepairRuntimeConfiguration("profile", history).harnessOverride)
-        assertEquals("builtin", RepairRuntimeConfiguration("profile", history, harnessOverride = "builtin").harnessOverride)
-        assertEquals("acp", RepairRuntimeConfiguration("profile", history, harnessOverride = "acp").harnessOverride)
-        assertEquals(
-            "legacy-openai",
-            RepairRuntimeConfiguration("profile", history, harnessOverride = "legacy-openai").harnessOverride,
-        )
-        listOf("", "direct", "ACP", " acp", "legacy_openai").forEach { invalid ->
-            assertFailsWith<IllegalArgumentException>(invalid) {
-                RepairRuntimeConfiguration("profile", history, harnessOverride = invalid)
-            }
-        }
+        assertEquals(history.toAbsolutePath().normalize(), RepairRuntimeConfiguration("profile", history).historyPath)
     }
 
     @Test

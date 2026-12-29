@@ -1,4 +1,4 @@
-name: ACP contract
+name: Containment contract
 
 on:
   push:
@@ -13,7 +13,7 @@ concurrency:
 
 jobs:
   gradle-dependency-verification:
-    name: Verify Gradle dependencies for the ACP contract
+    name: Verify Gradle dependencies for the containment contract
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -96,7 +96,7 @@ jobs:
         run: scripts/ci-prepare-acp-sandbox.sh
       - name: Prepare finite ACP quota fixture
         run: bash scripts/ci-prepare-acp-quota.sh
-      - name: Qualify every required ACP and shared-agent suite
+      - name: Qualify every required containment suite
         run: bash scripts/validate-acp-contract.sh
       - name: Release finite ACP quota fixture
         if: always()
@@ -114,7 +114,7 @@ jobs:
         if: always()
         continue-on-error: true
         with:
-          name: required-acp-host-mount-observation
+          name: required-containment-host-mount-observation
           if-no-files-found: warn
           retention-days: 14
           path: |
@@ -123,7 +123,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: acp-required-contract
+          name: containment-required-contract
           path: |
             build/reports/tests/test
             build/test-results/test
@@ -148,7 +148,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: acp-required-contract-diagnostics
+          name: containment-required-contract-diagnostics
           if-no-files-found: ignore
           retention-days: 14
-          path: build/acp-required-contract-diagnostics/
+          path: build/containment-required-contract-diagnostics/

@@ -51,7 +51,7 @@ class RepairCliPresentationTest {
                 bytes.reset()
             }
             val configurationFailure = assertFailsWith<RepairCliConfigurationException> {
-                prepareRepairCliConfiguration(Path.of("synthetic-repair-history.json"), "invalid-harness")
+                prepareRepairCliConfiguration(Path.of("synthetic-repair-history.json"))
             }
             assertIs<IllegalArgumentException>(configurationFailure.cause)
             assertEquals(2, runRepairCliAction(emptyList(), output) { throw configurationFailure })
@@ -304,7 +304,7 @@ class RepairCliPresentationTest {
 
     @Test
     fun `repair usage diagnostics admit secrets before printing complete terminal framing`() {
-        val usage = "usage: llm_bin_patch repair <original-binary> <project-dir> [--reports <directory>] [--max-iterations <count>] [--explore] [--harness builtin|acp|legacy-openai]"
+        val usage = "usage: llm_bin_patch repair <original-binary> <project-dir> [--reports <directory>] [--max-iterations <count>] [--explore]"
         val bytes = ByteArrayOutputStream()
         PrintStream(bytes, true, Charsets.UTF_8).use { output ->
             val secret = "SYNTHETIC_REPAIR_KEY"
@@ -327,7 +327,7 @@ class RepairCliPresentationTest {
             assertEquals(2, renderRepairUsageError("private\u000Cargument", listOf("privateargument"), output))
             assertEquals("[redacted]\n$usage\n", bytes.toString(Charsets.UTF_8))
             bytes.reset()
-            for (value in listOf("usage: llm_bin_patch repair", "legacy-openai]\n")) {
+            for (value in listOf("usage: llm_bin_patch repair", "--harness builtin|acp|legacy-openai")) {
                 assertEquals(2, renderRepairUsageError("boundary", listOf(value), output))
                 assertEquals("boundary\n$usage\n", bytes.toString(Charsets.UTF_8))
                 bytes.reset()

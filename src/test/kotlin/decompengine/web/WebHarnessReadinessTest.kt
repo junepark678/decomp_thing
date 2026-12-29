@@ -4,11 +4,29 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class WebHarnessReadinessTest {
+    @Test
+    fun `web startup rejects obsolete setting presence before creating job storage`() {
+        val secret = "PRIVATE_WEB_ROUTE_SETTING"
+        for ((name, value) in listOf("ACP_HARNESS" to "builtin", "ACP_HARNESS" to "", "ACP_CONFIG_FILE" to secret, "ACP_CONFIG_FILE" to "")) {
+            val root = java.nio.file.Files.createTempDirectory(java.nio.file.Path.of("build"), "web-obsolete-route-")
+            try {
+                val dataDir = root.resolve("not-created")
+                val failure = assertFailsWith<IllegalArgumentException> {
+                    UploadServer("127.0.0.1", 0, dataDir, redactionEnvironment = mapOf(name to value))
+                }
+                assertEquals(decompengine.acp.AcpHarnessFactory.OBSOLETE_ROUTE_MESSAGE, failure.message)
+                assertFalse(failure.message.orEmpty().contains(secret))
+                assertFalse(java.nio.file.Files.exists(dataDir))
+            } finally { root.toFile().deleteRecursively() }
+        }
+    }
+
     @Test
     fun `default built-in config is unavailable with a fixed reason and unknown selection is unsupported`() {
         val missing = WebHarnessReadinessProjector.probeEnvironment(emptyMap())
@@ -21,7 +39,7 @@ class WebHarnessReadinessTest {
             mapOf("BASE_URL" to "https://example.invalid/v1", "MODEL" to "fixture-model"),
         ).reasonCode)
         val unconfiguredAcp = WebHarnessReadinessProjector.probeEnvironment(mapOf("ACP_HARNESS" to "acp"))
-        assertEquals("HARNESS_NOT_CONFIGURED", unconfiguredAcp.reasonCode)
+        assertEquals("HARNESS_UNSUPPORTED", unconfiguredAcp.reasonCode)
         val unknown = WebHarnessReadinessProjector.probeEnvironment(mapOf("ACP_HARNESS" to "direct"))
         assertEquals("unsupported", unknown.state)
         assertEquals("HARNESS_UNSUPPORTED", unknown.reasonCode)
@@ -33,27 +51,27 @@ class WebHarnessReadinessTest {
         val result = WebHarnessReadinessProjector.probeEnvironment(
             mapOf("ACP_HARNESS" to "acp", "ACP_CONFIG_FILE" to "/nonexistent/$secret.json", "API_KEY" to secret),
         )
-        assertEquals("unavailable", result.state)
-        assertEquals("HARNESS_CONFIGURATION_INVALID", result.reasonCode)
+        assertEquals("unsupported", result.state)
+        assertEquals("HARNESS_UNSUPPORTED", result.reasonCode)
         assertFalse(result.toString().contains(secret))
         assertFalse(result.toString().contains("/nonexistent"))
     }
 
     @Test
     fun `a configured harness is ready only when every sandbox prerequisite is available`() {
-        val environment = mapOf(
-            "ACP_HARNESS" to "legacy-openai", "BASE_URL" to "https://example.invalid/v1",
-            "API_KEY" to "legacy-key", "MODEL" to "legacy-model",
-        )
-        val directory = java.nio.file.Files.createTempDirectory(java.nio.file.Path.of("build"), "readiness")
+        val directory = java.nio.file.Files.createTempDirectory(java.nio.file.Path.of("build").toAbsolutePath(), "readiness")
         try {
+            val keyFile = directory.resolve("key")
+            java.nio.file.Files.writeString(keyFile, "fake-key")
+            java.nio.file.Files.setPosixFilePermissions(keyFile, java.nio.file.attribute.PosixFilePermissions.fromString("rw-------"))
+            val environment = mapOf("BASE_URL" to "https://example.invalid/v1", "API_KEY_FILE" to keyFile.toString(), "MODEL" to "fixture-model")
             val bwrap = directory.resolve("bwrap")
             val timeout = directory.resolve("timeout")
             fun probe(json: Boolean, ghidra: Boolean = true) =
                 WebHarnessReadinessProjector.probeEnvironment(environment, bwrap, timeout, { json }, { ghidra })
             val missing = probe(true)
             assertEquals("SANDBOX_HELPER_MISSING", missing.reasonCode)
-            assertFalse(missing.toString().contains("legacy-key"))
+            assertFalse(missing.toString().contains("fake-key"))
             java.nio.file.Files.createFile(bwrap).toFile().setExecutable(true)
             assertEquals("SANDBOX_HELPER_MISSING", probe(true).reasonCode)
             java.nio.file.Files.createFile(timeout).toFile().setExecutable(true)
@@ -79,9 +97,9 @@ class WebHarnessReadinessTest {
     }
 
     @Test
-    fun `a legacy selection without its required settings is not reported as supported`() {
+    fun `obsolete selection is unsupported even when it names the built in route`() {
         val result = WebHarnessReadinessProjector.probeEnvironment(mapOf("ACP_HARNESS" to "legacy-openai"))
-        assertEquals("HARNESS_CONFIGURATION_INVALID", result.reasonCode)
+        assertEquals("HARNESS_UNSUPPORTED", result.reasonCode)
     }
 
     @Test

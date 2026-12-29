@@ -1,0 +1,627 @@
+# Execution containment
+
+This guide documents the host-side containment boundaries that remain in use by the built-in model route. It does not describe an external agent client or model-provider broker.
+
+## Production gate-helper artifact
+
+The static sandbox gate helper is a production native artifact, not a test fixture. `buildAcpGateHelper` invokes an
+explicit compiler executable (`/usr/bin/cc` by default, overrideable with
+`-PacpGateHelperCompiler=/absolute/path/to/cc`) using a fixed argument vector and static link. The build then checks
+that the result is a bounded little-endian ELF64 executable for the build host, contains neither `PT_INTERP` nor a
+`DT_NEEDED` entry, and exits with the fail-closed protocol status when invoked without its gate inputs.
+
+`installDist`, `distZip`, and `distTar` all include the verified files at:
+
+```text
+libexec/decomp-acp-gate-helper
+libexec/decomp-acp-gate-helper.sha256
+```
+
+The helper is installed mode `0755`; the sidecar authenticates its content bytes. Set the ACP configuration's
+`sandboxGateHelperExecutable` to the helper's final absolute installed path and copy the sidecar digest into
+`expectedSandboxGateHelperSha256`. During trusted provisioning, compute
+`expectedSandboxGateHelperManifestSha256` for that final installed inode with
+`calculateAcpRuntimeManifestSha256`; do not recompute either expected value during an agent launch. The manifest binds
+final ownership, mode, metadata, size, and (for a user-owned installation) content, so a manifest computed in the
+Gradle build directory is intentionally not presented as portable installation metadata.
+
+`./gradlew verifyAcpGateHelperDistribution` checks the local `installDist` layout. The JVM test task consumes this same
+Gradle-built helper; live ACP tests no longer compile a separate security-boundary executable ad hoc.
+
+The Docker image copies the verified distribution as root and checks mode, ownership, and the content sidecar before
+switching to the service user. Packaging does not weaken the runtime prerequisites: a container still needs supported
+user namespaces, bubblewrap, a user systemd manager and cgroup-v2 authority. If those authorities are unavailable, ACP
+preflight and launch fail closed; the image does not add `SYS_ADMIN`, privileged mode, or a fallback sandbox.
+
+## Process and wire boundary
+
+### Admission, queue bounds, and cleanup capacity
+
+Every production `AcpAgentHarness` invocation, including directly constructed harnesses, captured repairs, and
+doctor preflights, shares one application-process scheduler. Admission occurs before filesystem snapshots or agent
+launch. At most four invocations run at once, with one active invocation per primary workspace path. The scheduler
+holds at most 64 waiting invocations overall and eight per workspace. Eligible waiters run in FIFO order; a waiter
+whose workspace is already active cannot prevent another workspace from using a free global slot.
+
+Capacity is reserved before the first caller observer runs, including when a global slot is free.
+The active count includes these unused reservations until fresh cancellation/deadline observations
+commit a permit or release its capacity. A waiter that acquires the fair mutex reserves an eligible
+slot before refreshing observations; admission does not depend on finding an uncontended probe.
+A bounded ingress token covers initial mutex contenders, waiting work and active/quarantined slots:
+at most the active-plus-queued limits combined may be held. The waiting limits still charge only
+queued work, so a busy workspace with a full waiting queue cannot consume an independent free slot.
+
+Waiting consumes the original execution wall-clock budget and has a separate 30-second maximum.
+Every missed initial lock polling slice checks explicit cancellation and the request deadline before
+starting another wait. Cancellation and request expiry can leave that initial wait without acquiring
+the mutex or consuming the full queue deadline.
+
+Caller-provided cancellation/deadline observers run outside the shared scheduler lock. Initial lock
+acquisition uses fair interruptible bounded polling slices, and elapsed observer/lock time is checked
+against the original queue deadline before admission, even if capacity is available. Cancellation and
+request expiry are observed before reporting an initial capacity or quarantine refusal. Observer callbacks must still return promptly:
+the scheduler cannot preempt arbitrary caller code, and a blocked eligible FIFO head can delay later
+waiters. A blocked workspace observer does not hold the mutex needed for other eligible work, state
+inspection or permit release. Cancellation and
+thread interruption remove a queued invocation without launching a process. Queue overflow, elapsed deadlines,
+and unavailable cleanup capacity return typed invocation-bound receipts with scheduler phase/reason metadata.
+The scheduler creates no threads or secondary executor queue and does not retry work automatically. Active turns
+continue using the existing ACP cancellation, terminal teardown, and process containment boundary.
+
+The admission slot covers the full contained invocation through cleanup and final change capture. A failed process
+cleanup proof retains its slot and workspace reservation for the application process lifetime; another harness
+instance cannot turn an unresolved process into fresh capacity. Such a workspace is unavailable for further turns,
+and no new invocation is admitted when all global slots are retained. Quarantine invalidates unused
+same-workspace reservations before publication, ordered atomically against final permit grant.
+Unused reservations release their ingress and active capacity without asserting process cleanup;
+a granted permit retains both until verified cleanup. Operators must resolve the process/cgroup
+failure before restarting the application; this mechanism does not certify cleanup merely because a JVM exits.
+
+Workspace grouping uses the exact normalized primary path already present in the request. Captured repairs use a
+shared synthetic primary path and therefore conservatively share one active repair slot across projects. Separate
+JVMs have separate schedulers. This checkpoint does not provide application-wide project identity,
+cancellation of validation subprocesses, or persistent restart scheduling; those remain part of
+issue #71. Captured repair also defensively copies its caller-supplied source map before admission; admission does
+not yet reserve that input memory. Per-invocation output, terminal, memory, and workspace limits still apply independently.
+
+The web server's owned background executor separately bounds exploration and reconstruction to two active
+operations and 32 pending operations per server instance. Its FIFO queue rejects overflow immediately with HTTP
+503 and `Retry-After: 1`; it never executes rejected work on the HTTP handler. A job may have only one pending or
+active operation. Rejected jobs retain a failed status explaining that admission can be retried. Shutdown interrupts
+active workers and marks discarded pending jobs failed with an explicit never-started message. This is background
+job admission, not a bound on network connections, uploaded job storage, or cross-process resources. Injected
+executors remain caller-owned. Interrupting active workers is not proof of validation subprocess cleanup.
+
+The web CLI registers a JVM shutdown hook before starting its listener. Normal JVM shutdown (including
+SIGTERM) calls the same stop path: close the listener, interrupt owned workers, and persist discarded jobs.
+After attempting every discarded-job update, stop waits up to five seconds for owned workers to terminate.
+A timeout or cleanup error is reported with a fixed diagnostic; it never establishes subprocess cleanup.
+Shutdown and successful job-status publication share a lock: once shutdown begins, a worker that catches
+interruption and returns normally is recorded as failed with an explicit shutdown diagnostic. Previously
+published completion remains intact. This controls the web status only, not artifact acceptance or rollback.
+Injected executors are not shut down. The server tracks and discards its pending operations independently
+of executor ownership, so late or repeated callback delivery cannot start cancelled work or change a new
+owner's job status. Already-claimed work still requires its caller's cancellation/cleanup cooperation.
+SIGKILL, power loss, stalled filesystem writes, and
+durable recovery of indeterminate external work require the separate #68/#71 recovery mechanisms.
+
+### Job-store ownership and initialization
+
+The supported web-store path uses the default filesystem provider on Linux. The
+native descriptor adapter admits `amd64`, `x86_64` and `aarch64` and requires its
+Linux descriptor/rename operations to be available. Store and ancestor directories,
+stable lock files and reserved upload names are application-controlled. The local
+filesystem must support exclusive JVM file locks, directory force and the required
+atomic moves. Locking or publication failure is a refusal; there is no non-atomic
+fallback. Network filesystems, concurrent namespace replacement and arbitrary
+noncooperating writers are outside this contract. These prerequisites describe
+admission, not qualification of every filesystem or power-loss durability.
+
+| Writer or operation | Required participation |
+| --- | --- |
+| `UploadServer` and its `WebJobService` uploads, lifecycle changes and maintenance | Hold the web root owner through initialization, admitted requests and owned work. The service acquires the workflow root owner before recovery or publication and retains it until quiescence. |
+| `WorkflowAttemptStore` state, acceptance and pin mutations | Hold its exclusive root lease and lifetime transactions. A closed store cannot authorize another write. An independently opened store conflicts with an active service owner. |
+| Low-level `JobStore.createFromUpload`, `updateStatus`, `recoverInterruptedJobs`, and report-directory creation | The caller must already own the root, directly through `WorkflowAttemptStore` or through the service's tracked lifetime. Per-instance `@Synchronized` methods do not establish cross-instance or cross-process ownership. Bypassing that participation is unsupported. |
+| Workflow/report callbacks and their progress writers | Finish writes inside their owned operation lifetime. An untracked background writer or subprocess cannot inherit a right to mutate storage after the callback returns. External process recovery remains separately unqualified. |
+| `UploadStagingRecovery` | Run before request/work admission under root ownership. Reclaim only the private versioned stage namespace after complete inspection; retain unknown data and published jobs. Reads never invoke this cleanup. |
+
+A web server acquires a nonblocking exclusive `.web-owner.lock` before binding its
+listener. The workflow store also retains `.workflow-owner.lock`; the two files
+serve distinct ownership layers. Same-JVM web owners use the canonical existing
+store path to reject contenders before opening another lock channel (see the
+[JDK FileLock platform notes](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/channels/FileLock.html)).
+A missing root is keyed by resolving its nearest existing ancestor and appending
+the missing names. A stable parent alias therefore uses the same key after root
+creation. Only known absence permits walking to a parent; an indeterminate lookup
+must resolve or fail instead of selecting an unverified lexical key. Discovery
+does not create storage. A missing root initially has in-process web exclusion only;
+creating it upgrades
+to the cross-JVM lock before application work. Neither lock file is deleted or
+replaced as a stale-lock cleanup operation. A pathname, PID or leftover lock file
+alone never proves that another writer is absent. Provisioning/durability of
+symlink aliases and hostile path replacement remain outside the directory
+confirmation contract; canonical lock identity does not establish namespace fencing.
+
+Under its acquired workflow lease, shared-service initialization confirms the
+store and every canonical ancestor before upload-stage cleanup or workflow
+recovery. This covers the streamed publisher as well as the legacy upload path.
+Failure retains prior job/input bytes and any newly created empty directories,
+releases the failed admission's lease, and reports fixed
+`STORE_DURABILITY_UNAVAILABLE` without provider exceptions or paths. A later
+explicit attempt reconfirms the full chain. The streamed-upload tests require
+ownership before confirmation, no stage/body consumption on refusal, complete
+ancestor confirmation on retry and byte-identical prior evidence. Their bounded
+fixture receipt records the runtime, filesystem provider and observed filesystem
+types; source edits alone do not qualify a host or filesystem.
+
+Production server initialization uses `WorkflowAttemptStore.recoverForStartup`.
+It validates every bounded legacy/workflow record and prepares recovery replacements
+before confirming directories, reconciling private upload stages or publishing recovery
+state. Malformed startup records, incomplete reads, exhausted limits and unknown/unsafe
+staging refuse initialization; they do not authorize guessed repairs or analysis replay.
+After initialization, newly unavailable records retain isolated diagnostic rows for
+runtime inspection. Legacy active statuses are projected as interrupted using workflow
+recovery state while the original `job.json` remains unchanged. The separate explicit
+`recoverAll` operation retains its per-record inspection contract.
+
+The separate low-level `JobStore.recoverInterruptedJobs` legacy API retains its
+4,096-entry, 64 MiB aggregate metadata and 256 KiB per-record bounds. It completes
+inspection and encodes proposed replacements before changing statuses. Invalid
+records, exhausted bounds or unencodable replacement data refuse the scan without
+status writes; a later publication failure may leave already reconciled records.
+Those legacy scan semantics are not the current server startup path and do not
+supply a deadline for stalled native I/O or fencing of direct concurrent writers.
+
+Failed binding releases the acquired web owner. Failed storage initialization
+closes admission before starting the unconfigured JDK dispatcher only to release
+its bound listener; no application context is installed yet. Independent cleanup
+steps preserve the original failure and retain distinct secondary failures. Outer
+ownership is retained if service close cannot confirm completion. Failed `start`
+unwinds its lifecycle lock before dispatcher cleanup; queued requests cannot
+force cleanup to wait on that same lock. Duplicate start refusal leaves a running
+server intact. Stop-before-start and interrupted start preserve original metadata
+and refuse later admissions.
+
+Stop releases ownership only after owned workers, scheduled operations and admitted
+HTTP handlers finish. Upload publication and error handling remain inside the
+handler lifetime. A timed-out handler causes an explicit incomplete-stop result
+and retains ownership until its final exit; other incomplete cleanup requires a
+successful retry or JVM exit. Cancellation is requested once. A late old-owner
+cleanup retry must leave a replacement owner's lease and bytes intact, and old
+requests remain refused after handoff.
+
+`WebRecoveryAdmissionTest` covers queued requests, duplicate start, stop-before-start,
+initialization refusal, interrupted start, stop/admission races and listener bind
+failure. Its seven scenarios must be actual discovered JUnit methods; four formerly
+nested local functions supplied no executed coverage. `WebRequestLifetimeTest`
+retains a final admitted-handler write and exception across a failed stop, then
+checks replacement ownership, refused old writes and late cleanup retry.
+`WebShutdownTest` covers competing benign JVMs, propagated/swallowed interruption,
+the grace-period timeout and abrupt JVM death. These controls do not establish
+orphaned external-process cleanup, stalled-kernel-I/O deadlines, power loss, ACP
+session recovery or release qualification. Complete current Actions results and
+supported configuration evidence remain required.
+
+Job metadata updates write and force a temporary file in the job directory, atomically replace `job.json`,
+then force the directory. There is no non-atomic fallback. An existing reader retains its previous complete
+snapshot. Before publication, the writer enforces the same 256 KiB encoded UTF-8 JSON limit as the reader,
+including escaping overhead; oversized records fail without replacing an existing record or publishing an upload.
+Upload admission also encodes a reservation record before staging: the longest supported status, a
+40-character timestamp allowance, and a 500-character status message at worst-case JSON escaping size.
+Thus an accepted filename leaves room for later bounded status updates; existing oversized legacy
+records are not rewritten or migrated by this admission check.
+The bounded canonical encoder stops at that output limit, and a filename character cap bounds its preliminary
+string-byte accounting. It no longer builds the entire encoded JSON string before checking the limit. New records
+use canonical field ordering; existing pretty-printed records remain readable without migration.
+A failure before replacement leaves the published record intact. Temporary files are removed on
+ordinary failure. A failure after replacement, including directory-force failure, may have published the new
+record and is not proof of rollback. Tests cover held readers and interruption before publication.
+`JobMetadataPublicationTest` injects exceptions before writing, after a partial write, before/after file force,
+before/after replacement, and before/after directory force. A fresh store reads the exact prior record for
+pre-replacement failures and a complete new record for post-replacement failures; the input remains intact
+and ordinary cleanup removes the temporary file. These exception cases run cleanup and therefore do not
+substitute for process death during I/O, abandoned-file reclamation, or power-loss qualification.
+`JobMetadataCrashTest` separately halts a benign child JVM at the same eight application I/O boundaries,
+including after writing half a private record. It verifies terminal process state and absence of `finally`
+cleanup before opening a fresh store. The old or new published record remains complete and the input is
+unchanged. Pre-replacement temporary files remain private and are not promoted by interrupted-job recovery.
+These files are deliberately retained pending qualified reclamation. The test covers process death at controlled
+publication boundaries, not interruption inside a kernel syscall, whole-upload crash publication, or power loss.
+
+Uploads stage their input and metadata together in a private `.upload-` directory beneath the job store.
+Before parsing or staging, JobStore rejects input above its 32 MiB read limit and takes an owned byte-array
+copy. Metadata, declared size and persisted input all derive from that copy, so later caller mutation cannot
+change what is published. This bounds the retained input per upload, not aggregate request memory or storage.
+Before staging, the store creates missing directories, resolves the canonical store path, then opens and
+forces that directory and each canonical ancestor through the filesystem root, in leaf-to-root order.
+Every upload repeats confirmation, including when all directories already exist: a prior failed attempt
+may have created them without completing confirmation. Failure to open or force an ancestor stops the
+upload before private staging or final publication; existing jobs and newly created empty directories
+are retained. There is no fallback that silently accepts unsupported directory-force operations.
+The original configured path remains the metadata identity. Provisioning/durability of symlink aliases,
+concurrent path replacement and noncooperating filesystem writers remain outside this confirmation
+contract. Directory force calls on the tested local filesystem are not a power-loss qualification.
+`JobStoreDirectoriesCrashTest` halts a benign child JVM before the first directory force, after the
+store force, after its parent force, and after all ancestor forces. The parent observes the exact halt
+marker and terminal exit, verifies that ordinary cleanup did not run and that the newly created store
+contains no upload or private stage, then starts another JVM. That process must reconfirm the full
+existing canonical chain and publish one complete input/metadata record. These are application-boundary
+process-death tests; they do not interrupt directory creation or force inside a kernel syscall.
+The input and metadata are forced before the directory is atomically renamed to its final job ID; the store
+directory is then forced. Metadata records the final input path. Ordinary failures before publication clean
+up the staging directory; failures after rename may leave a complete published job even when the caller
+receives an error. Startup does not treat staging directory names as job IDs. Tests verify interrupted input
+writes leave no partial job and preserve prior jobs. Power-loss injection, abandoned staging/temporary-file
+reclamation, and the full supported-filesystem/ancestor-durability qualification remain open requirements.
+
+The publication outcomes below apply to the existing atomic local-store protocol. “Visible” describes
+process-observable state, not proof of power-loss durability.
+
+| Boundary | Published state and failure handling |
+| --- | --- |
+| Store/ancestor preparation, before private staging | No candidate job is published. A preparation failure retains existing jobs and any newly created empty directories; retry repeats all confirmations. |
+| Metadata before/during write, before/after file force, before replacement | The old published record remains complete. The candidate is private. Ordinary cleanup removes its temporary file; abrupt exit leaves it retained. |
+| Metadata atomic replacement attempt | An exception does not prove whether replacement occurred. Re-read the published record before deciding its state; no non-atomic fallback or rollback is claimed. |
+| Metadata after replacement, before/after directory force | The complete new record is visible. A force/confirmation error does not restore the old record or confirm durability. |
+| Upload input/metadata writes and forces, before/after private-stage force | No final candidate job is visible. Existing jobs remain intact. Ordinary cleanup removes private staging where possible; abrupt exit retains it without promotion. |
+| Upload atomic rename attempt | Any rename exception is an uncertain-publication outcome carrying the generated job ID, even if the destination is absent when checked. |
+| Upload after rename, before/after store-directory force | The complete input and matching metadata are visible together. A confirmation error returns uncertainty and does not delete the published destination. |
+| Upload after successful confirmation | Return the published job. This is one submitted upload's result, not deduplication of independently repeated submissions. |
+
+For an uncertain upload, HTTP returns 409 with `Location` and a “Check job” link; JSON also supplies
+`job_id`, `job_url` and `retry_upload:false`. Inspect that same job rather than automatically submitting
+another upload. A missing or unreadable result leaves the outcome unresolved and requires operator
+investigation; it does not establish rollback or authorize a duplicate-free retry. Explicit resubmission
+can create another job. Job publication does not establish analysis completion or an accepted source revision.
+
+The clean-commit consolidated run at `0cd6f6a` passed 100 tests with no failures/errors/skips on
+Temurin 21.0.12+8, Linux 7.1.8 and XFS. Evidence is retained at
+[the tracked manifest](evidence/web-job-recovery/20260905T142816Z-g5bs2nae/manifest.json) and matching JUnit XML reports with exact commands,
+suite results, XML digests and runtime/filesystem identity. `JobMetadataPublicationTest` covers eight
+exception boundaries; `JobMetadataCrashTest` covers eight abrupt-exit boundaries including a half-record;
+`JobUploadCrashTest` covers fourteen upload boundaries including partial input/metadata. Fresh readers
+verify complete old/new metadata, complete published inputs and matching metadata, unchanged existing
+jobs, terminal child state and absence of ordinary cleanup after abrupt exit. HTTP uncertainty tests
+verify the reconciliation response and exclude private I/O diagnostics. These prove #242's publication
+outcome and complete-record criteria at the tested application boundaries. They do not close writer
+ownership, safe reclamation, power-loss/kernel-I/O qualification or the entire recovery milestone.
+
+`GET /api/recovery` exposes a read-only schema-v1 recovery inventory for #242. It reports retained
+upload-stage and metadata-temporary counts, scanned entries, observed bytes as a decimal string,
+uninspected entries and `inventoryComplete`, with `displayOnly: true`. It returns no paths, filenames,
+file contents or I/O exception details. Inspection charges every encountered directory entry against
+a 4,096-entry budget, counts at most 128 candidates and accumulates at most 64 MiB of regular-file
+lengths. It reads attributes rather than file contents, scans one level inside private stages and job
+directories, and does not descend into job reports. Descriptor-relative inspection does not follow child
+symlinks. Unknown candidate layouts, inspection errors, unavailable secure directory streams or exceeded
+budgets make the inventory incomplete; observed counts and bytes then give lower bounds. An oversized
+file is omitted from the byte sum rather than clamped. `uninspectedEntries` counts encountered inspection
+failures/unsupported entries, not the unknown number remaining after budget exhaustion.
+
+This is an observation, not an atomic filesystem snapshot or a wall-time bound on filesystem I/O.
+The configured root follows the existing store path contract; this does not fence raw filesystem writers.
+A complete inventory says only that the scoped scan finished, not that candidates are abandoned or safe
+to delete. No files are reclaimed or promoted. Safe reclamation and aggregate storage quotas remain
+#242/#71 requirements; #69 may display this summary without interpreting it as completed cleanup.
+The web workbench now renders this summary when candidates are retained or inspection is incomplete,
+including incomplete scans with zero counted candidates. Incomplete results use an explicit lower-bound
+label and explain that additional files or bytes may remain. Complete results still state that retained
+files may belong to active work. The panel links to the JSON summary, omits private names and contents,
+and reports that no files were deleted. A complete empty scan omits the panel. Refresh performs a new
+bounded scan; the job list and recovery inventory are separate observations, not an atomic snapshot.
+The metadata and upload abrupt-exit tests also compare the inventory against the actual retained files
+after each child JVM terminates. They assert exact candidate counts and byte totals, then verify that
+interrupted-job recovery leaves the inventory and private file contents unchanged. A metadata temporary
+inside an upload stage contributes to that stage's byte total; the separate metadata-file counter covers
+temporaries within published job directories. These checks establish diagnostic coverage for those
+controlled crash layouts, without establishing abandonment or permission to reclaim them.
+
+`JobUploadCrashTest` halts a benign child JVM at fourteen controlled input/metadata write, force and
+directory-publication boundaries. Before final rename the candidate remains a private stage; afterward a
+fresh store sees a complete input and matching metadata. Existing jobs remain unchanged and recovery does
+not promote private stages. This covers application-boundary process death, not power loss, interruption
+inside kernel I/O, safe stage reclamation or uncertain-response retry deduplication.
+
+Once the final upload-directory rename is attempted, a failure is reported as
+`UploadPublicationUncertainException` with the generated job ID. This includes an exception from rename
+itself; it does not assume that an exception proves the destination is absent. The web endpoint returns
+HTTP 409 with a `Location` for inspecting that job. JSON clients receive `upload_publication_uncertain`,
+`job_id`, `job_url`, and `retry_upload: false`; the HTML response offers a Check job link. Underlying I/O
+error text is excluded. Inspect the referenced state before another upload; this is not an exactly-once
+retry protocol, and a missing record after a crash still needs recovery reconciliation.
+`UploadUncertaintyHttpTest` exercises the shared production upload handler over local HTTP with a
+directory-confirmation fault. JSON and HTML both return 409 with the same review location as the complete
+published job, no private I/O diagnostic and no `Retry-After` header. The fixture verifies each submitted
+request creates one job; it does not qualify uncertain-response retry deduplication.
+
+`web --listen-backlog` requests a TCP listen backlog of 64 by default and accepts values from 1 to 4096.
+Invalid values fail before the server binds or opens job storage. The underlying TCP implementation controls
+overflow refusal or dropping, as described by the [JDK HttpServer contract](https://docs.oracle.com/en/java/javase/21/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html).
+This setting covers connections waiting to be accepted; it does not cap already accepted connections,
+idle keep-alive connections, request duration, or stored uploads. Those bounds remain required under #71.
+
+The stop-reason mapping assertion retains a bounded header projection of the
+prelaunch observation already attached to its mapped failure. It reports only
+support status, first observed phase/kind, elapsed/remaining samples and last
+entered/returned phases. The assertion does not resample, traverse arbitrary
+causes, render phase/leaf payloads or invoke another operation. Missing, ambiguous,
+oversized or foreign records and malformed selected headers remain unavailable.
+The unused phase/leaf payload is not validated or rendered. The pure
+assertion controls cover that projection and private-text omission. Production
+budgets, native observations, launch/refusal/cleanup policy and every original
+stop-reason assertion are unchanged. A later passing mapping case cannot explain
+an earlier launch timeout or prove its cleanup; full prelaunch diagnosis remains
+open.
+
+The public `AcpAgentHarness` has no uncontained production mode. Before it starts an ACP agent it verifies an explicit
+Linux boundary made from digest-pinned, canonical, root-owned `bubblewrap`, `prlimit`, `systemd-run`, `systemctl`, and
+`bash` executables plus a digest/manifest-pinned static gate helper. Absence, replacement, an unsupported platform, a missing user systemd bus, or inability to create and
+inspect the required cgroup-v2 scope is a configuration failure. The production artifact exposes no uncontained
+harness constructor, injected boundary/launcher factory, test mode, or fake terminal-boundary entry point. The public
+harness always creates the final production boundary itself; tests exercise that same boundary.
+
+The configured agent/terminal executable and ordered argument vector are explicit and are never parsed as shell
+syntax. One separately pinned Bash invocation, already inside the transient scope, runs only the constant boundary
+script `exec 4<"$1"; shift; exec "$@"`: the private environment-bootstrap path and exact bubblewrap argv are quoted positional
+arguments, and no agent-, workflow-, or terminal-supplied byte enters shell syntax. The supervisor starts this fixed
+launcher inside the verified scope; the launcher immediately replaces itself with bubblewrap, so only ordinary stdio
+crosses the systemd boundary. Mutable
+user-installed agent executables and runtime closures require a provisioning-time recursive manifest. At launch they
+are copied through identity-bound descriptors into a private closure whose pinned outer container remains exact mode
+`0700` for descriptor-relative cleanup; only the mounted `root` subtree is recursively made non-writable, rehashed,
+pinned by an open descriptor, and mounted from that private snapshot path. Recursively root-owned,
+non-group/world-writable closures may be mounted directly from their immutable path while an open descriptor anchors
+identity revalidation. Cross-process `/proc/<pid>/fd` mount paths are not used because user-namespace access to them is
+not portable. Links, special entries, mount transitions, excessive depth/count/bytes,
+and closures containing bubblewrap, systemd scope tools, or user-namespace launchers are rejected.
+Every security executable path is canonical and every ancestor from `/` to the executable is root-owned,
+non-group/world-writable, and not writable by the current effective user. POSIX/NFS/rich ACLs and executable capability
+xattrs are rejected as authority-bearing metadata. Permitted stable LSM labels and ordinary xattrs are included in the
+pinned metadata digest rather than mistaken for write authority. This makes later path execution safe against a
+same-UID rename or restored-path ABA within the process boundary, rather than relying on a digest check around a
+mutable pathname.
+
+Every outer agent uses `bwrap --unshare-all --unshare-user --new-session --die-with-parent --clearenv
+--disable-userns --assert-userns-disabled`, all capabilities dropped, and private `/proc`, `/dev`, and `/tmp`. It sees
+no host root, home, ambient secrets, or host network namespace. `--not-a-security-boundary` is never used. Session
+`cwd` and
+additional-directory paths are private empty anchors: they exist so an agent can form callback paths, but direct
+syscalls reveal no host workspace data. The agent itself starts in private `/tmp`. Environment inheritance is
+prohibited; only explicit names and typed `PUBLIC` or `SECRET` values are installed.
+
+Each process is placed in a random collision-checked transient systemd user scope whose manager metadata and actual
+cgroup-v2 leaf files prove finite `pids.max`, `memory.max`, `memory.swap.max = 0`, `memory.oom.group = 1`, and `cpu.max`,
+plus manager `OOMPolicy=kill`, `KillMode=control-group`, a finite runtime maximum, and no delegation. `RLIMIT_NPROC` is
+only a loose host-UID backstop, never the process authority; its finite headroom is based on current same-UID Linux
+tasks (threads), not merely process leaders. The outer, clean-environment `prlimit` invocation fixes
+exact NOFILE, FSIZE, CORE, AS, and CPU limits before systemd creates the scope; the host verifies the helper's effective
+soft and hard limits from `/proc` before authorization.
+
+Launch has one post-mount authorization gate. Each launch creates an unnamed environment inode, forces and verifies
+mode `0600`, materializes one unpredictable private bootstrap name, and lets the constant Bash launcher open that name
+once as fd 4 before replacing itself with bubblewrap. Bubblewrap uses `--clearenv` and
+`--ro-bind-fd 4 /decomp-acp-internal/environment`, completes namespaces and mounts, then starts the genuinely static
+gate helper (verified ELF with neither `PT_INTERP` nor `DT_NEEDED`) at the reserved internal path. The helper begins
+with no caller environment: it accepts only bubblewrap's unavoidable single `PWD` binding when its value exactly
+matches `getcwd()` (the direct protocol probe may supply no binding), and rejects every other bootstrap variable.
+That bootstrap value is never inherited by the target. The helper normalizes signals, closes surplus descriptors,
+opens the exact native target as fd 3 and the environment bind as fd 4, and blocks in a raw one-byte read on ACP stdin.
+It accepts only `G`; EOF, a wrong byte, or malformed environment records exits without executing the target. After
+`G` it parses bounded, sorted, unique NUL
+`NAME=VALUE` records and calls `execveat(fd3, "", ..., AT_EMPTY_PATH)`, so it performs no PATH lookup or post-check
+target pathname resolution. Direct script targets are rejected; a workflow must authorize a native interpreter and
+pass the script as an explicit read-only argv/data mount.
+
+While the helper is blocked, the host proves its exact executable, fixed argv, process topology/start times and cgroup,
+the exact single `PWD=getcwd()` bootstrap environment, namespace/capability state, `read(fd0, ..., 1)`,
+target/environment descriptor identities,
+and exact limits. It strictly bounds and parses mountinfo and stats every sandbox-visible runtime, staging, helper,
+target, and environment bind below `/proc/<helper>/root`; device, inode, type, mode, mountpoint, and read-only/write mode
+must match the pinned host authority (bind mount IDs may legitimately differ). The host then descriptor-relatively
+unlinks the environment and single-file helper/target snapshots, proves link count zero, rehashes them through retained
+descriptors, repeats all binding and waiter attestations, performs the final cancellation check, reserves bounded
+launch-evidence capacity, and invokes the broker's internal write-ahead authorization/audit callback. Only then does it
+record the authorized launch and attempt exactly one `G` byte. No cancellation, policy, or audit decision follows that
+commit: an IOException
+cannot distinguish a delivered byte from a peer close, so process outcome is authoritative. Independent or nested
+launches use independent helpers and never share a global lock.
+
+Every potentially multi-entry or multi-byte pre-authorization step uses the caller's shared cancellation/wall-deadline
+checkpoint: initial boundary preparation and tool probes, policy-only runtime validation, recursive manifesting and
+snapshot copy/hardening, the same-UID task scan used only to size the `RLIMIT_NPROC` backstop, systemd attachment
+polling, environment validation/sorting/encoding, multi-mount command construction, staging-quota identity checks,
+helper/process/mount attestation, bounded `/proc` reads, exact rlimit verification, and canonical policy/evidence
+construction. Environment, argv, runtime-mount, staging-root, empty-anchor, command-rule, launch-evidence, audit, and
+canonical-metadata collections also have explicit aggregate count and byte ceilings before materialization. A checkpoint failure
+enters the same proven cleanup path; cleanup itself is intentionally non-cancellable and retains resources if absence
+cannot be proved.
+Each runtime manifest and snapshot copy refuses on any host mount event in its own window. Before a boundary's first
+authorization commit, and during trusted provisioning, a refused unit may be rebuilt from a fresh scope at most twice;
+see [host mount churn during ACP sandbox setup](acp-host-mount-churn.md).
+If cancellation wins immediately after `systemd-run` starts but before it publishes `ControlGroup`, cleanup first
+terminates the still-unreleased process and accepts success only when the exact unit is `not-found` and a bounded,
+exhaustive cgroup-v2 hierarchy walk proves that no directory bearing that random unit name remains. A discovered path
+is never used for signaling unless it came from the exact unit metadata; an oversized or deep hierarchy fails closed.
+
+Private cleanup is descriptor/name-bound and bounded across the whole tree by aggregate entry, logical-byte, and depth
+budgets; excess retains the pinned tree and surfaces a cleanup-proof failure instead of recursing or allocating without
+limit. Cleanup succeeds only after the scope/cgroup, environment, runtime snapshots, and control directory are proven
+gone. Cleanup-proof failures are fatal and sticky across repeated release/close calls, retain the unresolved
+terminal/scope record, and are never converted to an ordinary policy denial. After a harness observes an unresolved
+cleanup proof, later executions on that harness fail with the same fatal cleanup state instead of silently starting
+another session. Scope signaling and an independently retained pidfd for the exact launched supervisor process are both
+attempted, so a scope-control failure cannot skip direct owned-process termination. Ordered pre-release cleanup signals
+an attested bubblewrap process only through a `pidfd_open` handle
+after start-time, cgroup-membership, and executable identity are rechecked around the open; `pidfd_send_signal` therefore
+cannot target an unrelated process that reused the numeric PID. A kernel/libc without these pidfd primitives fails
+boundary preparation closed.
+
+The host trust boundary is the Unix account. A separate hostile process already running as the same UID can use
+`ptrace`, `/proc/<pid>/fd`, or owner-only `chmod` powers to mutate otherwise private snapshots between the last
+attestation and the one-byte commit, and Linux provides no general revocation of those same-UID powers. Production must
+run the engine under a dedicated, uncompromised service UID. The implementation detects deterministic swaps and byte
+mutation at every exposed pre-commit hook and never claims protection from an already-compromised peer process under
+that UID.
+
+The child gets dedicated pipes:
+
+- stdin and stdout carry UTF-8 newline-delimited JSON-RPC only;
+- stdout frames are strictly decoded and validated before the SDK sees them;
+- every inbound response ID must match and consume one pending outbound request ID, so unknown and duplicate responses
+  are rejected before SDK dispatch;
+- stderr is continuously drained into a separate bounded capture, available through `latestDiagnostics()`; and
+- one saturating aggregate produced-byte counter covers stdout plus stderr and kills the cgroup on overflow, while
+  individual frame and retained-stderr sizes remain independently bounded.
+
+One process serves one execution. The client runs `initialize`, validates the selected version and configured agent
+capabilities, creates a session with an absolute `cwd`, sends one text prompt, streams `session/update` events, and
+requires exactly one final prompt stop reason. Additional workspace roots require the agent's
+`sessionCapabilities.additionalDirectories` capability.
+
+Startup, individual request, prompt idle, total wall-clock, cancellation grace, transport-drain, and shutdown waits
+all have finite deadlines. Cancellation sends `session/cancel` once a session exists. Cleanup closes the protocol and
+stdin, then escalates from graceful to forced cgroup termination. Exit status, bounded stderr, aggregate produced-output
+count/limit/overflow state, containment provider,
+network isolation, cleanup-proof state, and any surviving PIDs are retained separately from protocol stdout. Successful
+sandbox evidence is published only after a verified gated launch returns; a failed launch never claims containment.
+
+Initial and final workspace digests are computed with a fixed-size streaming buffer. Traversal, hashing, and diffing
+check the execution wall deadline, and initial snapshotting also observes cancellation before any process is launched.
+When prompt cancellation has already been accepted, the final snapshot deliberately finishes under the wall deadline
+so the cancelled result still accounts for changes. Each snapshot now enforces fixed implementation caps of 8,192
+visited entries, 4,096 unique regular files, 8 MiB per file and 64 MiB total hashed bytes. Oversized snapshots fail with
+RESOURCE_EXHAUSTED and a bounded phase/limit diagnostic; no partial change set is returned. These observation limits
+do not establish aggregate staged-storage/inode quotas, descriptor-bound inventory completeness or concurrent-workflow
+resource accounting. Those broader #63/#71 requirements and stress qualification remain open.
+
+Workspace snapshots admit regular files only when their observed link count is exactly one,
+matching the filesystem broker's read/replacement policy. Other link counts fail with
+`WORKSPACE_VIOLATION` and `unsupported-link-count` before the file-budget/hash callback runs.
+This applies to both initial and final snapshots, including aliases whose names are all
+allowlisted. Existing descriptor/path revalidation, metadata comparisons and mutation authority
+checks still apply to admitted files.
+
+Event consumers are trusted in-process callbacks and must be non-blocking and return promptly. Prompt-update callbacks
+are isolated from lifecycle polling, but post-response message-completion and file-change callbacks run synchronously
+to preserve event ordering. The harness cannot safely preempt arbitrary blocking callback code, so lifecycle deadlines
+are not a bound on a callback that violates this requirement.
+
+Double forks and `setsid` remain inside the verified cgroup and cannot escape teardown. There is deliberately no
+portable fallback: production ACP execution currently requires supported Linux descriptor primitives, user namespaces,
+bubblewrap, and a working user systemd manager with authority to create the verified scopes. Remote ACP agents require
+a future separately brokered transport; permission answers cannot widen network authority.
+
+## Filesystem broker
+
+The client implements the official [ACP v1 file-system](https://agentclientprotocol.com/protocol/v1/file-system)
+`ClientSessionOperations.fsReadTextFile` and `fsWriteTextFile` callbacks. The `fs` capability is computed once when a
+session starts from that execution's immutable `AgentAccessPolicy`:
+
+- `readTextFile` is true only if at least one effective path rule grants `READ_FILE`;
+- `writeTextFile` is true only if at least one effective path rule grants `WRITE_FILE` or `CREATE_FILE`; and
+- the whole `fs` capability is null when neither operation is enabled.
+
+The broker does not treat capability advertisement as authorization. Every callback must use an absolute, already
+normalized ACP path. It is mapped to exactly one declared workspace root and then to an `AgentWorkspacePath`; the
+workflow's exact or recursive path rules must grant the requested read, or the actual create/replace operation for a
+write. Relative paths, dot/dot-dot traversal, paths outside a declared root, ambiguous equal roots, unrelated evidence
+or generated paths, and workspace-root links fail closed.
+
+Enabled filesystem sessions require the default filesystem provider on Linux `x86_64`/`amd64` or `aarch64`, a mounted
+`/proc/self/fd`, stable Unix device/inode identities, and libc `openat`, `linkat`, `renameat2`, `unlinkat`, `fchmod`,
+`fsync`, and `listxattr`. The broker pins each canonical root and every child directory as a descriptor, opens path
+components with `O_DIRECTORY | O_NOFOLLOW`, and rechecks each descriptor binding through the declared path. Every opened descendant
+must retain the root descriptor's `/proc/self/fdinfo` mount ID, so nested filesystem mounts and directory or file bind
+mounts fail closed even when they expose the same device/inode numbers. A final read target is first authorized as an
+`O_PATH | O_NOFOLLOW` descriptor and then reopened through `/proc/self/fd/<fd>`; the descriptor used for `read` is
+compared to the pinned regular-file and mount identity. Consequently a final-name swap cannot redirect the actual read
+or turn it into a blocking FIFO open, even if the original name is restored around that open. Reads also require a
+stable single-link file; a contained hard link cannot be used as an alternate name for data outside the root.
+
+Writes first create an unnamed inode with `O_TMPFILE`, force its mode to `0600`, and revalidate its descriptor identity.
+Only then does `linkat(AT_EMPTY_PATH)` materialize it under an unpredictable parent-relative transaction name. Thus an
+open, `fchmod`, or identity failure cannot strand a named temporary; failures after materialization use the same
+descriptor/name-bound cleanup as the transaction. The broker writes and `fsync`s through the descriptor. Creation uses
+`renameat2(RENAME_NOREPLACE)`, so an entry appearing at the last syscall gap is never overwritten. Replacement uses an
+atomic `RENAME_EXCHANGE`, opens both resulting names, and commits only when the displaced entry is the authorized
+identity and the installed entry is the prepared temporary with the expected metadata. A mismatch is exchanged back,
+the restored identities are verified, and the temporary is removed. Every fallible step after a create rename or
+replacement exchange is inside that rollback boundary, including descriptor opens and metadata inspection. The old
+replacement inode is moved to a random quarantine name, revalidated immediately at unlink, and only then removed;
+there is no rejection point after that irreversible unlink. Cleanup uses the same quarantine-and-revalidate operation
+instead of a check/close/path-unlink sequence. Cancellation is rechecked after the final test/race hook and immediately
+before both rename commit syscalls. A descriptor reserve is acquired before any named transaction entry exists; it is
+released before rollback or cleanup so even a real post-commit `EMFILE` cannot prevent restoration. Deterministic tests
+inject failures after each transaction step and temporary-setup step, force native `openat` failures under a low
+`RLIMIT_NOFILE`, and place target, cleanup-name, and cancellation changes at the actual syscall gaps.
+
+Plain POSIX replacements preserve the existing permission and special-mode bits and require unchanged ownership.
+Hard-linked files and files carrying any extended attribute fail closed: on Linux this includes POSIX ACL, capability,
+SELinux, and user-xattr state that an atomic temp-file replacement would otherwise discard. Creation remains `0600`.
+Timestamps are those of the newly written file rather than copied from the old inode. This intentionally narrow
+metadata contract avoids claiming preservation for ACLs or arbitrary filesystem/provider metadata.
+
+There is deliberately no Java-NIO or path-based fallback. An enabled session receives a configuration failure on
+Windows, macOS, unsupported Linux architectures, custom providers, or hosts without the descriptor/syscall primitives
+above. Individual filesystems can also reject `O_TMPFILE`, `linkat(AT_EMPTY_PATH)`, or a rename flag; that operation
+then fails without falling back to an unsafe move. This portability boundary is stricter than `SecureDirectoryStream` because Java NIO exposes neither an
+identity-bound final read reopen nor atomic no-replace/exchange installation.
+
+Reads require regular UTF-8 files and implement ACP's optional one-based `line` and maximum-line `limit`. Writes reject
+malformed Unicode, links, non-regular existing targets, and byte-limit violations. `AcpFilesystemLimits` bounds both
+directions independently. Each attempted callback produces an immutable `AcpFilesystemAuditRecord` available from
+`latestFilesystemAudit()`: sequence, session ID, ACP method, SHA-256 of the requested path, resolved root-relative
+policy path when available, outcome, and stable reason. Absolute host paths and file content are never copied into the
+audit records.
+
+The filesystem broker still authorizes each callback independently. The outer process boundary closes the former
+direct-syscall gap: workspace paths are private empty anchors rather than host binds, so the agent cannot open or race
+the host files outside the broker.
+
+## Terminal broker and staging authority
+
+`ClientCapabilities.terminal` is false unless a verified boundary and an explicit immutable
+`AcpTerminalExecutionPolicy` both exist and the request's `AgentAccessPolicy` grants `EXECUTE_COMMAND`. Advertisement
+is not authorization. Every `terminal/create` must exactly match one rule's command, ordered argv, absolute normalized
+cwd, and complete environment map. Shell expansion, PATH lookup, partial argument matches, extra variables, and
+alternate cwd values are rejected. Environment names use portable syntax, credential-like names are forbidden, and a
+terminal policy may not contain the raw bytes of any non-empty outer value explicitly marked `SECRET`. This raw-byte
+check covers command/argv, environment names and values, cwd, executable/runtime mount paths and manifests, and staging
+identifiers/paths. `PUBLIC` values are not treated as secrets based on naming heuristics.
+
+This is deliberately not a general information-flow proof. The broker cannot infer arbitrary encodings, hashes, or
+other transforms of a secret, nor can it recognize secret-derived data that a trusted workflow already placed in a
+staging root. Policy construction, transformation logic, and staged input provenance therefore remain trusted workflow
+responsibilities. The sandbox prevents ambient host/API-secret inheritance and the raw-byte check blocks literal
+secret authority, but neither mechanism claims semantic taint tracking.
+
+Command executables and runtime mounts use the authenticated closure rules above. The only writable mounts are
+explicit workflow staging roots, and authority is honestly the whole mounted root. A production writable root must be
+a fresh mode-0700 directory created by `AcpWorkflowStagingRoot.createQuotaBacked` on an otherwise empty dedicated tmpfs.
+Its exact mount identity, finite `size`, finite `nr_inodes`, ownership, mode, byte capacity, and inode capacity are
+pinned and reverified at use time. A factory-created ordinary root may be granted read-only, but there is no
+main-artifact factory or policy mode that upgrades an ordinary directory to writable terminal authority. This
+aggregate quota combines with
+cgroup pids/memory/CPU, per-file size, open-file, output-retention, produced-output, wall-time, concurrent-terminal, and
+total-create limits. It therefore bounds many-small-file, directory, sparse-file, and background-writer attacks without
+claiming that `RLIMIT_FSIZE` is an aggregate disk quota. The workflow owns eventual staging-root deletion.
+
+Terminal IDs carry a session-derived tag and random nonce. Callbacks reject cross-session, unknown, released, and
+unbound IDs. A created terminal must appear in `ToolCallContent.Terminal` for exactly one tool-call ID; rebinding,
+orphaning, or normal prompt completion with an unreleased terminal is a protocol failure. Output retains a bounded tail
+and separately counts all produced bytes. Wait, idempotent kill, and release follow ACP v1 semantics; release invalidates
+the ID. Timeout, overflow, cancellation, release, prompt failure, and teardown terminate and prove cleanup of the full
+cgroup.
+
+`latestTerminalAudit()` retains only sequence, session, method, hashes of request/terminal/tool IDs, decision reason,
+network-isolation state, retained bytes, saturated total-produced bytes, and truncation. It never retains command text,
+argv, cwd/host paths, environment values, or output. `latestSandboxEvidence()` binds every security tool's canonical
+path hash/content digest/mode/metadata digest, effective outer and terminal resource limits, runtime-closure limits, the exact manifested
+agent executable and runtime mounts, actual per-launch cgroup controller values, namespace settings, every staging
+identity/mode/quota proof, aggregate outer stdout/stderr production, and canonicalized terminal command authority.
+Each successful launch additionally binds the canonical environment content, working directory, stdin disposition,
+stderr-merge choice, staging-root and private-empty-anchor digests/counts, and both the configured source manifest and
+effective mounted closure manifest for every executable/runtime mount. A length-delimited canonical SHA-256 binds the
+complete metadata record. Evidence is absent for every launch that fails before the write-ahead authorization callback;
+after the one-byte commit attempt, delivery is inherently outcome-ambiguous and the launch is treated and evidenced as
+authorized rather than misreported as a denial.

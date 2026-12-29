@@ -95,9 +95,7 @@ class WebProductionWorkflowsTest {
         val source = root.resolve("template")
         writeSourceTree(source, "routes")
         val job = JobStore(root.resolve("jobs")).createFromUpload("routes.elf", elfFixture())
-        listOf(emptyMap<String, String>() to "builtin", mapOf("ACP_HARNESS" to "builtin") to "builtin",
-            mapOf("ACP_HARNESS" to "acp") to "acp", mapOf("ACP_HARNESS" to "legacy-openai") to "legacy-openai",
-        ).forEachIndexed { index, (environment, expected) ->
+        listOf(emptyMap<String, String>() to "builtin").forEachIndexed { index, (environment, expected) ->
             val engines = FakeEngines()
             val adapter = productionDurableWebWorkflows(environment, emptyList(), engines, FAST)
                 .single { it.workflow == WorkflowKind.REPAIR }
@@ -470,7 +468,7 @@ class WebProductionWorkflowsTest {
         // The execution-capable check is the explicit path; its result makes helpers available.
         val checked = WebHarnessReadinessProjector.probeEnvironment(mapOf("ACP_HARNESS" to "legacy-openai",
             "BASE_URL" to "https://example.invalid/v1", "API_KEY" to "legacy-key", "MODEL" to "legacy-model"), bwrap, timeout, { true }, { true })
-        assertTrue(assertNotNull(checked.prerequisites).sandbox.available)
+        assertEquals("HARNESS_UNSUPPORTED", checked.reasonCode)
     }
 
     @Test
@@ -809,24 +807,6 @@ class WebProductionWorkflowsTest {
             }
         }
         assertEquals(1, executions)
-    }
-
-    @Test
-    fun `a failed agent inspection blocks agent options even when sandbox helpers are missing`() = withRoot { root ->
-        val environment = mapOf("ACP_HARNESS" to "legacy-openai", "BASE_URL" to "https://example.invalid/v1",
-            "API_KEY" to "legacy-key", "MODEL" to "legacy-model")
-        // No helper files exist: the aggregate harness state is already SANDBOX_HELPER_MISSING.
-        val passive = WebHarnessReadinessProjector.passiveReadiness(environment, root.resolve("bwrap"), root.resolve("timeout"), { true })
-        assertEquals("SANDBOX_HELPER_MISSING", passive.reasonCode); assertTrue(passive.prerequisites!!.agent.available)
-        val failed = passive.withAgentInspection(WebAgentPreflightSnapshot("failed", "inspection_1", WebAgentPreflight.REASON_FAILED,
-            passive.configurationIdentity))
-        assertEquals(WebAgentPreflight.REASON_FAILED, failed.prerequisites!!.agent.reasonCode)
-        val reported = webWorkflowCapabilities(adapters(FakeEngines()), failed).associateBy { it.getValue("id").jsonPrimitive.content }
-        assertEquals("unavailable", reported.getValue("workflow-reconstruct-agent").getValue("state").jsonPrimitive.content)
-        assertEquals(WebAgentPreflight.REASON_FAILED, reported.getValue("workflow-reconstruct-agent").getValue("reasonCode").jsonPrimitive.content)
-        // An inspection of a different configuration says nothing about the current agent.
-        val foreign = passive.withAgentInspection(WebAgentPreflightSnapshot("failed", "inspection_2", WebAgentPreflight.REASON_FAILED, "other_configuration"))
-        assertTrue(foreign.prerequisites!!.agent.available)
     }
 
     @Test

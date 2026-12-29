@@ -56,18 +56,8 @@ public final class SecureRepairRuntime {
             resolved.indexProfile()
         );
 
-        Map<String, String> hostEnvironment = Map.copyOf(System.getenv());
-        String harnessOverride = configuration.getHarnessOverride();
-        Map<String, String> effectiveEnvironment = hostEnvironment;
-        if (harnessOverride != null) {
-            LinkedHashMap<String, String> overridden = new LinkedHashMap<>(hostEnvironment);
-            overridden.put("ACP_HARNESS", harnessOverride);
-            effectiveEnvironment = Map.copyOf(overridden);
-        }
-        // This is the sole repair harness selection. The caller supplies at most an exact string;
-        // it never receives or injects a transport, filesystem authority, or constructed harness.
         AcpHarnessSelection harnessSelection = AcpHarnessFactory.INSTANCE.fromEnvironment(
-            effectiveEnvironment
+            Map.copyOf(System.getenv())
         );
         BuiltinUsageContext usageContext = configuration.getUsageWorkflow() == null
             ? null

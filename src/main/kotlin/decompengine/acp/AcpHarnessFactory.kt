@@ -14,8 +14,6 @@ import decompengine.builtin.provider.OpenAiCompatibleConfiguration
 import decompengine.builtin.provider.OpenAiCompatibleModelProvider
 import decompengine.builtin.provider.ModelCallLimits
 import decompengine.builtin.provider.ModelProvider
-import decompengine.repair.HttpOpenAiCompatibleRepairClient
-import decompengine.repair.RepairClientAgentHarness
 import java.net.URI
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
@@ -25,8 +23,6 @@ import java.security.MessageDigest
 import java.time.Duration
 import java.util.Collections
 import java.util.UUID
-
-enum class AcpHarnessKind { BUILTIN, ACP, LEGACY_OPENAI }
 
 /** Stable, non-secret identity for the selected agent-execution boundary. */
 data class AcpHarnessProvenance(
@@ -115,7 +111,6 @@ data class AcpHarnessProvenance(
  * not accidentally share sticky cleanup state between unrelated workflows.
  */
 class AcpHarnessSelection internal constructor(
-    val kind: AcpHarnessKind,
     val configuration: AcpProcessConfiguration?,
     val provenance: AcpHarnessProvenance,
     private val configurationValidation: () -> Unit = {},
@@ -161,34 +156,22 @@ internal class BuiltinHarnessConfiguration(
 /**
  * Application-owned harness resolver.
  *
- * The built-in OpenAI-compatible model route is the default. ACP retains its bounded, strict JSON
- * provisioning through `ACP_CONFIG_FILE`; the legacy HTTP adapter remains an explicit compatibility
- * selection.
+ * Resolves the sole supported model route and rejects obsolete route selectors before reading
+ * credentials or constructing any execution boundary.
  */
 object AcpHarnessFactory {
     fun fromEnvironment(environment: Map<String, String> = System.getenv()): AcpHarnessSelection {
-        val selected = environment[ACP_HARNESS_ENVIRONMENT] ?: BUILTIN_HARNESS_NAME
-        require(selected.isNotBlank()) { "$ACP_HARNESS_ENVIRONMENT must not be blank" }
+        rejectObsoleteSettings(environment)
+        return builtinSelection(environment)
+    }
 
-        return when (selected) {
-            BUILTIN_HARNESS_NAME -> builtinSelection(environment)
-            ACP_HARNESS_NAME -> acpSelection(environment)
-            LEGACY_OPENAI_HARNESS_NAME -> legacySelection(environment)
-            else -> throw IllegalArgumentException(
-                "unknown $ACP_HARNESS_ENVIRONMENT value " +
-                    "(expected exactly $BUILTIN_HARNESS_NAME, $ACP_HARNESS_NAME or $LEGACY_OPENAI_HARNESS_NAME; " +
-                    "direct is no longer supported)",
-            )
+    fun rejectObsoleteSettings(environment: Map<String, String>) {
+        if (environment.containsKey(ACP_HARNESS_ENVIRONMENT) || environment.containsKey(ACP_CONFIG_FILE_ENVIRONMENT)) {
+            throw IllegalArgumentException(OBSOLETE_ROUTE_MESSAGE)
         }
     }
 
-    fun requireAcp(environment: Map<String, String> = System.getenv()): AcpProcessConfiguration {
-        val selection = fromEnvironment(environment)
-        require(selection.kind == AcpHarnessKind.ACP && selection.configuration != null) {
-            "ACP harness required; remove $ACP_HARNESS_ENVIRONMENT or set it to $ACP_HARNESS_NAME"
-        }
-        return selection.configuration
-    }
+    const val OBSOLETE_ROUTE_MESSAGE = "The acp and legacy-openai routes were removed. Remove --harness, ACP_HARNESS and ACP_CONFIG_FILE, and set BASE_URL, API_KEY_FILE and MODEL (optional: REASONING_EFFORT)."
 
     private fun builtinSelection(environment: Map<String, String>): AcpHarnessSelection {
         require(!environment.containsKey("API_KEY")) {
@@ -252,7 +235,6 @@ object AcpHarnessFactory {
             context,
         )
         return AcpHarnessSelection(
-            kind = AcpHarnessKind.BUILTIN,
             configuration = null,
             provenance = provenance,
             builtinConfiguration = configuration,
@@ -300,53 +282,6 @@ object AcpHarnessFactory {
         )
     }
 
-    private fun acpSelection(environment: Map<String, String>): AcpHarnessSelection {
-        val obsolete = OBSOLETE_ACP_ENVIRONMENT.firstOrNull(environment::containsKey)
-        require(obsolete == null) {
-            "$obsolete is obsolete; provision ACP through the bounded $ACP_CONFIG_FILE_ENVIRONMENT document"
-        }
-        val configuredPath = environment[ACP_CONFIG_FILE_ENVIRONMENT]
-            ?: throw IllegalArgumentException(
-                "$ACP_CONFIG_FILE_ENVIRONMENT is required when ACP is selected",
-            )
-        require(configuredPath.isNotBlank()) { "$ACP_CONFIG_FILE_ENVIRONMENT must not be blank" }
-        val provisioned = AcpHarnessProvisioning.load(configuredPath, environment)
-        val configuration = provisioned.configuration
-        val provenance = AcpHarnessProvenance(
-            harness = ACP_HARNESS_NAME,
-            implementationId = configuration.implementationId,
-            agentExecutionContractVersion = AGENT_EXECUTION_CONTRACT_VERSION,
-            acpProtocolVersion = ACP_STABLE_PROTOCOL_VERSION,
-            acpSdkVersion = ACP_KOTLIN_SDK_VERSION,
-            configurationSha256 = provisioned.canonicalSha256,
-            deprecated = false,
-        )
-        return AcpHarnessSelection(AcpHarnessKind.ACP, configuration, provenance) {
-            _ -> AcpAgentHarness(configuration).bindFactoryProvenance(provenance)
-        }
-    }
-
-    private fun legacySelection(environment: Map<String, String>): AcpHarnessSelection {
-        val selectedEnvironment = LinkedHashMap<String, String>()
-        LEGACY_OPENAI_ENVIRONMENT.forEach { name ->
-            environment[name]?.let { selectedEnvironment[name] = it }
-        }
-        val frozenEnvironment = Collections.unmodifiableMap(selectedEnvironment)
-        val provenance = AcpHarnessProvenance(
-            harness = LEGACY_OPENAI_HARNESS_NAME,
-            implementationId = "legacy-openai-compatible",
-            agentExecutionContractVersion = AGENT_EXECUTION_CONTRACT_VERSION,
-            acpProtocolVersion = null,
-            acpSdkVersion = null,
-            configurationSha256 = null,
-            deprecated = true,
-        )
-        return AcpHarnessSelection(AcpHarnessKind.LEGACY_OPENAI, null, provenance,
-            configurationValidation = { HttpOpenAiCompatibleRepairClient.validateEnvironment(frozenEnvironment) },
-        ) {
-            _ -> RepairClientAgentHarness(HttpOpenAiCompatibleRepairClient.fromEnvironment(frozenEnvironment))
-        }
-    }
 }
 
 private const val ACP_HARNESS_ENVIRONMENT = "ACP_HARNESS"
@@ -359,13 +294,6 @@ private const val MODEL_PROVIDER_CONTRACT_VERSION = 1
 private const val MAXIMUM_API_KEY_FILE_BYTES = 8 * 1024
 private val BUILTIN_MODEL_ID = Regex("[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}")
 private val REASONING_EFFORTS = setOf("low", "medium", "high", "xhigh", "max")
-private val LEGACY_OPENAI_ENVIRONMENT = listOf("BASE_URL", "API_KEY", "MODEL", "REASONING_EFFORT")
-private val OBSOLETE_ACP_ENVIRONMENT = listOf(
-    "ACP_AGENT_EXECUTABLE",
-    "ACP_AGENT_ARGS",
-    "ACP_PERMISSION_MODE",
-    "ACP_TIMEOUT_SECONDS",
-)
 
 private fun requiredSetting(environment: Map<String, String>, name: String): String =
     environment[name]?.takeIf(String::isNotBlank)

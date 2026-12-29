@@ -90,7 +90,7 @@ internal interface WebWorkflowEngines {
                 owner: RepairPublicationOwner?): WebRepairResult {
                 val configuration = RepairRuntimeConfiguration(
                     repairIndexProfile.profileId(), reportsDirectory.resolve("repair_history.json"),
-                    harnessOverride = harness, usageWorkflow = "web",
+                    usageWorkflow = "web",
                     usageProtectedRoots = listOf(project, reportsDirectory),
                 )
                 return SecureRepairRuntime.open(configuration).use { runtime ->

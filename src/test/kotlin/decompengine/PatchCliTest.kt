@@ -299,47 +299,10 @@ class PatchCliTest {
     @Test
     fun `the default built-in route refuses API KEY and requires API KEY FILE`() {
         val failure = assertFailsWith<IllegalArgumentException> {
-            selectPatchStrategy(null, legacyEnvironment())
+            selectPatchStrategy(legacyEnvironment())
         }
 
         assertTrue(failure.message.orEmpty().contains("API_KEY_FILE"))
-    }
-
-    @Test
-    fun `legacy OpenAI patch workflow requires exact opt-in and reports stable provenance`() {
-        val environment = object : AbstractMap<String, String>() {
-            override val entries: Set<Map.Entry<String, String>>
-                get() = error("patch harness override must not enumerate the ambient environment")
-
-            override fun get(key: String): String? = legacyEnvironment()[key]
-        }
-
-        val strategy = selectPatchStrategy("legacy-openai", environment)
-
-        assertIs<RepairClientAgentHarness>(strategy.harness)
-        assertEquals(
-            "agent-harness-v1:legacy-openai:contract-1:acp-none:sdk-none:" +
-                "implementation-legacy-openai-compatible:configuration-none:deprecated",
-            strategy.harnessProvenance,
-        )
-    }
-
-    @Test
-    fun `patch workflow passes harness names to the strict factory unchanged`() {
-        listOf("direct", "ACP", " acp", "legacy-openai ", "").forEach { selected ->
-            assertFailsWith<IllegalArgumentException>(selected) {
-                selectPatchStrategy(selected, legacyEnvironment())
-            }
-        }
-    }
-
-    @Test
-    fun `explicit ACP patch selection still requires structured provisioning`() {
-        val failure = assertFailsWith<IllegalArgumentException> {
-            selectPatchStrategy("acp", legacyEnvironment())
-        }
-
-        assertTrue(failure.message.orEmpty().contains("ACP_CONFIG_FILE is required"))
     }
 
     private fun legacyEnvironment(): Map<String, String> = mapOf(

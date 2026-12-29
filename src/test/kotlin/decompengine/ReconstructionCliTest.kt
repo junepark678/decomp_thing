@@ -221,7 +221,6 @@ class ReconstructionCliTest {
             val strategy = selectReconstructionStrategy(
                 evidenceOnly = true,
                 maximumContext = 120_000,
-                harnessOverride = null,
                 environment = inaccessibleEnvironment,
                 profile = base,
             )
@@ -236,69 +235,16 @@ class ReconstructionCliTest {
     }
 
     @Test
-    fun `evidence-only reconstruction rejects an explicit harness`() {
-        val failure = assertFailsWith<IllegalArgumentException> {
-            selectReconstructionStrategy(
-                evidenceOnly = true,
-                maximumContext = 120_000,
-                harnessOverride = "acp",
-                environment = emptyMap(),
-            )
-        }
-
-        assertEquals("--harness cannot be used with --evidence-only", failure.message)
-    }
-
-    @Test
     fun `the default built-in route refuses API KEY and requires API KEY FILE`() {
         val failure = assertFailsWith<IllegalArgumentException> {
             selectReconstructionStrategy(
                 evidenceOnly = false,
                 maximumContext = 120_000,
-                harnessOverride = null,
                 environment = legacyEnvironment(),
             )
         }
 
         assertTrue(failure.message.orEmpty().contains("API_KEY_FILE"))
-    }
-
-    @Test
-    fun `legacy OpenAI reconstruction requires exact opt-in and reports stable provenance`() {
-        val environment = object : AbstractMap<String, String>() {
-            override val entries: Set<Map.Entry<String, String>>
-                get() = error("CLI harness override must not enumerate the ambient environment")
-
-            override fun get(key: String): String? = legacyEnvironment()[key]
-        }
-        val strategy = selectReconstructionStrategy(
-            evidenceOnly = false,
-            maximumContext = 4_096,
-            harnessOverride = "legacy-openai",
-            environment = environment,
-        )
-
-        assertIs<BoundedLlmModuleReconstructor>(strategy.reconstructor)
-        assertTrue(!strategy.reconstructor.cacheIdentity().contains("factory-unbound"))
-        assertEquals(
-            "agent-harness-v1:legacy-openai:contract-1:acp-none:sdk-none:" +
-                "implementation-legacy-openai-compatible:configuration-none:deprecated",
-            strategy.harnessProvenance,
-        )
-    }
-
-    @Test
-    fun `reconstruction passes harness names to the strict factory unchanged`() {
-        listOf("direct", "ACP", " acp", "legacy-openai ", "").forEach { selected ->
-            assertFailsWith<IllegalArgumentException>(selected) {
-                selectReconstructionStrategy(
-                    evidenceOnly = false,
-                    maximumContext = 120_000,
-                    harnessOverride = selected,
-                    environment = legacyEnvironment(),
-                )
-            }
-        }
     }
 
     private fun legacyEnvironment(): Map<String, String> = mapOf(

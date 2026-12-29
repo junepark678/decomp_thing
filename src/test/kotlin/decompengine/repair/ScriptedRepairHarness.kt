@@ -1,5 +1,7 @@
 package decompengine.repair
 
+import decompengine.agent.AgentExecutionLimits
+import decompengine.agent.AgentCancellation
 import decompengine.agent.AgentExecutionEvent
 import decompengine.agent.AgentExecutionException
 import decompengine.agent.AgentExecutionRequest
@@ -24,6 +26,24 @@ import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
+
+interface RepairClient {
+    fun requestRepair(request: RepairRequest): RepairResponse = requestRepair(
+        request, RepairClientInvocation(RepairResourceBudget(), AgentExecutionLimits(), AgentCancellation.NONE),
+    )
+    fun requestRepair(request: RepairRequest, invocation: RepairClientInvocation): RepairResponse
+    fun modelIdentifier(): String? = null
+}
+
+data class RepairClientInvocation(
+    val budget: RepairResourceBudget,
+    val limits: AgentExecutionLimits,
+    val cancellation: AgentCancellation,
+)
+
+const val FAILURE_KIND_CONTEXT_ID = "decompengine.failure-kind"
+
+
 
 /**
  * Compatibility bridge for the original one-shot HTTP client.

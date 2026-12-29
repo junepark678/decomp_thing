@@ -125,7 +125,6 @@ object GeneratedCRepairQualificationCli {
         }
         write("runtime.json", runtime)
         write("sandbox.json", document)
-        write("acp.json", document)
         println("Operator data written to $output; install runtime.json and sandbox.json under $runtimeRoot before qualification")
     }
 
@@ -147,7 +146,7 @@ object GeneratedCRepairQualificationCli {
             ProcessInput("nonzero", listOf("one", "two"), byteArrayOf(0, 10, 65, -1)))
         val budget = RepairResourceBudget(maximumStagingBytes = 64L * 1024 * 1024,
             maximumStagingDirectories = 4096, maximumBehaviorExecutionMillis = 10_000)
-        val configuration = RepairRuntimeConfiguration("generated-c-make-v1", reports.resolve("repair_history.json"), budget, "acp")
+        val configuration = RepairRuntimeConfiguration("generated-c-make-v1", reports.resolve("repair_history.json"), budget)
         val outcome = SecureRepairRuntime.open(configuration).use { session ->
             session.runRepair(project, runtimeRoot.resolve("reference"), inputs, reports, 1)
         }

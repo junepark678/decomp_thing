@@ -347,7 +347,7 @@ def main(argv=None):
         atomic_json(report_path, report)
         child_env = dict(os.environ, API_RUN_ID=attempt["runId"], XDG_STATE_HOME=str(state_home))
         cmd = [str(cli), "patch", str(copy), "--output", str(case_folder(output, number, repeat, attempt)), "--yes",
-               "--case", number, "--harness", "builtin"]
+               "--case", number]
         started = time.monotonic(); process = None
         try:
             # The application inherits the lock. If this runner is killed, no other one can start until the application ends.

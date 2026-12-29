@@ -70,8 +70,7 @@ event evidence and qualification for intentionally high exit codes remain incomp
 ## Explicit production provisioning
 
 `GENERATED_C_REPAIR_CONFIG_FILE` names a bounded root-owned configuration file. The file and its
-ancestors must be canonical, without links or group/world write access. It is independent of
-`ACP_CONFIG_FILE` and `DECOMP_TEST_*`. The provider does not discover compiler tools, download a
+ancestors must be canonical, without links or group/world write access. It is independent of `DECOMP_TEST_*`. The qualification process selects the built-in route with a dummy local key file; no model request is made. The provider does not discover compiler tools, download a
 runtime, resolve agent secrets or accept an implementation/command/assurance switch.
 
 Schema version 1 has these exact fields:

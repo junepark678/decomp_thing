@@ -37,6 +37,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertContentEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertNotEquals
@@ -73,30 +74,12 @@ class SourceTreeJobReconstructorTest {
     }
 
     @Test
-    fun `legacy OpenAI web reconstruction requires explicit harness opt-in and records deprecation`() {
-        val strategy = selectWebReconstructionStrategy(legacyEnvironment())
-
-        assertEquals(WebReconstructionMode.AGENT, strategy.mode)
-        assertIs<BoundedLlmModuleReconstructor>(strategy.reconstructor)
-        assertEquals(ReconstructionProfiles.default.sha256, strategy.profile.sha256)
-        assertTrue(!strategy.reconstructor.cacheIdentity().contains("factory-unbound"))
-        val provenance = requireNotNull(strategy.harnessProvenance)
-        assertEquals("legacy-openai", provenance.harness)
-        assertTrue(provenance.deprecated)
-        assertEquals(
-            "agent-harness-v1:legacy-openai:contract-1:acp-none:sdk-none:" +
-                "implementation-legacy-openai-compatible:configuration-none:deprecated",
-            provenance.stableDescriptor,
-        )
-
-        val report = Json.parseToJsonElement(renderWebReconstructionHarnessSelection(strategy)).jsonObject
-        assertEquals(1, report.getValue("schemaVersion").jsonPrimitive.int)
-        assertEquals("agent", report.getValue("mode").jsonPrimitive.content)
-        val selection = report.getValue("selection").jsonObject
-        assertEquals(provenance.stableDescriptor, selection.getValue("stableDescriptor").jsonPrimitive.content)
-        assertEquals("legacy-openai", selection.getValue("harness").jsonPrimitive.content)
-        assertTrue(selection.getValue("deprecated").jsonPrimitive.boolean)
-        assertTrue("legacy-key" !in report.toString())
+    fun `obsolete web route selection is rejected with the fixed message`() {
+        val failure = assertFailsWith<IllegalArgumentException> {
+            selectWebReconstructionStrategy(legacyEnvironment())
+        }
+        assertEquals(decompengine.acp.AcpHarnessFactory.OBSOLETE_ROUTE_MESSAGE, failure.message)
+        assertFalse(failure.message.orEmpty().contains("legacy-key"))
     }
 
     @Test
@@ -243,14 +226,19 @@ class SourceTreeJobReconstructorTest {
     }
 
     @Test
-    fun `web job persists stable harness selection before bundled analysis`() {
-        val root = createTempDirectory("web-reconstruction-selection-")
-        val store = JobStore(root)
+    fun `web job persists built in harness selection before bundled analysis`() {
+        val root = Files.createTempDirectory(Path.of("build").toAbsolutePath(), "web-reconstruction-selection-")
+        val store = JobStore(root.resolve("jobs"))
         val job = store.createFromUpload("fixture.elf", elfFixture())
         val reports = store.reportsDirectory(job.id)
+        val keyFile = root.resolve("model-key")
+        keyFile.writeText("fake-key")
+        Files.setPosixFilePermissions(keyFile, java.nio.file.attribute.PosixFilePermissions.fromString("rw-------"))
+        val environment = mapOf("BASE_URL" to "https://example.invalid/v1", "MODEL" to "fixture-model",
+            "API_KEY_FILE" to keyFile.toString())
 
         val failure = assertFailsWith<IllegalStateException> {
-            SourceTreeJobReconstructor(legacyEnvironment(), decompengine.project.ProgramModelAnalyzer { _, _ ->
+            SourceTreeJobReconstructor(environment, ProgramModelAnalyzer { _, _ ->
                 error("expected analysis failure")
             }).reconstruct(job, reports)
         }
@@ -260,10 +248,10 @@ class SourceTreeJobReconstructorTest {
         assertTrue(artifact.exists())
         val report = Json.parseToJsonElement(artifact.readText()).jsonObject
         assertEquals("agent", report.getValue("mode").jsonPrimitive.content)
-        assertEquals(
-            "legacy-openai",
-            report.getValue("selection").jsonObject.getValue("harness").jsonPrimitive.content,
-        )
+        val selection = report.getValue("selection").jsonObject
+        assertEquals("builtin", selection.getValue("harness").jsonPrimitive.content)
+        assertEquals(false, selection.getValue("deprecated").jsonPrimitive.boolean)
+        assertFalse("fake-key" in artifact.readText())
     }
 
     private fun legacyEnvironment(): Map<String, String> = mapOf(

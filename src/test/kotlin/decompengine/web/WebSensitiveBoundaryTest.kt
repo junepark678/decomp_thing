@@ -313,7 +313,7 @@ class WebSensitiveBoundaryTest {
         } finally { server.stop(); root.toFile().deleteRecursively() }
     }
 
-    @Test fun `legacy operator inspection refusals and cancellations are audited with their public reason`() {
+    @Test fun `removed operator inspection routes do not create audit entries`() {
         val root = Files.createTempDirectory(Files.createDirectories(Path.of("build/test-tmp/web-sensitive").toAbsolutePath()), "operator-")
         val server = UploadServer("127.0.0.1", 0, root, JobAnalyzer { _, _ -> error("unexpected") },
             JobReconstructor { _, _ -> error("unexpected") })
@@ -326,13 +326,9 @@ class WebSensitiveBoundaryTest {
                     .header("Content-Type", "application/json").header("Accept", "application/json")
                     .apply { headers.forEach { (k, v) -> header(k, v) } }
                     .POST(HttpRequest.BodyPublishers.ofString("{}")).build(), HttpResponse.BodyHandlers.ofString())
-                assertEquals(400, response.statusCode(), path)
+                assertEquals(404, response.statusCode(), path)
             }
-            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-            fun operator() = server.audit.read().entries.filter { it.action.wireName.startsWith("operator.") }
-            while (operator().size < 2 && System.nanoTime() < deadline) Thread.sleep(10)
-            assertEquals(setOf("operator.auth-inspection", "operator.auth-inspection-cancel"), operator().map { it.action.wireName }.toSet())
-            assertTrue(operator().all { it.outcome == WebAuditOutcome.REJECTED && it.reasonCode == "OPERATOR_INSPECTION_REJECTED" })
+            assertTrue(server.audit.read().entries.none { it.action.wireName.startsWith("operator.auth-inspection") })
         } finally { server.stop(); root.toFile().deleteRecursively() }
     }
 

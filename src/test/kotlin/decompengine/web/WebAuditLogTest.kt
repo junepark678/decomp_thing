@@ -383,8 +383,6 @@ class WebAuditLogTest {
         assertEquals(WebAuditAction.SESSION_START, WebAuditRecorder.legacyAction("POST", listOf("api", "v1", "session"))?.first)
         assertEquals(WebAuditAction.SESSION_END, WebAuditRecorder.legacyAction("DELETE", listOf("api", "v1", "session"))?.first)
         assertNull(WebAuditRecorder.legacyAction("GET", listOf("api", "v1", "session")))
-        assertEquals(WebAuditAction.OPERATOR_INSPECTION_CANCEL,
-            WebAuditRecorder.legacyAction("POST", listOf("api", "operator", "auth-methods", "cancel"))?.first)
     }
 
     @Test fun `revision targets are additive and entries written without them still parse`() {
