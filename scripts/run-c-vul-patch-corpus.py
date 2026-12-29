@@ -10,6 +10,7 @@ import re
 import signal
 import subprocess
 import time
+import uuid
 
 ROOT = Path(__file__).resolve().parent.parent
 CASES = {
@@ -19,6 +20,7 @@ CASES = {
 }
 PHASES = ("inspect", "reconstruct", "compile", "reproduce", "patch", "verify")
 FAILURE_REASON_PREFIX = "reconstructed program did not reproduce CWE-"
+STOP_CODE = re.compile(r"\[(agent-(?:stop|failure)-[a-z-]+)\]\s*$")
 PATCHED_BUILD = "patched sanitizer build"
 CHECK_LABELS = {
     "original behavior observation", "meaningful standalone reconstruction", "reconstructed sanitizer build",
@@ -58,6 +60,22 @@ def publish(path, report):
         "notRunFailedOrRefused": sum(row.get("status") != "validated" for row in rows),
         "requestedNotValidated": sum(
             row.get("program") in requested and row.get("validated") is not True for row in rows),
+        "stopCodes": {code: sum(row.get("stopCode") == code for row in rows)
+                      for code in sorted({row.get("stopCode") for row in rows if row.get("stopCode")})},
+        "usage": {
+            "runsWithoutUsage": sum(row.get("status") in ("validated", "failed", "refused") and
+                                     row.get("usage") == "not available" for row in rows),
+            "requests": sum(row.get("usage", {}).get("requests", 0) for row in rows
+                            if isinstance(row.get("usage"), dict)),
+            "inputTokens": sum(row.get("usage", {}).get("inputTokens", 0) for row in rows
+                               if isinstance(row.get("usage"), dict)),
+            "outputTokens": sum(row.get("usage", {}).get("outputTokens", 0) for row in rows
+                                if isinstance(row.get("usage"), dict)),
+            "estimatedRequests": sum(row.get("usage", {}).get("estimatedRequests", 0) for row in rows
+                                     if isinstance(row.get("usage"), dict)),
+            "requestsWithUnknownUsage": sum(row.get("usage", {}).get("requestsWithUnknownUsage", 0)
+                                             for row in rows if isinstance(row.get("usage"), dict)),
+        },
     }
     temporary = path.with_suffix(".tmp")
     with temporary.open("w", encoding="utf-8") as stream:
@@ -66,6 +84,39 @@ def publish(path, report):
         stream.flush()
         os.fsync(stream.fileno())
     os.replace(temporary, path)
+
+
+def read_usage(run_id):
+    state_home = Path(os.environ.get("XDG_STATE_HOME") or (Path.home() / ".local" / "state"))
+    path = state_home / "llm_bin_patch" / "usage.jsonl"
+    if path.is_symlink() or not path.is_file():
+        return "not available"
+    selected = []
+    try:
+        with path.open("rb") as stream:
+            for raw in stream:
+                if not raw.endswith(b"\n"):
+                    continue
+                try:
+                    record = json.loads(raw)
+                except (UnicodeDecodeError, json.JSONDecodeError):
+                    continue
+                if isinstance(record, dict) and record.get("runId") == run_id:
+                    selected.append(record)
+    except OSError:
+        return "not available"
+    if not selected:
+        return "not available"
+    return {
+        "requests": len(selected),
+        "inputTokens": sum(item["inputTokens"] or 0 for item in selected
+                           if isinstance(item.get("inputTokens"), int)),
+        "outputTokens": sum(item["outputTokens"] or 0 for item in selected
+                            if isinstance(item.get("outputTokens"), int)),
+        "estimatedRequests": sum(item.get("estimated") is True for item in selected),
+        "requestsWithUnknownUsage": sum(not isinstance(item.get("inputTokens"), int) or
+                                        not isinstance(item.get("outputTokens"), int) for item in selected),
+    }
 
 
 def summary_facts(path):
@@ -101,14 +152,15 @@ def summary_facts(path):
         after, after_reason = "security check failed", "verify: patched sanitizer build passed; later validation did not"
     else:
         after, after_reason = "could not be checked", failure_phase or "phase facts unavailable or withheld"
-    refusal = bool(re.search(r"\b(?:refused|refusal)\b", failure_reason, re.IGNORECASE) and
-                   not re.search(r"\bnot (?:a )?refusal\b|\bnot refused\b", failure_reason, re.IGNORECASE))
+    stop_match = STOP_CODE.search(failure_reason)
+    stop_code = stop_match.group(1) if stop_match else None
     validated = result in ("PASS", "NON_RELEASE")
     return {
         "result": result,
         "validated": validated,
         "published": result == "PASS",
-        "status": "validated" if validated else "refused" if refusal else "failed",
+        "status": "validated" if validated else "refused" if stop_code == "agent-stop-refused" else "failed",
+        "stopCode": stop_code,
         "sandbox": ({"networkIsolated": isolation.group(1) == "true",
                      "credentialsIsolated": isolation.group(2) == "true"} if isolation else "not available"),
         "phases": {phase: phases.get(phase, "not available") for phase in PHASES},
@@ -139,6 +191,10 @@ def main(arguments=None):
     parser.add_argument("--harness", choices=("builtin", "legacy-openai", "acp"), default="builtin")
     parser.add_argument("--timeout-seconds", type=int, default=1800)
     args = parser.parse_args(arguments)
+    if args.harness == "builtin":
+        for setting in ("BASE_URL", "API_KEY_FILE", "MODEL", "API_USER_LABEL"):
+            if not os.environ.get(setting):
+                parser.error(f"builtin harness requires {setting}")
     signal.signal(signal.SIGINT, interrupt)
     signal.signal(signal.SIGTERM, interrupt)
     if not 1 <= args.repeats <= 20 or args.timeout_seconds < 1:
@@ -192,7 +248,8 @@ def main(arguments=None):
                     report["results"].append({
                         "program": number, "cwe": CASES[number], "repeat": repeat,
                         "status": "not run", "exitCode": "not available",
-                        "validated": False, "published": False, "tokens": "not available",
+                        "validated": False, "published": False, "stopCode": None,
+                        "usage": "not available",
                         "weaknessBeforePatch": "could not be checked",
                         "weaknessBeforeReason": "program was not selected",
                         "weaknessAfterPatch": "could not be checked",
@@ -211,7 +268,8 @@ def main(arguments=None):
                 report["results"].append({
                     "program": number, "cwe": CASES[number], "repeat": repeat,
                     "status": "not run", "exitCode": "not available",
-                    "validated": False, "published": False, "tokens": "not available",
+                    "validated": False, "published": False, "stopCode": None,
+                    "usage": "not available",
                     "weaknessBeforePatch": "could not be checked",
                     "weaknessBeforeReason": "pinned input binary was unavailable",
                     "weaknessAfterPatch": "could not be checked",
@@ -232,10 +290,11 @@ def main(arguments=None):
             row = {
                 "program": number, "cwe": CASES[number], "repeat": repeat,
                 "attempt": attempt,
+                "stopCode": None,
                 "inputSha256": identities[number], "status": "running",
                 "validated": False, "published": False,
                 "exitCode": "not available", "elapsedSeconds": "not available",
-                "tokens": "not available", "build": "not available",
+                "usage": "not available", "build": "not available",
                 "behaviorChecks": "not available", "weaknessBeforePatch": "could not be checked",
                 "weaknessBeforeReason": "run did not finish with a readable application summary",
                 "weaknessAfterPatch": "could not be checked",
@@ -245,11 +304,15 @@ def main(arguments=None):
             report["results"].append(row)
             publish(report_path, report)
             started = time.monotonic()
+            run_id = f"corpus-{uuid.uuid4().hex[:10]}-{number}-{repeat}-{attempt}"
+            row["runId"] = run_id
             command = [str(cli), "patch", str(binary), "--output", str(case_output), "--yes",
                        "--case", number, "--harness", args.harness]
+            child_env = dict(os.environ)
+            child_env["API_RUN_ID"] = run_id
             try:
                 process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                           stderr=subprocess.DEVNULL, start_new_session=True)
+                                           stderr=subprocess.DEVNULL, start_new_session=True, env=child_env)
                 try:
                     exit_code = process.wait(timeout=args.timeout_seconds)
                 except subprocess.TimeoutExpired:
@@ -263,9 +326,15 @@ def main(arguments=None):
                     except subprocess.TimeoutExpired:
                         os.killpg(process.pid, signal.SIGKILL)
                         process.wait()
+                    row["exitCode"] = "interrupted"
+                    row["elapsedSeconds"] = round(time.monotonic() - started, 3)
+                    row["usage"] = read_usage(run_id)
+                    row["status"] = "running"
+                    publish(report_path, report)
                     raise
                 row["exitCode"] = exit_code
                 row["elapsedSeconds"] = round(time.monotonic() - started, 3)
+                row["usage"] = read_usage(run_id)
                 facts = summary_facts(case_output / "summary/SUMMARY.md")
                 if facts is not None:
                     row.update(facts)
@@ -275,6 +344,7 @@ def main(arguments=None):
                 row["exitCode"] = "could not start"
                 row["elapsedSeconds"] = round(time.monotonic() - started, 3)
                 row["status"] = "failed"
+                row["usage"] = read_usage(run_id)
             publish(report_path, report)
     publish(report_path, report)
     return 0 if report["totals"]["requestedNotValidated"] == 0 else 1

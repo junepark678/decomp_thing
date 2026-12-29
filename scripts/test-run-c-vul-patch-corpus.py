@@ -2,6 +2,7 @@
 """Offline restart and real-summary-format test for the c-vul corpus runner."""
 
 import hashlib
+import importlib.util
 import json
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import os
@@ -35,6 +36,17 @@ class FakeApi(BaseHTTPRequestHandler):
 
 
 def main():
+    (ROOT / "build").mkdir(exist_ok=True)
+    module_spec = importlib.util.spec_from_file_location("corpus_runner", RUNNER)
+    runner = importlib.util.module_from_spec(module_spec)
+    module_spec.loader.exec_module(runner)
+    with tempfile.TemporaryDirectory(dir=ROOT / "build") as temporary:
+        summary = Path(temporary) / "summary.md"
+        summary.write_text((FIXTURES / "refused.md").read_text().replace(
+            "agent-stop-refused", "agent-stop-no-changes"))
+        facts = runner.summary_facts(summary)
+        assert facts["status"] == "failed" and facts["stopCode"] == "agent-stop-no-changes"
+
     FakeApi.requests = 0
     server = HTTPServer(("127.0.0.1", 0), FakeApi)
     server_thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -62,6 +74,23 @@ case = args[args.index('--case') + 1]
 out = pathlib.Path(args[args.index('--output') + 1])
 request = urllib.request.Request(os.environ['BASE_URL'], data=b'{}', method='POST')
 urllib.request.urlopen(request, timeout=2).read()
+ids = pathlib.Path(os.environ['RUN_IDS'])
+with ids.open('a') as stream:
+    stream.write(os.environ['API_RUN_ID'] + '\\n')
+if case == '01':
+    usage = pathlib.Path(os.environ['XDG_STATE_HOME']) / 'llm_bin_patch' / 'usage.jsonl'
+    usage.parent.mkdir(parents=True, exist_ok=True)
+    records = [
+      {'runId': os.environ['API_RUN_ID'], 'inputTokens': 12, 'outputTokens': 4, 'estimated': False},
+      {'runId': os.environ['API_RUN_ID'], 'inputTokens': None, 'outputTokens': None, 'estimated': True},
+      {'runId': 'other-run', 'inputTokens': 900, 'outputTokens': 900, 'estimated': False},
+    ]
+    with usage.open('ab') as stream:
+        for item in records:
+            stream.write((__import__('json').dumps(item) + '\\n').encode())
+        stream.write(b'{broken\\n')
+if case == '03':
+    (pathlib.Path(os.environ['XDG_STATE_HOME']) / 'llm_bin_patch' / 'usage.jsonl').unlink(missing_ok=True)
 if case == '02' and not pathlib.Path(os.environ['RETRY_MARKER']).exists():
     pathlib.Path(os.environ['RETRY_MARKER']).write_text(str(os.getpid()))
     time.sleep(30)
@@ -75,11 +104,14 @@ sys.exit(0 if case == '01' else 1)
             cli.chmod(0o700)
             output = area / "report"
             marker = area / "retry-marker"
+            state_home = area / "state"
+            run_ids = area / "run-ids"
             command = [sys.executable, str(RUNNER), "--cli", str(cli), "--input-dir", str(inputs),
                        "--output-dir", str(output), "--programs", "01", "02", "03", "04", "05",
                        "--harness", "legacy-openai"]
             env = dict(os.environ, BASE_URL=f"http://127.0.0.1:{server.server_port}/",
                        RETRY_MARKER=str(marker), FIXTURE_DIR=str(FIXTURES),
+                       XDG_STATE_HOME=str(state_home), RUN_IDS=str(run_ids), API_RUN_ID="inherited-should-not-survive",
                        MODEL="fixture-model", REASONING_EFFORT="medium")
             interrupted = subprocess.Popen(command, cwd=ROOT, env=env, stdout=subprocess.DEVNULL,
                                            stderr=subprocess.DEVNULL, start_new_session=True)
@@ -114,7 +146,11 @@ sys.exit(0 if case == '01' else 1)
             assert rows[("04", 1)]["result"] == "UNAVAILABLE" and rows[("04", 1)]["status"] == "failed"
             assert rows[("04", 1)]["weaknessBeforePatch"] == "could not be checked"
             assert rows[("05", 1)]["status"] == "refused"
-            assert all(rows[(n, 1)]["tokens"] == "not available" for n in ("01", "02", "03", "04", "05"))
+            assert rows[("01", 1)]["usage"] == {
+                "requests": 2, "inputTokens": 12, "outputTokens": 4,
+                "estimatedRequests": 1, "requestsWithUnknownUsage": 1}
+            assert all(rows[(n, 1)]["usage"] == "not available" for n in ("02", "03", "04", "05"))
+            assert rows[("05", 1)]["stopCode"] == "agent-stop-refused"
             assert rows[("01", 1)]["sandbox"] == {"networkIsolated": True, "credentialsIsolated": True}
             assert rows[("04", 1)]["sandbox"] == "not available"
             assert report["configuration"]["model"] == "fixture-model"
@@ -126,8 +162,14 @@ sys.exit(0 if case == '01' else 1)
             assert report["totals"]["validatedRuns"] == 1
             assert report["totals"]["publishedRuns"] == 0
             assert report["totals"]["validatedWithWeaknessPresentBeforePatch"] == 1
+            assert report["totals"]["stopCodes"] == {"agent-stop-refused": 1}
+            assert report["totals"]["usage"] == {
+                "runsWithoutUsage": 4, "requests": 2, "inputTokens": 12, "outputTokens": 4,
+                "estimatedRequests": 1, "requestsWithUnknownUsage": 1}
             assert report["totals"]["notRunFailedOrRefused"] == 9
             assert FakeApi.requests == 6, "resume repeated the finished first program"
+            ids = run_ids.read_text().splitlines()
+            assert len(ids) == len(set(ids)) and "inherited-should-not-survive" not in ids
             text = report_path.read_text(encoding="utf-8")
             assert "127.0.0.1" not in text and "BASE_URL" not in text and "API_KEY_FILE" not in text
             assert not resumed.stdout and not resumed.stderr, "runner emitted application output"
@@ -137,6 +179,14 @@ sys.exit(0 if case == '01' else 1)
                                       stderr=subprocess.PIPE, text=True, timeout=5)
             assert rejected.returncode == 2, "resume must reject a changed model identity"
             assert "different-model" not in rejected.stdout + rejected.stderr
+            missing = dict(env)
+            for name in ("BASE_URL", "API_KEY_FILE", "MODEL", "API_USER_LABEL"):
+                missing.pop(name, None)
+            missing["API_KEY_FILE"] = "/path-that-must-not-be-opened"
+            builtin = subprocess.run(command[:-2] + ["--harness", "builtin"], cwd=ROOT, env=missing,
+                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=5)
+            assert builtin.returncode == 2 and "BASE_URL" in builtin.stderr
+            assert "/path-that-must-not-be-opened" not in builtin.stdout + builtin.stderr
         print("offline corpus runner interruption, summary formats, and resume test passed")
     finally:
         server.shutdown()

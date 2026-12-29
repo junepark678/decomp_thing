@@ -53,8 +53,11 @@ No approved source diff is available.
 
 | Check | Status | Evidence |
 |---|---|---|
+| original behavior observation | PASS | fixture check completed |
+| meaningful standalone reconstruction | PASS | fixture check completed |
 | reconstructed sanitizer build | PASS | fixture check completed |
 | CWE-787 reproduction | PASS | fixture check completed |
+| source patch approval | PASS | fixture check completed |
 | patched sanitizer build | PASS | fixture check completed |
 | sanitizer security validation | PASS | fixture check completed |
 | hardened release build | PASS | fixture check completed |

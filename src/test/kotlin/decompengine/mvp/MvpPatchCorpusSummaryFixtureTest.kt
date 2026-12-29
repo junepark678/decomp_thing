@@ -18,7 +18,8 @@ class MvpPatchCorpusSummaryFixtureTest {
             "validated.md" to fullSummary("NON_RELEASE", null, listOf(
                 Phase("inspect", true), Phase("reconstruct", true), Phase("compile", true),
                 Phase("reproduce", true), Phase("patch", true), Phase("verify", true),
-            ), listOf("reconstructed sanitizer build", "CWE-787 reproduction", "patched sanitizer build",
+            ), listOf("original behavior observation", "meaningful standalone reconstruction",
+                "reconstructed sanitizer build", "CWE-787 reproduction", "source patch approval", "patched sanitizer build",
                 "sanitizer security validation", "hardened release build", "binary hardening inspection", "behavior validation")),
             "reproduce-failed.md" to fullSummary("FAIL",
                 "reproduce: reconstructed program did not reproduce CWE-787: case evidence unavailable", listOf(
@@ -28,7 +29,7 @@ class MvpPatchCorpusSummaryFixtureTest {
                 Phase("inspect", true), Phase("reconstruct", true), Phase("compile", true), Phase("reproduce", true),
                 Phase("patch", true), Phase("verify", false),
             ), listOf("reconstructed sanitizer build", "CWE-787 reproduction", "patched sanitizer build")),
-            "refused.md" to fullSummary("FAIL", "patch: provider refusal", listOf(
+            "refused.md" to fullSummary("FAIL", "patch: agent stopped [agent-stop-refused]", listOf(
                 Phase("inspect", true), Phase("reconstruct", true), Phase("compile", true),
                 Phase("reproduce", true), Phase("patch", false),
             ), listOf("reconstructed sanitizer build", "CWE-787 reproduction")),
@@ -38,10 +39,21 @@ class MvpPatchCorpusSummaryFixtureTest {
         val writeFixtures = System.getenv("WRITE_MVP_PATCH_CORPUS_FIXTURES") == "true"
         if (writeFixtures) fixtureDirectory.createDirectories()
         val runner = Path.of("scripts/run-c-vul-patch-corpus.py").readText()
-        assertTrue(runner.contains("PHASES = (\"inspect\", \"reconstruct\", \"compile\", \"reproduce\", \"patch\", \"verify\")"))
+        val phases = Regex("PHASES = \\(([^)]*)\\)").find(runner)!!.groupValues[1]
+            .split(",").map { it.trim().removeSurrounding("\"") }
+        val successfulPhaseNames = Regex("^\\| ([a-z-]+) \\| PASS \\|", RegexOption.MULTILINE)
+            .findAll(fixtures.getValue("validated.md")).map { it.groupValues[1] }.toList()
+        assertEquals(successfulPhaseNames, phases, "runner phase names drifted from the application writer")
+        val labelsBody = Regex("CHECK_LABELS = \\{([^}]*)}").find(runner)!!.groupValues[1]
+        val labels = Regex("\"([^\"]+)\"").findAll(labelsBody).map { it.groupValues[1] }.toSet()
+        val validationTable = fixtures.getValue("validated.md").substringAfter("## Build and Validation Results")
+        val successfulLabels = Regex("^\\| ([^|]+) \\| PASS \\|", RegexOption.MULTILINE)
+            .findAll(validationTable).map { it.groupValues[1] }.toSet()
+        assertTrue(labels.containsAll(successfulLabels), "runner check labels drifted from the application writer")
         assertTrue(runner.contains("FAILURE_REASON_PREFIX = \"reconstructed program did not reproduce CWE-\""))
         assertTrue(runner.contains("\"reconstructed sanitizer build\""))
         assertTrue(runner.contains("PATCHED_BUILD = \"patched sanitizer build\""))
+        assertTrue(runner.contains("agent-stop-refused"))
         for ((name, text) in fixtures) {
             val path = fixtureDirectory.resolve(name)
             if (writeFixtures) path.writeText(text)

@@ -1,7 +1,7 @@
 # MVP Patch Summary
 
 - Result: FAIL
-- Failure phase and reason: patch: provider refusal
+- Failure phase and reason: patch: agent stopped [agent-stop-refused]
 - Approval decision: not requested
 - Execution isolation: fixture-boundary; networkIsolated=true; credentialsIsolated=true
 - Agent harness: `fixture-harness`
