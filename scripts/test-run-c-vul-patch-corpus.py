@@ -84,13 +84,18 @@ sys.exit(1 if case=='02' or mode=='unsupported-weakness' else 0)
         out = area / "report"; marker = area / "marker"; pidfile = area / "descendant"
         env = dict(os.environ, BASE_URL="fake-base", API_KEY_FILE="not-opened", MODEL="test-model",
                    REASONING_EFFORT="medium", API_USER_LABEL="test-label", MARKER=str(marker), PIDFILE=str(pidfile))
+        for name in ("ACP_HARNESS", "ACP_CONFIG_FILE"): env.pop(name, None)
         cmd = [sys.executable, str(RUNNER), "--cli", str(cli), "--input-dir", str(inputs), "--output-dir", str(out),
                "--programs", "01", "02", "--repeats", "2", "--timeout-seconds", "5"]
-        # Settings of a removed route stop the run by presence, before the report folder exists.
-        for name, value in (("ACP_HARNESS", ""), ("ACP_CONFIG_FILE", "private-route-value")):
-            obsolete = call(cmd, dict(env, **{name: value}))
-            assert obsolete.returncode == 2 and "removed routes" in obsolete.stderr
-            assert "private-route-value" not in obsolete.stdout + obsolete.stderr and not out.exists()
+        # Settings of a removed route stop the run with one fixed message, before the report folder exists.
+        fixed = ("The acp and legacy-openai routes were removed. Remove --harness, ACP_HARNESS and ACP_CONFIG_FILE, "
+                 "and set BASE_URL, API_KEY_FILE, MODEL and API_USER_LABEL (optional: REASONING_EFFORT).\n")
+        for case, (arguments, settings) in enumerate((
+                ([], {"ACP_HARNESS": ""}), ([], {"ACP_CONFIG_FILE": "private-route-value"}),
+                (["--harness", "private-route-value"], {}), (["--harness=private-route-value"], {}))):
+            obsolete = call(cmd + arguments, dict(env, **settings))
+            assert (obsolete.returncode, obsolete.stdout) == (2, ""), f"obsolete case {case}"
+            assert obsolete.stderr == fixed and not out.exists(), f"obsolete case {case}"
         first = subprocess.Popen(cmd, cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         deadline = time.monotonic() + 8
         while not (pidfile.exists() and pidfile.read_text()) and time.monotonic() < deadline: time.sleep(.02)

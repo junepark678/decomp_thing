@@ -33,6 +33,8 @@ FAILURE_CODES |= {"missing-acp-receipt", "incomplete-acp-receipt", "change-diges
                   "unchanged-target", "deleted-target", "unexpected-staging-files"}
 USAGE = {"requests", "inputTokens", "outputTokens", "estimatedRequests", "requestsWithUnknownUsage", "unknownCounts"}
 INTERRUPTED = False
+OBSOLETE_ROUTE_MESSAGE = ("The acp and legacy-openai routes were removed. Remove --harness, ACP_HARNESS and ACP_CONFIG_FILE, "
+                          "and set BASE_URL, API_KEY_FILE, MODEL and API_USER_LABEL (optional: REASONING_EFFORT).")
 
 
 def on_signal(_signum, _frame):
@@ -264,6 +266,12 @@ def clean_group(pgid):
 
 def main(argv=None):
     global INTERRUPTED
+    argv = sys.argv[1:] if argv is None else list(argv)
+    # As in the application, presence alone counts. Refuse before the parser can repeat a value in its own message.
+    if (any(a == "--harness" or a.startswith("--harness=") for a in argv)
+            or any(k in os.environ for k in ("ACP_HARNESS", "ACP_CONFIG_FILE"))):
+        print(OBSOLETE_ROUTE_MESSAGE, file=sys.stderr)
+        return 2
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cli", type=Path, default=Path("build/install/llm_bin_patch/bin/llm_bin_patch"))
     parser.add_argument("--input-dir", type=Path, required=True)
@@ -274,9 +282,6 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if len(set(args.programs)) != len(args.programs): parser.error("duplicate programs are not allowed")
     if not 1 <= args.repeats <= 20 or args.timeout_seconds < 1: parser.error("invalid repeat or timeout")
-    # Presence alone counts, as in the application. Refuse here, before a report folder exists.
-    if any(k in os.environ for k in ("ACP_HARNESS", "ACP_CONFIG_FILE")):
-        parser.error("ACP_HARNESS and ACP_CONFIG_FILE belong to removed routes; unset them")
     if any(not os.environ.get(k) for k in ("BASE_URL", "API_KEY_FILE", "MODEL", "API_USER_LABEL")):
         parser.error("the built-in route requires BASE_URL, API_KEY_FILE, MODEL, and API_USER_LABEL")
     signal.signal(signal.SIGINT, on_signal); signal.signal(signal.SIGTERM, on_signal)
