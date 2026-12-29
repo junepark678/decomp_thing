@@ -83,13 +83,22 @@ describe('generated v1 contract pipeline', () => {
     for (const status of ['idle', 'inspecting', 'ready', 'failed', 'cancelled']) {
       for (const inspectionId of [null, 'inspection_fixture']) for (const reasonCode of [null, 'AGENT_PREFLIGHT_FAILED', 'OTHER_REASON']) {
         const document = { apiVersion: 1, kind: 'agentPreflight', requestId: 'request_preflight_fixture',
-          data: { status, inspectionId, reasonCode } };
+          data: { status, inspectionId, reasonCode, selection: null } };
         for (const mode of ['producer', 'response'] as const) {
           const decode = () => decodeContract(JSON.stringify(document), { mode });
           if (allowed.has(`${status}:${inspectionId}:${reasonCode}`)) expect(decode()).toEqual(document);
           else expect(decode).toThrow(ApiClientError);
         }
       }
+    }
+  });
+  it('keeps the inspected agent route and limits and refuses them before an inspection ends', () => {
+    const ready = decodeResponse(fixture('agent-preflight-ready'), 'agentPreflight');
+    expect(ready.data.selection).toMatchObject({ route: 'builtin', model: 'fixture-model', usageUserLabel: 'fixture-user',
+      limits: { maxOutputTokens: 128_000, overallTimeoutMillis: 1_200_000 } });
+    for (const status of ['idle', 'inspecting']) {
+      const document = { ...ready, data: { ...ready.data, status, inspectionId: status === 'idle' ? null : 'inspection_fixture' } };
+      expect(() => decodeResponse(JSON.stringify(document), 'agentPreflight')).toThrow(ApiClientError);
     }
   });
   it('accepts complete bounded mismatch bitmaps on every case page and legacy omission', () => {

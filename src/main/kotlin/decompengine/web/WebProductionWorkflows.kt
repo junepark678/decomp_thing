@@ -279,8 +279,10 @@ internal class RepairWorkflowAdapter(
         override fun verify(context: DurableWebWorkflowPublicationContext) = verifyRepairAcceptance(context, acceptanceLimits)
     }
     private val harness = when (harnessCapabilityId) {
+        "agent-builtin" -> "builtin"
+        "agent-acp" -> "acp"
         "agent-legacy-openai" -> "legacy-openai"
-        else -> "acp"
+        else -> throw IllegalArgumentException("unknown repair harness capability: $harnessCapabilityId")
     }
 
     override fun execute(context: DurableWebWorkflowContext): DurableWebWorkflowOutcome {

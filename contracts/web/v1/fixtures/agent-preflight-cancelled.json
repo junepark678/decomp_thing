@@ -5,6 +5,7 @@
   "data": {
     "status": "cancelled",
     "inspectionId": "inspection_fixture",
-    "reasonCode": null
+    "reasonCode": null,
+    "selection": null
   }
 }

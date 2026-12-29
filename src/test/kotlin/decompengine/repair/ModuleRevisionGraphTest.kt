@@ -35,6 +35,9 @@ import decompengine.agent.AgentOperation
 import decompengine.agent.AgentPathRule
 import decompengine.agent.AgentSessionReference
 import decompengine.agent.AgentStopReason
+import decompengine.agent.AgentUsage
+import decompengine.agent.AgentToolStatus
+import decompengine.agent.AgentToolEvent
 import decompengine.agent.AgentWorkspacePath
 import decompengine.agent.AgentWorkspaceRoot
 import decompengine.agent.AgentHarness
@@ -7336,13 +7339,18 @@ class ModuleRevisionGraphTest {
             0, "call-1", "fs/write_text_file", sha256(relativePath.toByteArray()), workspacePath,
             AcpFilesystemAuditOutcome.ALLOWED, AcpFilesystemAuditReason.COMPLETED,
         )
-        val recorder = BoundedAgentExecutionEventRecorder().also { it.record(AgentFileChangeEvent(0, changes.single())) }
+        val recorder = BoundedAgentExecutionEventRecorder().also {
+            it.record(AgentToolEvent(0, "call-1", "write_text", AgentToolStatus.IN_PROGRESS))
+            it.record(AgentToolEvent(1, "call-1", "write_text", AgentToolStatus.SUCCEEDED))
+            it.record(AgentFileChangeEvent(2, changes.single()))
+        }
         return requireNotNull(AcpExecutionReceiptDocument.captureOrNull(
             request,
             sha256("bounded failure".toByteArray()),
             AgentExecutionReceipt(
                 AgentExecutionRequestBinding.capture(request),
-                AgentExecutionOutcome.Returned(AgentExecutionResult(AgentStopReason.COMPLETED, "complete", changes)),
+                AgentExecutionOutcome.Returned(AgentExecutionResult(AgentStopReason.COMPLETED, "complete", changes,
+                    usage = AgentUsage(inputTokens = 20, outputTokens = 10, toolCalls = 1))),
                 BuiltinCapturedExecutionEvidence(loop, listOf(write), changes),
             ),
             recorder.receiptSnapshot(),

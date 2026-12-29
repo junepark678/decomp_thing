@@ -22,7 +22,7 @@ EXPECTED = {
     "decompengine.builtin.BuiltinDeterminismTest": 4,
     "decompengine.builtin.BuiltinCapturedResumeTest": 9,
     "decompengine.builtin.BuiltinSourceStoreTest": 9,
-    "decompengine.builtin.BuiltinInvocationArchiveTest": 14,
+    "decompengine.builtin.BuiltinInvocationArchiveTest": 15,
     "decompengine.builtin.BuiltinTerminalToolsTest": 8,
     "decompengine.builtin.provider.OpenAiCompatibleModelProviderTest": 48,
     "decompengine.builtin.ModelUsageAccountingTest": 11,

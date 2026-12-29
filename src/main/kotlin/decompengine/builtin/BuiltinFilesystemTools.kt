@@ -130,6 +130,7 @@ class BuiltinCapturedRepairHarness(
         require(resume == null || expectedAcceptedRevisionSha256?.matches(Regex("[a-f0-9]{64}")) == true)
         require(factoryProvenance == null || factoryProvenance.harness == "builtin")
     }
+    override fun defaultLimits() = builtinDefaultLimits(limits)
     override fun implementationIdentifier() = factoryProvenance?.implementationId ?: "builtin-captured-repair-v1"
     override fun execute(request: AgentExecutionRequest, onEvent: (AgentExecutionEvent) -> Unit) =
         executeReceipt(request, onEvent).requireResult()

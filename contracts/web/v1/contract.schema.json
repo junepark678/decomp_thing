@@ -5028,6 +5028,145 @@
       ],
       "additionalProperties": false
     },
+    "agentRouteSummary": {
+      "type": "object",
+      "properties": {
+        "route": {
+          "type": "string",
+          "enum": [
+            "builtin",
+            "acp",
+            "legacy_openai"
+          ]
+        },
+        "model": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reasoningEffort": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "usageRecordingEnabled": {
+          "type": "boolean"
+        },
+        "usageUserLabel": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "limits": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "maxContextBytes": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                },
+                "maxToolResultBytes": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                },
+                "maxInputTokens": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                },
+                "maxOutputTokens": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                },
+                "requestTimeoutMillis": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                },
+                "streamIdleTimeoutMillis": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                },
+                "overallTimeoutMillis": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                },
+                "maxRequestBytes": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                },
+                "maxResponseBytes": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                },
+                "maxProviderToolCalls": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "maxContextBytes",
+                "maxToolResultBytes",
+                "maxInputTokens",
+                "maxOutputTokens",
+                "requestTimeoutMillis",
+                "streamIdleTimeoutMillis",
+                "overallTimeoutMillis",
+                "maxRequestBytes",
+                "maxResponseBytes",
+                "maxProviderToolCalls"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "route",
+        "model",
+        "reasoningEffort",
+        "usageRecordingEnabled",
+        "usageUserLabel",
+        "limits"
+      ],
+      "additionalProperties": false
+    },
     "agentPreflight": {
       "oneOf": [
         {
@@ -5041,12 +5180,16 @@
             },
             "reasonCode": {
               "type": "null"
+            },
+            "selection": {
+              "type": "null"
             }
           },
           "required": [
             "status",
             "inspectionId",
-            "reasonCode"
+            "reasonCode",
+            "selection"
           ],
           "additionalProperties": false
         },
@@ -5061,12 +5204,16 @@
             },
             "reasonCode": {
               "type": "null"
+            },
+            "selection": {
+              "type": "null"
             }
           },
           "required": [
             "status",
             "inspectionId",
-            "reasonCode"
+            "reasonCode",
+            "selection"
           ],
           "additionalProperties": false
         },
@@ -5085,12 +5232,23 @@
             },
             "reasonCode": {
               "type": "null"
+            },
+            "selection": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/agentRouteSummary"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": [
             "status",
             "inspectionId",
-            "reasonCode"
+            "reasonCode",
+            "selection"
           ],
           "additionalProperties": false
         },
@@ -5105,12 +5263,23 @@
             },
             "reasonCode": {
               "const": "AGENT_PREFLIGHT_FAILED"
+            },
+            "selection": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/agentRouteSummary"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": [
             "status",
             "inspectionId",
-            "reasonCode"
+            "reasonCode",
+            "selection"
           ],
           "additionalProperties": false
         }

@@ -186,43 +186,69 @@ class BuiltinInvocationArchiveTest {
         }
     }
 
+    /** Edits records, then rebuilds every hash and the commitment, so only the archive's own rules can refuse it. */
+    private fun rehashed(original: JsonObject, edit: (JsonObject) -> JsonObject): Pair<JsonObject, BuiltinJournalCommitment> {
+        var previous = "0".repeat(64)
+        var totalBytes = 0L
+        fun sorted(value: JsonElement): JsonElement = when (value) {
+            is JsonObject -> JsonObject(value.toSortedMap().mapValues { sorted(it.value) })
+            is JsonArray -> JsonArray(value.map(::sorted))
+            else -> value
+        }
+        val records = original.getValue("records").jsonArray.map { item ->
+            val record = edit(JsonObject(item.jsonObject - "sha256" + ("previous" to JsonPrimitive(previous))))
+            previous = checkpointHash(encode(sorted(record).jsonObject))
+            val signed = JsonObject(record + ("sha256" to JsonPrimitive(previous)))
+            totalBytes += encode(sorted(signed).jsonObject).size + 1
+            signed
+        }
+        val commitment = BuiltinJournalCommitment(records.size, totalBytes, previous)
+        return JsonObject(original + mapOf("records" to JsonArray(records), "commitment" to buildJsonObject {
+            put("records", commitment.records); put("bytes", commitment.bytes); put("headSha256", commitment.headSha256)
+        })) to commitment
+    }
+
     @Test fun `even rehashed journals reject cross-paired tool results and executable schema extensions`() {
         val invocation = invocation()
         val original = root(capture(invocation))
         for (damage in listOf("result", "schema")) {
-            var previous = "0".repeat(64)
-            var totalBytes = 0L
-            fun sorted(value: JsonElement): JsonElement = when (value) {
-                is JsonObject -> JsonObject(value.toSortedMap().mapValues { sorted(it.value) })
-                is JsonArray -> JsonArray(value.map(::sorted))
-                else -> value
-            }
-            val records = original.getValue("records").jsonArray.map { item ->
-                var record = JsonObject(item.jsonObject - "sha256" + ("previous" to JsonPrimitive(previous)))
-                if (damage == "result" && record["kind"] == JsonPrimitive("TOOL_RESULT")) record = JsonObject(record +
-                    ("payload" to JsonObject(record.getValue("payload").jsonObject + ("callId" to JsonPrimitive("other-call")))))
-                if (damage == "schema" && record["kind"] == JsonPrimitive("MODEL_REQUEST")) {
-                    val payload = record.getValue("payload").jsonObject
-                    val context = payload.getValue("context").jsonObject
-                    val tools = context.getValue("tools").jsonArray.map { tool ->
-                        val definition = tool.jsonObject
-                        if (definition["name"] == JsonPrimitive("write_text")) JsonObject(definition +
-                            ("parameters" to JsonObject(definition.getValue("parameters").jsonObject +
-                                ("\$ref" to JsonPrimitive("https://invalid.example/schema"))))) else definition
+            val (changed, expected) = rehashed(original) { record ->
+                val payload = record.getValue("payload").jsonObject
+                when {
+                    damage == "result" && record["kind"] == JsonPrimitive("TOOL_RESULT") ->
+                        JsonObject(record + ("payload" to JsonObject(payload + ("callId" to JsonPrimitive("other-call")))))
+                    damage == "schema" && record["kind"] == JsonPrimitive("MODEL_REQUEST") -> {
+                        val context = payload.getValue("context").jsonObject
+                        val tools = context.getValue("tools").jsonArray.map { tool ->
+                            val definition = tool.jsonObject
+                            if (definition["name"] == JsonPrimitive("write_text")) JsonObject(definition +
+                                ("parameters" to JsonObject(definition.getValue("parameters").jsonObject +
+                                    ("\$ref" to JsonPrimitive("https://invalid.example/schema"))))) else definition
+                        }
+                        JsonObject(record + ("payload" to JsonObject(payload + ("context" to JsonObject(context + ("tools" to JsonArray(tools)))))))
                     }
-                    record = JsonObject(record + ("payload" to JsonObject(payload + ("context" to JsonObject(context + ("tools" to JsonArray(tools)))))))
+                    else -> record
                 }
-                previous = checkpointHash(encode(sorted(record).jsonObject))
-                val signed = JsonObject(record + ("sha256" to JsonPrimitive(previous)))
-                totalBytes += encode(sorted(signed).jsonObject).size + 1
-                signed
             }
-            val expected = BuiltinJournalCommitment(records.size, totalBytes, previous)
-            val changed = JsonObject(original + mapOf("records" to JsonArray(records), "commitment" to buildJsonObject {
-                put("records", expected.records); put("bytes", expected.bytes); put("headSha256", expected.headSha256)
-            }))
             assertFailsWith<BuiltinJournalException> { verifyBuiltinInvocationArchive(encode(changed), invocation.identity, expected) }
         }
+    }
+
+    @Test fun `a no-change outcome cannot carry candidate changes even when both records agree`() {
+        val invocation = invocation()
+        val original = root(capture(invocation))
+        val (unchanged, sameHead) = rehashed(original) { it }
+        assertEquals(commitment(invocation), sameHead)
+        assertTrue(verifyBuiltinInvocationArchive(encode(unchanged), invocation.identity, sameHead).candidateEvidenceComplete)
+
+        val noChange = mapOf("stop" to JsonPrimitive(BuiltinStop.NO_CHANGE.name))
+        val (records, head) = rehashed(original) { record ->
+            if (record["kind"] != JsonPrimitive(BuiltinJournalKind.TERMINAL.name)) record
+            else JsonObject(record + ("payload" to JsonObject(record.getValue("payload").jsonObject + noChange)))
+        }
+        val changed = JsonObject(records + ("receipt" to JsonObject(records.getValue("receipt").jsonObject + noChange +
+            ("outcome" to JsonPrimitive("returned-NO_CHANGES")))))
+        assertFailsWith<BuiltinJournalException> { verifyBuiltinInvocationArchive(encode(changed), invocation.identity, head) }
     }
 
     @Test fun `archive and journal caps plus duplicate or unknown JSON fields fail closed`() {

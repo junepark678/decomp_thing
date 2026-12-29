@@ -1,5 +1,7 @@
 package decompengine.web
 
+import decompengine.builtin.BuiltinLoopLimits
+import decompengine.builtin.provider.ModelCallLimits
 import com.sun.net.httpserver.HttpServer
 import decompengine.jobs.JobStore
 import kotlinx.serialization.json.Json
@@ -143,11 +145,10 @@ class WebAgentPreflightTest {
     fun `preflight result includes selected route model and limits`() {
         val h = Harness(selectionSummary = WebAgentRouteSummary(
             route = "builtin", model = "fixture-model", reasoningEffort = "high",
-            maxContextBytes = 2 * 1024 * 1024, maxToolResultBytes = 256 * 1024,
-            maxInputTokens = 1_000_000, maxOutputTokens = 128_000,
-            requestTimeoutMillis = 600_000, streamIdleTimeoutMillis = 600_000,
-            overallTimeoutMillis = 1_200_000, maxRequestBytes = 2 * 1024 * 1024,
-            maxResponseBytes = 4 * 1024 * 1024, maxProviderToolCalls = 32,
+            limits = BuiltinLoopLimits(provider = ModelCallLimits(
+                requestTimeout = Duration.ofMinutes(10), streamIdleTimeout = Duration.ofMinutes(10),
+                overallTimeout = Duration.ofMinutes(20),
+            )),
         ))
         assertEquals(202, h.post().statusCode())
         h.awaitStatus("ready")

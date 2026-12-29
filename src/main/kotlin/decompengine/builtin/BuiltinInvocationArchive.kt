@@ -245,6 +245,7 @@ internal fun verifyBuiltinInvocationArchive(bytes: ByteArray, identity: BuiltinI
     }
     check(receipt.getValue("estimated").jsonPrimitive.boolean == usage.getValue("estimated").jsonPrimitive.boolean)
     if (outcome.startsWith("failed-")) check(resultDigest == agentFileChangeSetSha256(emptyList()))
+    if (stop == BuiltinStop.NO_CHANGE) check(changes.isEmpty() && resultDigest == agentFileChangeSetSha256(emptyList()))
     val candidateComplete = inspection.complete && !inspection.indeterminate && cleanup &&
         expectedStop in setOf(AgentStopReason.COMPLETED, AgentStopReason.NO_CHANGES)
     verifyBuiltinArchiveActions(inspection.records, receipt, candidateComplete)

@@ -189,7 +189,7 @@ data class AgentContextInput(
 
 data class AgentExecutionLimits(
     val wallClockTimeout: Duration = Duration.ofMinutes(20),
-    val idleTimeout: Duration = Duration.ofMinutes(10),
+    val idleTimeout: Duration = Duration.ofMinutes(2),
     val maxTurns: Int = 64,
     val maxToolCalls: Int = 256,
     val maxOutputBytes: Long = 8L * 1024 * 1024,
@@ -537,6 +537,9 @@ fun interface AgentHarness {
     }
 
     fun implementationIdentifier(): String? = null
+
+    /** Limits for requests whose workflow sets none, so one route's needs never relax another route's limits. */
+    fun defaultLimits(): AgentExecutionLimits = AgentExecutionLimits()
 }
 
 fun AgentHarness.execute(request: AgentExecutionRequest): AgentExecutionResult = execute(request) { }
