@@ -1,10 +1,74 @@
 {
-  "generatedAtCommit": "37009d0a866e02a089b8642149c265d8efeba262",
   "fixtures": [
     {
-      "file": "acp-reconstruction-source-tree.zip",
+      "path": "acp-reconstruction-source-tree.zip",
       "sha256": "03ee0ce0f7e364b8d0d80623e14f7008266c829d961a89e4486ae2f3a3bd6dd3",
-      "madeBy": "ArchivalPackager.create after ReconstructionAcpEvidenceArchiveVerifierTest's scripted ArchiveEvidenceHarness accepted the synthetic parse_input program. Generated from the current code at generatedAtCommit; the ZIP contains source-tree payload, ARCHIVE_MANIFEST.sha256, and reports/agent-executions/parse.json."
+      "sizeBytes": 41926,
+      "generatedAtCommit": "37009d0a866e02a089b8642149c265d8efeba262",
+      "madeBy": "ArchivalPackager.create after ReconstructionAcpEvidenceArchiveVerifierTest ran its scripted ArchiveEvidenceHarness on the synthetic parse_input program."
+    },
+    {
+      "path": "acp-repair-source-tree.zip",
+      "sha256": "e76492217ddcd0e180b260c6caf6d6b68babfafafe605e98d3b46cba0f04a374",
+      "sizeBytes": 109845,
+      "generatedAtCommit": "78553189c363bbad8c143f1edf9684cf3d30325f",
+      "madeBy": "ArchivalPackager.create after ModuleRevisionGraphTest.releaseRepairFixture completed one accepted ACP repair using its scripted receipt producer."
+    },
+    {
+      "path": "legacy-mvp/summary/SUMMARY.md",
+      "sha256": "d002baa24c561e1b17e57412d2d1ed85b65f921d4b839ed5cb8344e8f3234a9f",
+      "sizeBytes": 5300,
+      "generatedAtCommit": "78553189c363bbad8c143f1edf9684cf3d30325f",
+      "madeBy": "MvpPatchWorkflowTest scripted RepairClientAgentHarness run with legacy-openai provenance; summary checked as text."
+    },
+    {
+      "path": "legacy-mvp/summary/result.json",
+      "sha256": "b2d319e6bcfc2a56cc861e5e453e67d723ca7d411cddd7583929e2bf8699c874",
+      "sizeBytes": 931,
+      "generatedAtCommit": "78553189c363bbad8c143f1edf9684cf3d30325f",
+      "madeBy": "MvpPatchWorkflowTest scripted RepairClientAgentHarness run with legacy-openai provenance; result document retained beside SUMMARY.md."
+    },
+    {
+      "path": "web-agent-acp/eee2320a43e24564bef3d391e8e03aae/input.elf",
+      "sha256": "47ada31b5d3822fd200f46578a7a6795b17f54a04fa74847ceebf24396e0809f",
+      "sizeBytes": 64,
+      "generatedAtCommit": "78553189c363bbad8c143f1edf9684cf3d30325f",
+      "madeBy": "WorkflowAttemptStore wrote a completed reconstruct attempt with harnessCapabilityId agent-acp; copied from its persisted job folder."
+    },
+    {
+      "path": "web-agent-acp/eee2320a43e24564bef3d391e8e03aae/job.json",
+      "sha256": "1cac7a9a795e5b17ed81ba0059b4aed46899106510baa5f745dbd5727cee1d08",
+      "sizeBytes": 474,
+      "generatedAtCommit": "78553189c363bbad8c143f1edf9684cf3d30325f",
+      "madeBy": "WorkflowAttemptStore wrote a completed reconstruct job with harnessCapabilityId agent-acp; absolute binary_path was normalized to input.elf for this public fixture. The test restores the copy-local absolute path before opening."
+    },
+    {
+      "path": "web-agent-acp/eee2320a43e24564bef3d391e8e03aae/workflow-state.json",
+      "sha256": "b2de5e981517f4a5165c5f4fdd16e67a6cba3c6f9753b221a2ea91c8e9a97fc2",
+      "sizeBytes": 1221,
+      "generatedAtCommit": "78553189c363bbad8c143f1edf9684cf3d30325f",
+      "madeBy": "WorkflowAttemptStore wrote a completed reconstruct attempt with harnessCapabilityId agent-acp; copied from its persisted job folder."
+    },
+    {
+      "path": "web-agent-legacy-openai/651175a68a2749eaaa9320c9f02d68b5/input.elf",
+      "sha256": "47ada31b5d3822fd200f46578a7a6795b17f54a04fa74847ceebf24396e0809f",
+      "sizeBytes": 64,
+      "generatedAtCommit": "78553189c363bbad8c143f1edf9684cf3d30325f",
+      "madeBy": "WorkflowAttemptStore wrote a completed reconstruct attempt with harnessCapabilityId agent-legacy-openai; copied from its persisted job folder."
+    },
+    {
+      "path": "web-agent-legacy-openai/651175a68a2749eaaa9320c9f02d68b5/job.json",
+      "sha256": "3bade84462b1257206f9bf545b6d8caa376e84e77dc014e6d1152d2ac444af31",
+      "sizeBytes": 474,
+      "generatedAtCommit": "78553189c363bbad8c143f1edf9684cf3d30325f",
+      "madeBy": "WorkflowAttemptStore wrote a completed reconstruct job with harnessCapabilityId agent-legacy-openai; absolute binary_path was normalized to input.elf for this public fixture. The test restores the copy-local absolute path before opening."
+    },
+    {
+      "path": "web-agent-legacy-openai/651175a68a2749eaaa9320c9f02d68b5/workflow-state.json",
+      "sha256": "bdf4738b4eda1a17c56c6846146d77f4a7be420dc65d3cd55242741bab90e8c0",
+      "sizeBytes": 1231,
+      "generatedAtCommit": "78553189c363bbad8c143f1edf9684cf3d30325f",
+      "madeBy": "WorkflowAttemptStore wrote a completed reconstruct attempt with harnessCapabilityId agent-legacy-openai; copied from its persisted job folder."
     }
   ]
 }

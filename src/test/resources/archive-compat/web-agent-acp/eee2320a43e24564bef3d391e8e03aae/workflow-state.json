@@ -1,0 +1,39 @@
+{
+  "acceptedRevision": null,
+  "attempts": [
+    {
+      "acceptedRevision": null,
+      "candidate": {
+        "revisionId": "compat-fixture",
+        "sourceSha256": "abababababababababababababababababababababababababababababababab"
+      },
+      "createdAt": "2026-09-05T00:00:00Z",
+      "endedAt": "2026-09-05T00:00:00Z",
+      "harnessCapabilityId": "agent-acp",
+      "inputRevisionId": null,
+      "jobId": "eee2320a43e24564bef3d391e8e03aae",
+      "limits": {
+        "idleMs": "15000",
+        "maxOutputBytes": "1048576",
+        "maxToolCalls": "16",
+        "wallClockMs": "60000"
+      },
+      "previousRunId": null,
+      "runId": "run_b08a2ea28ac94433b96ace37ddc06ef5",
+      "startedAt": "2026-09-05T00:00:00Z",
+      "state": "completed",
+      "terminalReason": "COMPLETED",
+      "usage": null,
+      "version": "version_406989556fc04956ab64a12d287676df",
+      "workflow": "reconstruct"
+    }
+  ],
+  "jobId": "eee2320a43e24564bef3d391e8e03aae",
+  "legacy": {
+    "originalJobSha256": "df19a4117c0e0478971d5e3c09bce1b1d06ed3e6f796efcf117fb7446a56682f",
+    "recoveredInterrupted": false,
+    "status": "uploaded"
+  },
+  "schemaVersion": 1,
+  "version": "version_2cff1f98ddc644b48f4fd5627832c853"
+}
