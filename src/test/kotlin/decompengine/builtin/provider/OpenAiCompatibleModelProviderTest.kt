@@ -732,6 +732,28 @@ class OpenAiCompatibleModelProviderTest {
         }
     }
 
+    @Test fun `accounting keeps usage the service reported before the stream broke off`() {
+        val path = temp.resolve("broken.jsonl")
+        server({ exchange, _ -> exchange.sse(events(text("answer"), chunk(finish = "stop"), usage(5, 2, 3))) },
+            attemptObserver = accounting(path)) { provider, count ->
+            assertFailsWith<ModelProviderException> { provider.generate(request()) {} }
+            val row = Json.parseToJsonElement(Files.readString(path).trim()).jsonObject
+            assertEquals(1, count.get())
+            assertEquals(listOf("5", "2", "3"),
+                listOf("inputTokens", "outputTokens", "reasoningTokens").map { row.getValue(it).jsonPrimitive.content })
+            assertEquals("failed", row.getValue("outcome").jsonPrimitive.content)
+        }
+    }
+
+    @Test fun `observer interrupt is kept for the caller`() {
+        server({ exchange, _ -> exchange.sse(success()) }, attemptObserver = { throw InterruptedException() }) { provider, _ ->
+            try {
+                assertEquals("hello", provider.generate(request()) {}.text)
+                assertTrue(Thread.currentThread().isInterrupted)
+            } finally { Thread.interrupted() }
+        }
+    }
+
     @Test fun `observer failure never changes provider response`() {
         server({ exchange, _ -> exchange.sse(success()) }, attemptObserver = { throw IllegalStateException("observer") }) { provider, count ->
             assertEquals("hello", provider.generate(request()) {}.text)
@@ -769,7 +791,11 @@ class OpenAiCompatibleModelProviderTest {
         try {
             val configuration = OpenAiCompatibleConfiguration("http://127.0.0.1:${server.address.port}/v1", "fixture-model", key,
                 allowLoopbackHttp = true, reasoningEffort = effort)
-            test(OpenAiCompatibleModelProvider(configuration, attemptObserver), requests)
+            // Every test checks that no request the server received went unreported.
+            val reported = AtomicInteger()
+            val observer = attemptObserver ?: { _: ModelAttempt -> reported.incrementAndGet(); Unit }
+            test(OpenAiCompatibleModelProvider(configuration, observer), requests)
+            if (attemptObserver == null) assertTrue(reported.get() >= requests.get(), "a sent request was not reported")
             failures.peek()?.let { throw AssertionError("Fixture server failed", it) }
         } finally { server.stop(0); executor.shutdownNow(); assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS)) }
     }

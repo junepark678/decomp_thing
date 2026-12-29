@@ -72,7 +72,7 @@ class OpenAiCompatibleModelProvider(
                         try {
                             attemptObserver?.invoke(ModelAttempt(attempt, startedAt,
                                 Duration.ofNanos(System.nanoTime() - startedNanos), finish, failure, observedUsage))
-                        } catch (_: Exception) { }
+                        } catch (_: InterruptedException) { Thread.currentThread().interrupt() } catch (_: Exception) { }
                     }
                     val attemptDeadline = minOf(deadline, System.nanoTime() + limits.requestTimeout.toNanos())
                     val wire = HttpRequest.newBuilder(configuration.endpoint)
@@ -221,6 +221,7 @@ class OpenAiCompatibleModelProvider(
                     usage = ModelUsage(it.getValue("prompt_tokens").jsonPrimitive.long,
                         it.getValue("completion_tokens").jsonPrimitive.long, false,
                         details?.get("reasoning_tokens")?.takeUnless { value -> value == JsonNull }?.jsonPrimitive?.long)
+                        .also(onUsage) // Known usage survives a stream that fails later.
                 }
                 val choices = chunk.getValue("choices").jsonArray
                 if (choices.size > 1 || (choices.isEmpty() && usage == null)) fail(ModelFailureKind.MALFORMED_RESPONSE)

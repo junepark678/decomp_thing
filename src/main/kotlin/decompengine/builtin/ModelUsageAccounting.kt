@@ -162,16 +162,14 @@ fun printModelUsageAccounting(path: Path, output: java.io.PrintStream = System.o
     return 0
 }
 
-private fun appendAccountingLine(config: ModelUsageAccountingConfiguration, model: String, attempt: ModelAttempt, outcome: String) {
+internal fun appendAccountingLine(config: ModelUsageAccountingConfiguration, model: String, attempt: ModelAttempt, outcome: String) {
     val rawParent = config.path.parent ?: throw IOException("Accounting path unavailable")
-    val roots = config.protectedRoots.map { it.toAbsolutePath().normalize() }
-    var ancestor = rawParent
-    while (!Files.exists(ancestor)) ancestor = ancestor.parent ?: throw IOException("Accounting path unavailable")
-    val candidateParent = ancestor.toRealPath().resolve(ancestor.relativize(rawParent)).normalize()
-    checkOutsideRoots(candidateParent, roots)
+    val roots = config.protectedRoots.map { resolveExistingPart(it.toAbsolutePath().normalize()) }
+    val candidateParent = resolveExistingPart(rawParent)
+    require(roots.none(candidateParent::startsWith)) { "Accounting path is not permitted" }
     Files.createDirectories(candidateParent, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")))
     val realParent = candidateParent.toRealPath()
-    checkOutsideRoots(realParent, roots)
+    require(roots.none(realParent::startsWith)) { "Accounting path is not permitted" }
     val permissions = Files.getPosixFilePermissions(realParent, NOFOLLOW_LINKS)
     require(GROUP_WRITE !in permissions && OTHERS_WRITE !in permissions &&
         Files.getOwner(realParent, NOFOLLOW_LINKS).name == System.getProperty("user.name")) {
@@ -195,21 +193,24 @@ private fun appendAccountingLine(config: ModelUsageAccountingConfiguration, mode
         put("estimated", attempt.usage?.estimated?.let(::JsonPrimitive) ?: JsonNull)
     }.toString() + "\n"
     val bytes = json.toByteArray(Charsets.UTF_8)
-    val interrupted = Thread.interrupted()
-    var interruptedWhileWaiting = false
+    // A cancelled run still accounts for its request: hold the interrupt back until the line is written.
+    var interrupted = Thread.interrupted()
     val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(1)
     val lock = accountingLocks.computeIfAbsent(target) { ReentrantLock() }
     var acquired = false
     try {
-        val remaining = (deadline - System.nanoTime()).coerceAtLeast(0)
-        acquired = lock.tryLock(remaining, TimeUnit.NANOSECONDS)
-        if (!acquired) throw IOException("Accounting file unavailable")
+        while (!acquired) {
+            val remaining = deadline - System.nanoTime()
+            if (remaining <= 0) throw IOException("Accounting file unavailable")
+            try { acquired = lock.tryLock(remaining, TimeUnit.NANOSECONDS) }
+            catch (_: InterruptedException) { interrupted = true }
+        }
         FileChannel.open(target, setOf<OpenOption>(CREATE, READ, WRITE, NOFOLLOW_LINKS),
             PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------"))).use { channel ->
             var fileLock = try { channel.tryLock() } catch (_: java.nio.channels.OverlappingFileLockException) { null }
             while (fileLock == null) {
                 if (System.nanoTime() >= deadline) throw IOException("Accounting file unavailable")
-                Thread.sleep(10)
+                try { Thread.sleep(10) } catch (_: InterruptedException) { interrupted = true }
                 fileLock = try { channel.tryLock() } catch (_: java.nio.channels.OverlappingFileLockException) { null }
             }
             fileLock.use {
@@ -226,19 +227,17 @@ private fun appendAccountingLine(config: ModelUsageAccountingConfiguration, mode
                 channel.force(true)
             }
         }
-    } catch (failure: InterruptedException) {
-        interruptedWhileWaiting = true
-        throw IOException("Accounting file unavailable")
     } finally {
         if (acquired) lock.unlock()
-        if (interrupted || interruptedWhileWaiting) Thread.currentThread().interrupt()
+        if (interrupted) Thread.currentThread().interrupt()
     }
 }
 
-private fun checkOutsideRoots(parent: Path, roots: List<Path>) {
-    require(roots.none { root ->
-        parent.startsWith(root) || (Files.exists(root) && parent.startsWith(root.toRealPath()))
-    }) { "Accounting path is not permitted" }
+/** Follows symbolic links in the part of the path that exists, so a folder can be checked before it is created. */
+private fun resolveExistingPart(path: Path): Path {
+    var ancestor = path
+    while (!Files.exists(ancestor)) ancestor = ancestor.parent ?: throw IOException("Accounting path unavailable")
+    return ancestor.toRealPath().resolve(ancestor.relativize(path)).normalize()
 }
 
 fun defaultModelUsageAccountingPath(): Path {

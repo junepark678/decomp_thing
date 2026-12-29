@@ -105,6 +105,12 @@ class ModelUsageAccountingTest {
             observe(attempt()); observe(attempt(2))
         } finally { System.setErr(original) }
         assertFalse(Files.exists(protected.resolve("new")))
+        // The protected folder itself may not exist yet and may be named through the link.
+        assertThrows(IllegalArgumentException::class.java) {
+            appendAccountingLine(config(protected.resolve("future/usage.jsonl"), listOf(link.resolve("future"))),
+                "model-v1", attempt(), "success")
+        }
+        assertFalse(Files.exists(protected.resolve("future")))
         assertEquals(1, errors.toString().lines().count { it == "Model usage accounting write failed" })
     }
 
@@ -124,6 +130,48 @@ class ModelUsageAccountingTest {
             }
         }
         assertEquals(1, errors.toString().lines().count { it == "Model usage accounting write failed" })
+    }
+
+    @Test fun interruptWhileWaitingForTheFileLockKeepsTheLineAndTheFlag() {
+        val path = temp.resolve("usage.jsonl")
+        val observe = modelUsageAccountingObserver(config(path), "model-v1")
+        observe(attempt())
+        var flagKept = false
+        val writer = Thread { observe(attempt(2)); flagKept = Thread.currentThread().isInterrupted }
+        FileChannel.open(path, WRITE).use { channel ->
+            channel.lock().use {
+                writer.start()
+                Thread.sleep(100)
+                writer.interrupt()
+                Thread.sleep(100)
+            }
+        }
+        writer.join(5_000)
+        assertFalse(writer.isAlive)
+        assertTrue(flagKept)
+        assertEquals(2, readModelUsageAccounting(path).totals.single().requests)
+    }
+
+    @Test fun usageCliPrintsTotalsPerDayUserAndModel() {
+        val path = temp.resolve("usage.jsonl")
+        fun row(day: String, user: String, model: String, tokens: String) = Files.writeString(path,
+            "{\"time\":\"${day}T10:00:00Z\",\"user\":\"$user\",\"model\":\"$model\",$tokens}\n", CREATE, APPEND)
+        val known = "\"inputTokens\":10,\"outputTokens\":4,\"reasoningTokens\":3,\"estimated\":false"
+        row("2026-01-02", "team-a", "m1", known)
+        row("2026-01-02", "team-a", "m1", "\"inputTokens\":1,\"outputTokens\":1,\"reasoningTokens\":null,\"estimated\":true")
+        row("2026-01-02", "team-a", "m2", known)
+        row("2026-01-02", "team-b", "m1", "\"inputTokens\":null,\"outputTokens\":null,\"reasoningTokens\":null,\"estimated\":null")
+        row("2026-01-01", "team-b", "m1", known)
+        val out = ByteArrayOutputStream()
+        val err = ByteArrayOutputStream()
+        assertEquals(0, runModelUsage(listOf("--file", path.toString()), PrintStream(out), PrintStream(err)))
+        assertEquals("""
+            2026-01-01 user=team-b model=m1 requests=1 unknownUsage=0 estimatedUsage=0 input=10 output=4 reasoning=3
+            2026-01-02 user=team-a model=m1 requests=2 unknownUsage=0 estimatedUsage=1 input=11 output=5 reasoning=3
+            2026-01-02 user=team-a model=m2 requests=1 unknownUsage=0 estimatedUsage=0 input=10 output=4 reasoning=3
+            2026-01-02 user=team-b model=m1 requests=1 unknownUsage=1 estimatedUsage=0 input=0 output=0 reasoning=0
+        """.trimIndent() + "\n", out.toString())
+        assertEquals("", err.toString())
     }
 
     @Test fun usageCliDistinguishesMissingDefaultAndExplicitFiles() {
