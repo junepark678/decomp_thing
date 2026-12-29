@@ -36,8 +36,8 @@ no Node and no credentials.
   availability failure of the application, not a `GHIDRA_HOME` you should set.
 - **Exploration** runs the uploaded binary in the mandatory bubblewrap sandbox and needs angr. Set `ANGR_PYTHON` if angr
   is not importable by the default Python.
-- **Agent reconstruction** needs a provisioned ACP agent (`ACP_CONFIG_FILE`; see the README). Evidence-only
-  reconstruction needs no agent.
+- **Agent reconstruction** needs a configured model route: `BASE_URL`, `MODEL` and `API_KEY_FILE` for the default
+  built-in route (see the README). Evidence-only reconstruction needs no agent.
 
 `doctor` checks this toolchain; see [Checking readiness](#checking-readiness).
 

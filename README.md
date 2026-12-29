@@ -146,7 +146,9 @@ Ghidra 12.1.3 is a hash-locked, bundled dependency. `installDist`, ZIP/TAR distr
 Generate a buildable multi-file project and deterministic ZIP bundle with Ghidra evidence and optional bounded LLM reconstruction:
 
 ```bash
-export ACP_CONFIG_FILE=/absolute/private/path/acp-v1.json
+export BASE_URL=https://example.invalid/v1
+export MODEL=your-model
+export API_KEY_FILE=/absolute/private/path/model-api-key
 llm_bin_patch reconstruct ./input/program --output ./output/program-source
 ```
 
