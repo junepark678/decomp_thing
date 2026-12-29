@@ -1,0 +1,6 @@
+$ make --jobs=4 --output-sync=target CC=gcc 'CFLAGS=-std=c11 -g -Wall -Wextra -Werror -Iinclude'
+exit_code=0
+
+[owner:link]
+gcc -std=c11 -g -Wall -Wextra -Werror -Iinclude src/main.c src/modules/reconstructed.c -o build/reconstructed
+

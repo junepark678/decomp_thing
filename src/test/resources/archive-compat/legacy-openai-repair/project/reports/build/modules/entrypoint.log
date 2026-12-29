@@ -1,0 +1,6 @@
+owner=entrypoint
+source=src/main.c
+status=not-run-or-up-to-date
+
+[compiler-output]
+<none>

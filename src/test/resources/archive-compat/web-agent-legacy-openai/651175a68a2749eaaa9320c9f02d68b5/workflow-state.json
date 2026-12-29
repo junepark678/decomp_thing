@@ -1,0 +1,39 @@
+{
+  "acceptedRevision": null,
+  "attempts": [
+    {
+      "acceptedRevision": null,
+      "candidate": {
+        "revisionId": "compat-fixture",
+        "sourceSha256": "abababababababababababababababababababababababababababababababab"
+      },
+      "createdAt": "2026-09-05T00:00:00Z",
+      "endedAt": "2026-09-05T00:00:00Z",
+      "harnessCapabilityId": "agent-legacy-openai",
+      "inputRevisionId": null,
+      "jobId": "651175a68a2749eaaa9320c9f02d68b5",
+      "limits": {
+        "idleMs": "15000",
+        "maxOutputBytes": "1048576",
+        "maxToolCalls": "16",
+        "wallClockMs": "60000"
+      },
+      "previousRunId": null,
+      "runId": "run_13ebb3ae37ed4be48cbe1ef60d5eff2b",
+      "startedAt": "2026-09-05T00:00:00Z",
+      "state": "completed",
+      "terminalReason": "COMPLETED",
+      "usage": null,
+      "version": "version_970b4ad4c69949b08e051a21d7b3a887",
+      "workflow": "reconstruct"
+    }
+  ],
+  "jobId": "651175a68a2749eaaa9320c9f02d68b5",
+  "legacy": {
+    "originalJobSha256": "4ac2a32437f6487887e29afa7eec6c28ef6c8bb9c0aa132cc1e156e914a015a2",
+    "recoveredInterrupted": false,
+    "status": "uploaded"
+  },
+  "schemaVersion": 1,
+  "version": "version_ad78d9502f4449619061b69f85169568"
+}

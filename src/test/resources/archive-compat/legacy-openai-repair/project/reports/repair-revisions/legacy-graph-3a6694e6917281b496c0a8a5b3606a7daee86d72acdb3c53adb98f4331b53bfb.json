@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 2,
+  "budget": {"maximumIndexedModules":100000,"maximumIndexedEntities":2000000,"maximumDependencyEdges":20000000,"maximumSourceFiles":500000,"maximumSourceFileBytes":134217728,"maximumSourceBytes":4294967296,"maximumIndexEvidenceBytes":536870912,"maximumDiagnosticCharacters":1000000,"maximumRegressionInputBytes":1048576,"maximumRegressionInputs":10000,"maximumRegressionArguments":100000,"maximumRequestBytes":4194304,"maximumResponseBytes":16777216,"maximumProjectionBytes":67108864,"maximumContextModules":64,"maximumContextFiles":256,"maximumContextBytes":2097152,"maximumStagingDirectories":512,"maximumStagingBytes":2097152,"maximumPatchFiles":32,"maximumPatchBytes":2097152,"maximumBehaviorStdoutBytes":8388608,"maximumBehaviorStderrBytes":8388608,"maximumBehaviorOutputBytes":16777216,"maximumBehaviorExecutionMillis":5000,"maximumDiscoveryEntries":1000000,"maximumDiscoveryDirectories":100000,"maximumDiscoveryDepth":128,"maximumStateDirectoryEntries":1000000,"maximumGraphLockWaitMillis":10000,"maximumRevisionNodes":10000,"maximumGraphBytes":268435456,"maximumStoredBlobBytes":4294967296},
+  "profileId": "generated-c-make-v1",
+  "profileSha256": "00fc99496420c34fbd9165476a839b2ebff81e6b2c24be76fc19acc9cd5b3391",
+  "editablePaths": ["Makefile", "include/modules/reconstructed.h", "src/main.c", "src/modules/reconstructed.c"],
+  "indexSha256": "3dd6d727bac58fa358d84a88ef83649fec85ec916f8c21dfc8c44d6aeae8f953",
+  "retainedRegressionInputs": [],
+  "regressionCorpusSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "headId": "root_490bd7c9f195205db7e41e06",
+  "nextOrdinal": 1,
+  "storedBlobBytes": 528,
+  "nodes": [
+    {
+      "id": "root_490bd7c9f195205db7e41e06",
+      "parentId": null,
+      "ordinal": 0,
+      "status": "root",
+      "sourceRevisionSha256": "baaca39a6709277c3102eca1348a80817ff940819645c34f34db77f5761725e5",
+      "changedModules": [],
+      "invalidatedModules": [],
+      "evidenceKind": "initial-source",
+      "evidenceArtifact": null,
+      "evidenceSummary": "imported source tree; no full repair validation is implied",
+      "repairMetadata": null,
+      "recoveredAfterCrash": false,
+      "changes": [
+        {"path":"Makefile","beforeSha256":null,"beforeBytes":null,"afterSha256":"f4781a079910dc6794e3fd1e5d2daed43b59c3e3dd8195fc07672c196203c12f","beforeBlobSha256":null,"afterBlobSha256":"f4781a079910dc6794e3fd1e5d2daed43b59c3e3dd8195fc07672c196203c12f","afterBytes":267},
+        {"path":"include/modules/reconstructed.h","beforeSha256":null,"beforeBytes":null,"afterSha256":"621f7609f0390ddd92002c2beefa99304b2c0269237a64286e86e08528110946","beforeBlobSha256":null,"afterBlobSha256":"621f7609f0390ddd92002c2beefa99304b2c0269237a64286e86e08528110946","afterBytes":87},
+        {"path":"src/main.c","beforeSha256":null,"beforeBytes":null,"afterSha256":"540eb8e55f3b7bab60b4611c5324febd469bf05e99b007c323432f579fa13eb7","beforeBlobSha256":null,"afterBlobSha256":"540eb8e55f3b7bab60b4611c5324febd469bf05e99b007c323432f579fa13eb7","afterBytes":88},
+        {"path":"src/modules/reconstructed.c","beforeSha256":null,"beforeBytes":null,"afterSha256":"f578a4b2812e9377f162886b3ddd7540a81657d9d6f89bd9da6440d6ff2a3d7b","beforeBlobSha256":null,"afterBlobSha256":"f578a4b2812e9377f162886b3ddd7540a81657d9d6f89bd9da6440d6ff2a3d7b","afterBytes":86}
+      ]
+    }
+  ],
+  "pending": null
+}

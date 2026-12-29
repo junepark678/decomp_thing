@@ -1,0 +1,6 @@
+owner=link
+status=completed
+
+[build-output]
+gcc -std=c11 -g -Wall -Wextra -Werror -Iinclude src/main.c src/modules/reconstructed.c -o build/reconstructed
+
