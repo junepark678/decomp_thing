@@ -189,7 +189,7 @@ data class AgentContextInput(
 
 data class AgentExecutionLimits(
     val wallClockTimeout: Duration = Duration.ofMinutes(20),
-    val idleTimeout: Duration = Duration.ofMinutes(2),
+    val idleTimeout: Duration = Duration.ofMinutes(10),
     val maxTurns: Int = 64,
     val maxToolCalls: Int = 256,
     val maxOutputBytes: Long = 8L * 1024 * 1024,

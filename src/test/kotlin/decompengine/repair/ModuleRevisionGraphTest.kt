@@ -6,6 +6,9 @@ import decompengine.acp.AcpExecutionCleanupDisposition
 import decompengine.acp.AcpExecutionEvidenceCompleteness
 import decompengine.acp.AcpExecutionEvidenceSnapshot
 import decompengine.acp.AcpExecutionLifecyclePhase
+import decompengine.acp.AcpFilesystemAuditOutcome
+import decompengine.acp.AcpFilesystemAuditReason
+import decompengine.acp.AcpFilesystemAuditRecord
 import decompengine.acp.AcpHarnessProvenance
 import decompengine.acp.AcpInvocationEvidenceSnapshot
 import decompengine.acp.AcpNegotiatedAgentEvidence
@@ -35,6 +38,9 @@ import decompengine.agent.AgentStopReason
 import decompengine.agent.AgentWorkspacePath
 import decompengine.agent.AgentWorkspaceRoot
 import decompengine.agent.AgentHarness
+import decompengine.builtin.BuiltinCapturedExecutionEvidence
+import decompengine.builtin.BuiltinLoopEvidence
+import decompengine.builtin.BuiltinStop
 import decompengine.project.AcpExecutionReceiptDocument
 import decompengine.project.BoundedAgentExecutionEventRecorder
 import decompengine.project.RecoveredFunction
@@ -2981,6 +2987,33 @@ class ModuleRevisionGraphTest {
         assertEquals(0, publishedLineage.reconstructionCount)
         assertEquals(1, publishedLineage.repairCount)
         assertEquals(candidateLineage.source.sourceRevision.sha256, publishedLineage.sourceRevisionSha256)
+    }
+
+    @Test
+    fun `accepted built-in repair archives under its own identity and rejects a changed receipt`() {
+        val fixture = releaseRepairFixture(builtinReceipt = true)
+        val parent = fixture.project.parent
+        val bundle = ArchivalPackager.create(fixture.project, parent.resolve("builtin-repair.zip"))
+        val lineage = ArchivalBundleVerifier.extractAndVerifyCandidateLineage(
+            bundle.archivePath, parent.resolve("builtin-repair-extracted"),
+        )
+
+        val contribution = lineage.source.acceptedAcpContributions.single()
+        assertEquals("repair", contribution.workflow)
+        assertEquals(fixture.receiptPath, contribution.receiptPath)
+        assertEquals(fixture.relativePath, contribution.changes.single().path)
+        assertEquals(null, contribution.session, "a built-in repair must not claim an ACP session")
+
+        val tampered = parent.resolve("builtin-repair-tampered.zip")
+        rewriteArchive(bundle.archivePath, tampered) { entries ->
+            val receipt = entries.getValue(fixture.receiptPath).decodeToString()
+            entries[fixture.receiptPath] = receipt.replace("\"modelCalls\":2", "\"modelCalls\":3").toByteArray()
+                .also { assertFalse(it.contentEquals(receipt.toByteArray())) }
+        }
+        val failure = assertFailsWith<IllegalArgumentException> {
+            ArchivalBundleVerifier.extractAndVerify(tampered, parent.resolve("builtin-repair-rejected"))
+        }
+        assertTrue(failure.message.orEmpty().contains("receipt"), failure.message)
     }
 
     @Test
@@ -6710,6 +6743,7 @@ class ModuleRevisionGraphTest {
         budget: RepairResourceBudget = RepairResourceBudget(),
         legacyRejectedPrefix: Boolean = false,
         legacyPrefixHasChanges: Boolean = true,
+        builtinReceipt: Boolean = false,
     ): ReleaseRepairFixture {
         require(!abandonProvisional || includeProvisional)
         val project = generatedProject(undispatchedFallback, profile, temporaryParent)
@@ -6876,7 +6910,8 @@ class ModuleRevisionGraphTest {
                     regressionCorpusSha256 = corpus.sha256,
                 ),
             )
-            val document = completeAcpReceiptDocument(project, attempt, relative, before, after)
+            val document = if (builtinReceipt) completeBuiltinReceiptDocument(project, attempt, relative, before, after)
+                else completeAcpReceiptDocument(project, attempt, relative, before, after)
             graph.persistAndBindAgentInvocation(attempt, document)
             graph.installCandidate(attempt, mapOf(relative to after))
             val proof = archiveValidationProofFixture(graph, attempt, project, corpus.inputs)
@@ -7267,6 +7302,54 @@ class ModuleRevisionGraphTest {
                 attempt.id,
             ),
         )
+    }
+
+    private fun completeBuiltinReceiptDocument(
+        project: Path,
+        attempt: ModuleRevisionAttempt,
+        relativePath: String,
+        before: ByteArray,
+        after: ByteArray,
+    ): AcpExecutionReceiptDocument {
+        val workspacePath = AgentWorkspacePath("project", relativePath)
+        val request = AgentExecutionRequest(
+            objective = "repair one module",
+            workspaceRoots = listOf(AgentWorkspaceRoot("project", project)),
+            accessPolicy = AgentAccessPolicy(
+                listOf(AgentPathRule(workspacePath, setOf(AgentOperation.READ_FILE, AgentOperation.WRITE_FILE))),
+            ),
+        )
+        val changes = listOf(AgentFileChange(
+            workspacePath, AgentFileChangeKind.MODIFIED, sha256(before), sha256(after), after.size.toLong(),
+        ))
+        val loop = BuiltinLoopEvidence(
+            stop = BuiltinStop.VALIDATION_REQUIRED, records = emptyList(), modelCalls = 2, toolCalls = 1,
+            inputTokens = 20, outputTokens = 10, estimatedUsage = false, cleanupComplete = true,
+            candidateChanges = changes,
+            factoryProvenance = AcpHarnessProvenance(
+                harness = "builtin", implementationId = "builtin-loop-v1", agentExecutionContractVersion = 1,
+                acpProtocolVersion = null, acpSdkVersion = null, configurationSha256 = "a".repeat(64),
+                deprecated = false, model = "fixture-model",
+            ),
+        )
+        val write = AcpFilesystemAuditRecord(
+            0, "call-1", "fs/write_text_file", sha256(relativePath.toByteArray()), workspacePath,
+            AcpFilesystemAuditOutcome.ALLOWED, AcpFilesystemAuditReason.COMPLETED,
+        )
+        val recorder = BoundedAgentExecutionEventRecorder().also { it.record(AgentFileChangeEvent(0, changes.single())) }
+        return requireNotNull(AcpExecutionReceiptDocument.captureOrNull(
+            request,
+            sha256("bounded failure".toByteArray()),
+            AgentExecutionReceipt(
+                AgentExecutionRequestBinding.capture(request),
+                AgentExecutionOutcome.Returned(AgentExecutionResult(AgentStopReason.COMPLETED, "complete", changes)),
+                BuiltinCapturedExecutionEvidence(loop, listOf(write), changes),
+            ),
+            recorder.receiptSnapshot(),
+            TRACE_REPAIR_ACP_RECEIPT_KIND,
+            TRACE_REPAIR_ACP_TASK_FIELD,
+            attempt.id,
+        ))
     }
 
     private class SimulatedRepairCrash : Error("simulated repair process crash")

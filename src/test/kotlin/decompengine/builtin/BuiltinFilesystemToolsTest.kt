@@ -95,7 +95,7 @@ class BuiltinFilesystemToolsTest {
         }
         val input = initial() + ("source.c" to "needle\n".repeat(101).toByteArray())
         val execution = captured(model, input)
-        assertEquals(BuiltinStop.VALIDATION_REQUIRED, evidence(execution).loop.stop)
+        assertEquals(BuiltinStop.NO_CHANGE, evidence(execution).loop.stop)
         assertTrue(execution.result.changes.isEmpty())
     }
 

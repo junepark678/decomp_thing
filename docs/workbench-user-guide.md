@@ -105,7 +105,8 @@ endianness, OS ABI, object type, machine, entry point, header counts) and **noth
 
 - **Start automatic exploration** runs the binary in the sandbox to generate validation inputs. It needs angr. On a host
   without angr, the attempt ends `FAILED`.
-- **Generate source tree** runs archival reconstruction. By default it uses the configured ACP agent. To use the
+- **Generate source tree** runs archival reconstruction. By default it uses the built-in model route selected by
+  `BASE_URL`, `MODEL`, and the private `API_KEY_FILE`. Set `ACP_HARNESS=acp` to use the explicit ACP route. To use the
   evidence-only policy instead, start the launcher with `WEB_RECONSTRUCTION_MODE=evidence-only` in its environment.
   There is no fallback: a missing agent never silently switches to evidence-only.
 

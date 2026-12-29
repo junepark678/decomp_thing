@@ -31,6 +31,7 @@ class SecureRepairRuntimeSurfaceTest {
         val history = createTempDirectory("repair-harness-selection-").resolve("history.json")
 
         assertEquals(null, RepairRuntimeConfiguration("profile", history).harnessOverride)
+        assertEquals("builtin", RepairRuntimeConfiguration("profile", history, harnessOverride = "builtin").harnessOverride)
         assertEquals("acp", RepairRuntimeConfiguration("profile", history, harnessOverride = "acp").harnessOverride)
         assertEquals(
             "legacy-openai",
@@ -157,9 +158,9 @@ class SecureRepairRuntimeSurfaceTest {
         assertFalse(gateCode.contains("getContextClassLoader"), gateCode)
         assertTrue(gateCode.contains("decompengine/acp/AcpHarnessFactory.INSTANCE"), gateCode)
         assertTrue(gateCode.contains("decompengine/acp/AcpHarnessFactory.fromEnvironment"), gateCode)
-        assertTrue(gateCode.contains("decompengine/acp/AcpHarnessSelection.createHarness"), gateCode)
+        assertTrue(gateCode.contains("decompengine/acp/AcpHarnessSelection.createRepairHarness"), gateCode)
         assertEquals(1, Regex("AcpHarnessFactory.fromEnvironment").findAll(gateCode).count(), gateCode)
-        assertEquals(1, Regex("AcpHarnessSelection.createHarness").findAll(gateCode).count(), gateCode)
+        assertEquals(1, Regex("AcpHarnessSelection.createRepairHarness").findAll(gateCode).count(), gateCode)
         assertFalse(gateCode.contains("decompengine/repair/HttpOpenAiCompatibleRepairClient"), gateCode)
         assertFalse(gateCode.contains("decompengine/repair/RepairClientAgentHarness"), gateCode)
 

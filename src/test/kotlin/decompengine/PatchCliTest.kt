@@ -297,12 +297,12 @@ class PatchCliTest {
     }
 
     @Test
-    fun `legacy API variables do not trigger an implicit direct patch workflow`() {
+    fun `the default built-in route refuses API KEY and requires API KEY FILE`() {
         val failure = assertFailsWith<IllegalArgumentException> {
             selectPatchStrategy(null, legacyEnvironment())
         }
 
-        assertTrue(failure.message.orEmpty().contains("ACP_CONFIG_FILE is required"))
+        assertTrue(failure.message.orEmpty().contains("API_KEY_FILE"))
     }
 
     @Test

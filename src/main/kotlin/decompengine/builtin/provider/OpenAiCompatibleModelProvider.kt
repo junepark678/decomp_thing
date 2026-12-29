@@ -23,6 +23,7 @@ class OpenAiCompatibleConfiguration(
     internal val apiKey: String,
     internal val supportsTools: Boolean = true,
     allowLoopbackHttp: Boolean = false,
+    internal val reasoningEffort: String? = null,
 ) {
     internal val endpoint: URI
     init {
@@ -34,6 +35,7 @@ class OpenAiCompatibleConfiguration(
             require(uri.port == -1 || uri.port in 1..65535)
             require(model.matches(Regex("[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}")))
             require(apiKey.isNotBlank() && apiKey.length <= 8192 && apiKey.all { it.code in 33..126 })
+            require(reasoningEffort == null || reasoningEffort in setOf("low", "medium", "high", "xhigh", "max"))
             URI(baseUrl.trimEnd('/') + "/chat/completions")
         } catch (_: Exception) { throw ModelProviderException(ModelFailureKind.CONFIGURATION) }
     }
@@ -41,7 +43,10 @@ class OpenAiCompatibleConfiguration(
 }
 
 /** Streaming Chat Completions is confined to this adapter; the harness sees ModelProvider v1. */
-class OpenAiCompatibleModelProvider(private val configuration: OpenAiCompatibleConfiguration) : ModelProvider {
+class OpenAiCompatibleModelProvider(
+    private val configuration: OpenAiCompatibleConfiguration,
+    private val attemptObserver: ((ModelAttempt) -> Unit)? = null,
+) : ModelProvider {
     override val identity = ModelProviderIdentity("openai-compatible/${sha256(configuration.endpoint.toASCIIString())}", configuration.model)
 
     override fun generate(request: ModelRequest, onEvent: (ModelEvent) -> Unit): ModelResponse {
@@ -56,6 +61,19 @@ class OpenAiCompatibleModelProvider(private val configuration: OpenAiCompatibleC
             .build().use { client ->
                 for (attempt in 1..limits.maxRetries + 1) {
                     checkActive(request, deadline)
+                    val startedAt = Instant.now()
+                    val startedNanos = System.nanoTime()
+                    var observed = false
+                    var observedUsage: ModelUsage? = null
+                    // Reports this attempt once; accounting can never change the result.
+                    fun observe(finish: ModelFinishReason? = null, failure: ModelFailureKind? = null) {
+                        if (observed) return
+                        observed = true
+                        try {
+                            attemptObserver?.invoke(ModelAttempt(attempt, startedAt,
+                                Duration.ofNanos(System.nanoTime() - startedNanos), finish, failure, observedUsage))
+                        } catch (_: InterruptedException) { Thread.currentThread().interrupt() } catch (_: Exception) { }
+                    }
                     val attemptDeadline = minOf(deadline, System.nanoTime() + limits.requestTimeout.toNanos())
                     val wire = HttpRequest.newBuilder(configuration.endpoint)
                         .header("Authorization", "Bearer ${configuration.apiKey}")
@@ -63,7 +81,12 @@ class OpenAiCompatibleModelProvider(private val configuration: OpenAiCompatibleC
                         .timeout(minOf(limits.requestTimeout, remaining(deadline)))
                         .POST(HttpRequest.BodyPublishers.ofByteArray(body)).build()
                     val stream = BoundedBody(limits.maxResponseBytes)
-                    val exchange = try { client.sendAsync(wire) { stream } }
+                    val exchange = try { client.sendAsync(wire) { info ->
+                        if (info.statusCode() != 200) {
+                            stream.setLimit(minOf(limits.maxResponseBytes, ERROR_CLASSIFICATION_MAX_BYTES))
+                        }
+                        stream
+                    } }
                     catch (_: Exception) { fail(ModelFailureKind.TRANSPORT) }
                     try {
                         val response = await(exchange, request, attemptDeadline)
@@ -80,22 +103,35 @@ class OpenAiCompatibleModelProvider(private val configuration: OpenAiCompatibleC
                                 else -> ModelFailureKind.TRANSPORT
                             }
                             val transient = status in setOf(408, 429, 500, 502, 503, 504)
-                            stream.close() // Never consume or retain error bodies, even when they echo secrets.
+                            val errorBody = readErrorClassificationBody(stream, request, attemptDeadline)
+                            stream.close() // Discard the bounded classification body immediately.
+                            if (errorBody != null && isPolicyRefusal(errorBody))
+                                throw ModelProviderException(ModelFailureKind.REFUSAL, false, status)
+                            // A body too large to classify could hide a refusal, so it is never retried.
+                            if (errorBody == null) throw ModelProviderException(kind, false, status)
                             if (!transient || attempt > limits.maxRetries) {
                                 throw ModelProviderException(kind, transient, status)
                             }
                             val guidance = response.headers().firstValue("Retry-After").orElse(null)
                             val delay = retryDelay(guidance, attempt, limits, kind, status)
                             if (delay >= remaining(deadline)) throw ModelProviderException(kind, true, status)
+                            observe(failure = kind)
                             onEvent(ModelEvent.Retrying(attempt, kind, delay))
                             pause(delay, request, deadline)
                             continue
                         }
                         if (response.headers().firstValue("Content-Type").orElse("").substringBefore(';').trim()
                             .lowercase() != "text/event-stream") fail(ModelFailureKind.MALFORMED_RESPONSE)
-                        return decode(stream, request, attemptDeadline, body.size, secrets, attempt, onEvent)
+                        val result = decode(stream, request, attemptDeadline, body.size, secrets, attempt, onEvent) {
+                            observedUsage = it
+                        }
+                        observe(finish = result.finishReason)
+                        return result
+                    } catch (failure: Throwable) {
+                        observe(failure = (failure as? ModelProviderException)?.kind)
+                        throw failure
                     } finally {
-                        // Own the subscriber before headers arrive, including cancellation races.
+                        // Own and close the subscriber before headers arrive, including cancellation races.
                         stream.close()
                         if (!exchange.isDone) exchange.cancel(true)
                     }
@@ -113,6 +149,7 @@ class OpenAiCompatibleModelProvider(private val configuration: OpenAiCompatibleC
         json.writeBooleanField("stream", true)
         json.writeBooleanField("store", false)
         json.writeNumberField("max_completion_tokens", request.limits.maxOutputTokens)
+        configuration.reasoningEffort?.let { json.writeStringField("reasoning_effort", it) }
         json.writeObjectFieldStart("stream_options"); json.writeBooleanField("include_usage", true); json.writeEndObject()
         json.writeArrayFieldStart("messages")
         request.messages.forEach { message ->
@@ -152,7 +189,7 @@ class OpenAiCompatibleModelProvider(private val configuration: OpenAiCompatibleC
 
     private fun decode(
         stream: BoundedBody, request: ModelRequest, deadline: Long, inputBytes: Int,
-        secrets: List<String>, attempt: Int, onEvent: (ModelEvent) -> Unit,
+        secrets: List<String>, attempt: Int, onEvent: (ModelEvent) -> Unit, onUsage: (ModelUsage) -> Unit,
     ): ModelResponse {
         val limits = request.limits
         val text = StringBuilder()
@@ -174,11 +211,17 @@ class OpenAiCompatibleModelProvider(private val configuration: OpenAiCompatibleC
                 val textDeltas = mutableListOf<String>()
                 try {
                 val chunk = parseProviderObject(payload, limits.maxEventBytes)
-                if ("error" in chunk) fail(ModelFailureKind.MALFORMED_RESPONSE)
+                if ("error" in chunk) {
+                    if (isPolicyRefusal(chunk["error"])) fail(ModelFailureKind.REFUSAL)
+                    fail(ModelFailureKind.MALFORMED_RESPONSE)
+                }
                 chunk["usage"]?.takeUnless { it == JsonNull }?.jsonObject?.let {
                     if (usage != null) fail(ModelFailureKind.MALFORMED_RESPONSE)
+                    val details = it["completion_tokens_details"]?.takeUnless { value -> value == JsonNull }?.jsonObject
                     usage = ModelUsage(it.getValue("prompt_tokens").jsonPrimitive.long,
-                        it.getValue("completion_tokens").jsonPrimitive.long, false)
+                        it.getValue("completion_tokens").jsonPrimitive.long, false,
+                        details?.get("reasoning_tokens")?.takeUnless { value -> value == JsonNull }?.jsonPrimitive?.long)
+                        .also(onUsage) // Known usage survives a stream that fails later.
                 }
                 val choices = chunk.getValue("choices").jsonArray
                 if (choices.size > 1 || (choices.isEmpty() && usage == null)) fail(ModelFailureKind.MALFORMED_RESPONSE)
@@ -192,9 +235,8 @@ class OpenAiCompatibleModelProvider(private val configuration: OpenAiCompatibleC
                         textDeltas += value
                     }
                     delta["refusal"]?.takeUnless { it == JsonNull }?.let {
-                        val value = it.jsonPrimitive.also { p -> require(p.isString) }.content
-                        outputBytes += value.toByteArray().size
-                        textDeltas += value
+                        it.jsonPrimitive.also { p -> require(p.isString) }
+                        fail(ModelFailureKind.REFUSAL)
                     }
                     if ("function_call" in delta) fail(ModelFailureKind.UNSUPPORTED_FEATURE)
                     delta["tool_calls"]?.jsonArray?.forEach { element ->
@@ -250,6 +292,7 @@ class OpenAiCompatibleModelProvider(private val configuration: OpenAiCompatibleC
             (finish == ModelFinishReason.TOOL_CALLS) != calls.isNotEmpty()) fail(ModelFailureKind.MALFORMED_RESPONSE)
         // Unknown tokenizers use one UTF-8 byte per token as a conservative measured equivalent.
         val measured = usage ?: ModelUsage(inputBytes.toLong(), outputBytes, true)
+        onUsage(measured)
         if (measured.outputTokens > limits.maxOutputTokens) fail(ModelFailureKind.RESOURCE_EXHAUSTED)
         calls.forEach { onEvent(ModelEvent.ToolCall(it)) }
         onEvent(ModelEvent.Usage(measured))
@@ -271,6 +314,44 @@ class OpenAiCompatibleModelProvider(private val configuration: OpenAiCompatibleC
 }
 
 private fun fail(kind: ModelFailureKind): Nothing = throw ModelProviderException(kind)
+
+private const val ERROR_CLASSIFICATION_MAX_BYTES = 64 * 1024
+private val ERROR_CLASSIFICATION_TIMEOUT = Duration.ofSeconds(2)
+
+/** Only stable machine-readable codes and types are inspected; error prose is never matched or retained. */
+private fun isPolicyRefusal(value: JsonElement?): Boolean {
+    val error = value as? JsonObject ?: return false
+    val known = setOf("content_policy_violation", "policy_violation", "content_filter", "refusal", "safety_violation",
+        "cyber_policy", "cyber_policy_violation")
+    return listOf("code", "type").any { field ->
+        val token = error[field]?.jsonPrimitive?.contentOrNull?.lowercase() ?: return@any false
+        token in known
+    }
+}
+
+/** Returns null when the body exceeds its limit, and an empty array when it does not finish in time. */
+private fun readErrorClassificationBody(body: BoundedBody, request: ModelRequest, attemptDeadline: Long): ByteArray? {
+    val deadline = minOf(attemptDeadline, System.nanoTime() + ERROR_CLASSIFICATION_TIMEOUT.toNanos())
+    val result = ByteArrayOutputStream()
+    var tooLarge = false
+    val complete = try {
+        while (true) {
+            val bytes = body.next(request, deadline, Duration.ofNanos(maxOf(1, deadline - System.nanoTime()))) ?: break
+            result.write(bytes)
+        }
+        true
+    } catch (failure: ModelProviderException) {
+        if (failure.kind == ModelFailureKind.CANCELLED) throw failure
+        tooLarge = failure.kind == ModelFailureKind.RESOURCE_EXHAUSTED
+        false
+    }
+    if (request.cancellation.isCancellationRequested() || Thread.currentThread().isInterrupted) fail(ModelFailureKind.CANCELLED)
+    return if (tooLarge) null else if (complete) result.toByteArray() else ByteArray(0)
+}
+
+private fun isPolicyRefusal(body: ByteArray): Boolean = try {
+    isPolicyRefusal(parseProviderObject(body.decodeToString(), ERROR_CLASSIFICATION_MAX_BYTES)["error"])
+} catch (_: Exception) { false }
 private fun remaining(deadline: Long): Duration = Duration.ofNanos(maxOf(1, deadline - System.nanoTime()))
 private fun checkActive(request: ModelRequest, deadline: Long) {
     if (request.cancellation.isCancellationRequested() || Thread.currentThread().isInterrupted) fail(ModelFailureKind.CANCELLED)
@@ -323,16 +404,18 @@ private fun retryDelay(
 }
 
 /** One demanded body batch, plus a terminal signal; no unbounded read thread or publisher queue. */
-private class BoundedBody(private val limit: Int) : HttpResponse.BodySubscriber<BoundedBody>, AutoCloseable {
+private class BoundedBody(initialLimit: Int) : HttpResponse.BodySubscriber<BoundedBody>, AutoCloseable {
     private val queue = ArrayBlockingQueue<Any>(2)
     @Volatile private var subscription: Flow.Subscription? = null
     @Volatile private var closed = false
+    @Volatile private var limit = initialLimit
     private var total = 0L
     override fun getBody(): CompletionStage<BoundedBody> = CompletableFuture.completedFuture(this)
     override fun onSubscribe(value: Flow.Subscription) {
         subscription = value
         if (closed) value.cancel() else value.request(1)
     }
+    fun setLimit(value: Int) { limit = value }
     override fun onNext(item: List<ByteBuffer>) {
         val size = item.sumOf { it.remaining().toLong() }
         total += size

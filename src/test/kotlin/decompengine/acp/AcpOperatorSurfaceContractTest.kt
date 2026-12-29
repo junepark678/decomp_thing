@@ -25,6 +25,7 @@ class AcpOperatorSurfaceContractTest {
         ))
 
         val selection = AcpHarnessFactory.fromEnvironment(mapOf(
+            "ACP_HARNESS" to "acp",
             "ACP_CONFIG_FILE" to privateConfig.toString(),
         ))
         val configuration = assertNotNull(selection.configuration)
@@ -68,10 +69,12 @@ class AcpOperatorSurfaceContractTest {
             PosixFilePermission.OWNER_WRITE,
         ))
         val firstSecret = AcpHarnessFactory.fromEnvironment(mapOf(
+            "ACP_HARNESS" to "acp",
             "ACP_CONFIG_FILE" to secretConfig.toString(),
             "ACP_AGENT_SECRET" to "operator-secret-one",
         ))
         val secondSecret = AcpHarnessFactory.fromEnvironment(mapOf(
+            "ACP_HARNESS" to "acp",
             "ACP_CONFIG_FILE" to secretConfig.toString(),
             "ACP_AGENT_SECRET" to "operator-secret-two",
         ))

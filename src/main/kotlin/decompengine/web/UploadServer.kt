@@ -7,6 +7,7 @@ import java.util.concurrent.TimeUnit
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import decompengine.acp.AcpHarnessFactory
+import decompengine.acp.BuiltinUsageContext
 import decompengine.acp.AcpHarnessProvenance
 import decompengine.exploration.AutomaticExplorer
 import decompengine.exploration.CandidateInput
@@ -90,7 +91,10 @@ class SourceTreeJobReconstructor(
     override fun reconstruct(job: Job, reportsDir: Path) {
         BestEffortProgressJournal(reportsDir, "reconstruction", environment.values).use { progress ->
             try {
-                val strategy = selectWebReconstructionStrategy(environment, progress)
+                val strategy = selectWebReconstructionStrategy(
+                    environment, progress,
+                    usageContext = BuiltinUsageContext("web", listOf(reportsDir)),
+                )
                 java.nio.file.Files.createDirectories(reportsDir)
                 java.nio.file.Files.writeString(
                     reportsDir.resolve(WEB_RECONSTRUCTION_HARNESS_REPORT),
@@ -127,6 +131,7 @@ internal fun selectWebReconstructionStrategy(
     environment: Map<String, String>,
     progress: AgentWorkflowProgress = AgentWorkflowProgress.NONE,
     profile: ReconstructionProfile = ReconstructionProfiles.default,
+    usageContext: BuiltinUsageContext? = null,
 ): WebReconstructionStrategy {
     val configuredMode = environment[WEB_RECONSTRUCTION_MODE_ENVIRONMENT] ?: WebReconstructionMode.AGENT.configurationValue
     return when (configuredMode) {
@@ -135,7 +140,7 @@ internal fun selectWebReconstructionStrategy(
             WebReconstructionStrategy(
                 WebReconstructionMode.AGENT,
                 BoundedLlmModuleReconstructor(
-                    selection.createHarness(),
+                    selection.createHarness(usageContext),
                     harnessProvenanceDescriptor = selection.provenance.stableDescriptor,
                     progress = progress,
                 ),
@@ -168,6 +173,8 @@ internal fun renderWebReconstructionHarnessSelection(strategy: WebReconstruction
             put("harness", provenance.harness)
             put("implementationId", provenance.implementationId)
             put("agentExecutionContractVersion", provenance.agentExecutionContractVersion)
+            put("model", provenance.model?.let(::JsonPrimitive) ?: JsonNull)
+            put("reasoningEffort", provenance.reasoningEffort?.let(::JsonPrimitive) ?: JsonNull)
             put(
                 "acpProtocolVersion",
                 provenance.acpProtocolVersion?.let(::JsonPrimitive) ?: JsonNull,
@@ -318,6 +325,8 @@ class UploadServer(
     private val harnessReadiness = WebHarnessReadinessProjector()
     private val agentPreflight = WebAgentPreflight(configurationIdentity = {
         (authenticationInspector as? WebObservedAuthenticationInspector)?.configurationIdentity()
+    }, routeSummary = {
+        (authenticationInspector as? WebObservedAuthenticationInspector)?.routeSummary()
     }) { cancellation ->
         check(withActiveRequest {
             authenticationInspector(decompengine.agent.AgentCancellation {

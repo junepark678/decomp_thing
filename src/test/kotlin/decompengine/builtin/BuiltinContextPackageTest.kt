@@ -154,7 +154,7 @@ class BuiltinContextPackageTest {
             emptySet(), RepairResourceBudget(), { root -> request(listOf(AgentContextInput("large", large)),
                 listOf(AgentPathRule(AgentWorkspacePath("project", "source.c"), setOf(AgentOperation.READ_FILE))), root) }) {}
         val proof = assertIs<BuiltinCapturedExecutionEvidence>(execution.receipt.providerEvidence)
-        assertEquals(BuiltinStop.VALIDATION_REQUIRED, proof.loop.stop)
+        assertEquals(BuiltinStop.NO_CHANGE, proof.loop.stop)
         assertFalse(proof.loop.contextEntries.single().included)
         assertEquals("read_evidence", proof.contextAudit.single().tool)
     }

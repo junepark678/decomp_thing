@@ -383,11 +383,15 @@ internal class WebHarnessReadinessProjector(
                 else -> WebPrerequisite.AVAILABLE
             }, ghidra, repairValidator)
             val selected = environment["ACP_HARNESS"]
-            if (selected != null && selected != "acp" && selected != "legacy-openai") {
+            if (selected != null && selected !in setOf("builtin", "acp", "legacy-openai")) {
                 return WebHarnessReadiness("unsupported", "HARNESS_UNSUPPORTED", "The configured harness selection is not supported.",
                     prerequisites = facts(WebPrerequisite.HARNESS_UNSUPPORTED, null))
             }
-            if ((selected == null || selected == "acp") && environment["ACP_CONFIG_FILE"].isNullOrBlank()) {
+            if (selected == "acp" && environment["ACP_CONFIG_FILE"].isNullOrBlank()) {
+                return WebHarnessReadiness("unavailable", "HARNESS_NOT_CONFIGURED", "No agent harness is configured.",
+                    prerequisites = facts(WebPrerequisite.HARNESS_MISSING, null))
+            }
+            if (selected == null && listOf("BASE_URL", "API_KEY_FILE", "MODEL").none(environment::containsKey)) {
                 return WebHarnessReadiness("unavailable", "HARNESS_NOT_CONFIGURED", "No agent harness is configured.",
                     prerequisites = facts(WebPrerequisite.HARNESS_MISSING, null))
             }
@@ -423,7 +427,18 @@ internal class WebHarnessReadinessProjector(
                     "Helper identity changed during inspection. Inspect the agent again to check readiness.", identity,
                     prerequisites = facts(WebPrerequisite.AVAILABLE, null))
             }
-            return WebHarnessReadiness("supported", null, "An agent harness, sandbox helpers and bundled Ghidra are available.", identity, key,
+            val routeMessage = if (selection.kind == decompengine.acp.AcpHarnessKind.BUILTIN) {
+                val limits = checkNotNull(selection.builtinLimits)
+                val usage = selection.usageLabel?.let { " Usage recording enabled for $it." }
+                    ?: " Usage recording disabled."
+                "Configured builtin route for model ${selection.model}; context=${limits.maxContextBytes} bytes, " +
+                    "tool result=${limits.maxToolResultBytes} bytes, input=${limits.maxInputTokens} tokens, " +
+                    "output=${limits.maxOutputTokens} tokens, request timeout=${limits.provider.requestTimeout.toMillis()} ms, " +
+                    "stream idle=${limits.provider.streamIdleTimeout.toMillis()} ms, " +
+                    "overall timeout=${limits.provider.overallTimeout.toMillis()} ms.$usage "
+            } else "An agent harness is configured. "
+            return WebHarnessReadiness("supported", null,
+                "$routeMessage Sandbox helpers and bundled Ghidra are available.", identity, key,
                 facts(WebPrerequisite.AVAILABLE, true))
         }
 
@@ -443,7 +458,11 @@ internal class WebHarnessReadinessProjector(
 
         /** Stable public identity of the configured agent selection; never a path or configuration value. */
         fun agentHarnessCapabilityId(environment: Map<String, String> = System.getenv()): String =
-            if (environment["ACP_HARNESS"] == "legacy-openai") "agent-legacy-openai" else "agent-acp"
+            when (environment["ACP_HARNESS"]) {
+                "acp" -> "agent-acp"
+                "legacy-openai" -> "agent-legacy-openai"
+                else -> "agent-builtin"
+            }
 
         // Presence only: the analysis run re-verifies the bundle, and launching it here would not be bounded.
         private fun bundledGhidraPresent(): Boolean = try {

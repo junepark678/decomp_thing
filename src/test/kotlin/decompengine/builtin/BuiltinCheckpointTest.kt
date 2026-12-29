@@ -72,7 +72,7 @@ class BuiltinCheckpointTest {
         }, reopened).resumeReceipt(request(), reference, acceptedRevision) {}
         assertEquals(1, calls); assertEquals(0, reopened.executions); assertTrue(reopened.closed)
         val evidence = assertIs<BuiltinLoopEvidence>(receipt.providerEvidence)
-        assertEquals(BuiltinStop.VALIDATION_REQUIRED, evidence.stop)
+        assertEquals(BuiltinStop.NO_CHANGE, evidence.stop)
         assertEquals(2, evidence.modelCalls); assertEquals(1, evidence.toolCalls)
         assertEquals(200, evidence.inputTokens); assertEquals(20, evidence.outputTokens)
         assertTrue(evidence.journal!!.complete); assertFalse(evidence.journal.indeterminate)
@@ -135,7 +135,7 @@ class BuiltinCheckpointTest {
             // A failed precondition is not an execution and must not consume the valid checkpoint.
             if (change == "source") Files.writeString(fixture.source, "candidate")
             val corrected = harness(fixture, ModelProvider { _, _ -> calls++; answer() }).resumeReceipt(request(), reference, acceptedRevision) {}
-            assertEquals(BuiltinStop.VALIDATION_REQUIRED, assertIs<BuiltinLoopEvidence>(corrected.providerEvidence).stop)
+            assertEquals(BuiltinStop.NO_CHANGE, assertIs<BuiltinLoopEvidence>(corrected.providerEvidence).stop)
             assertEquals(1, calls)
         }
         val freshFixture = fixture("missing-fresh-provider")
@@ -180,7 +180,7 @@ class BuiltinCheckpointTest {
                 secrets = listOf(secret)).executeReceipt(request()) {}
             val evidence = assertIs<BuiltinLoopEvidence>(receipt.providerEvidence)
             // The suspend point after the tool call is skipped: the run continues to its own outcome.
-            assertEquals(BuiltinStop.VALIDATION_REQUIRED, evidence.stop, name)
+            assertEquals(BuiltinStop.NO_CHANGE, evidence.stop, name)
             assertEquals(2, evidence.modelCalls, name)
             assertNull(evidence.checkpoint, name); assertNull(receipt.requireResult().session, name)
             val checkpoints = BuiltinJournal.inspect(fixture.journal, AgentExecutionRequestBinding.capture(request()), evidence.journal!!.commitment)
@@ -207,7 +207,7 @@ class BuiltinCheckpointTest {
         assertContentEquals(before, Files.readAllBytes(fixture.journal.path))
         val resumed = harness(fixture, ModelProvider { _, _ -> answer() }, secrets = listOf("private-secret"))
             .resumeReceipt(request(), reference, acceptedRevision) {}
-        assertEquals(BuiltinStop.VALIDATION_REQUIRED, assertIs<BuiltinLoopEvidence>(resumed.providerEvidence).stop)
+        assertEquals(BuiltinStop.NO_CHANGE, assertIs<BuiltinLoopEvidence>(resumed.providerEvidence).stop)
     }
 
     @Test fun `typed tool argument collisions persist as markers in a checkpoint never offered for resume`() {
@@ -218,7 +218,7 @@ class BuiltinCheckpointTest {
         val receipt = harness(fixture, ModelProvider { _, _ -> if (turn++ == 0) answer(listOf(seek)) else answer() },
             Session(fixture.source, seek = true), secrets = listOf(secret)).executeReceipt(request()) {}
         val evidence = assertIs<BuiltinLoopEvidence>(receipt.providerEvidence)
-        assertEquals(BuiltinStop.VALIDATION_REQUIRED, evidence.stop); assertNull(evidence.checkpoint)
+        assertEquals(BuiltinStop.NO_CHANGE, evidence.stop); assertNull(evidence.checkpoint)
         assertFalse(Files.readString(fixture.journal.path).contains("91827364"))
         val checkpoint = BuiltinJournal.inspect(fixture.journal, AgentExecutionRequestBinding.capture(request()), evidence.journal!!.commitment)
             .records.last { it["kind"] == JsonPrimitive("CHECKPOINT") }.getValue("payload").jsonObject
@@ -246,7 +246,7 @@ class BuiltinCheckpointTest {
         assertIs<AgentExecutionOutcome.Failed>(rejected.outcome); assertEquals(0, calls)
         assertContentEquals(before, Files.readAllBytes(fixture.journal.path))
         val resumed = harness(fixture, ModelProvider { _, _ -> answer() }).resumeReceipt(request(), reference, acceptedRevision) {}
-        assertEquals(BuiltinStop.VALIDATION_REQUIRED, assertIs<BuiltinLoopEvidence>(resumed.providerEvidence).stop)
+        assertEquals(BuiltinStop.NO_CHANGE, assertIs<BuiltinLoopEvidence>(resumed.providerEvidence).stop)
         // A fresh invocation under the spanning secret fails closed without a rewritten or verbatim record.
         val fresh = fixture("schema-fresh")
         val failed = harness(fresh, ModelProvider { _, _ -> answer(listOf(edit())) }, secrets = listOf(spanning)).executeReceipt(request()) {}
@@ -271,7 +271,7 @@ class BuiltinCheckpointTest {
         assertIs<AgentExecutionOutcome.Failed>(rejected.outcome); assertEquals(0, calls)
         assertContentEquals(before, Files.readAllBytes(fixture.journal.path))
         val resumed = harness(fixture, ModelProvider { _, _ -> answer() }).resumeReceipt(request(), reference, acceptedRevision) {}
-        assertEquals(BuiltinStop.VALIDATION_REQUIRED, assertIs<BuiltinLoopEvidence>(resumed.providerEvidence).stop)
+        assertEquals(BuiltinStop.NO_CHANGE, assertIs<BuiltinLoopEvidence>(resumed.providerEvidence).stop)
     }
 
     @Test fun `continuation refuses a committed prefix written under weaker redaction rules`() {
@@ -288,7 +288,7 @@ class BuiltinCheckpointTest {
         assertIs<AgentExecutionOutcome.Failed>(rejected.outcome); assertEquals(0, calls)
         assertContentEquals(before, Files.readAllBytes(fixture.journal.path))
         val resumed = harness(fixture, ModelProvider { _, _ -> answer() }).resumeReceipt(request(), reference, acceptedRevision) {}
-        assertEquals(BuiltinStop.VALIDATION_REQUIRED, assertIs<BuiltinLoopEvidence>(resumed.providerEvidence).stop)
+        assertEquals(BuiltinStop.NO_CHANGE, assertIs<BuiltinLoopEvidence>(resumed.providerEvidence).stop)
     }
 
     @Test fun `torn journal appended intent and modified commitment prevent continuation`() {
@@ -327,7 +327,7 @@ class BuiltinCheckpointTest {
         val parts = marker.fileName.toString().removeSuffix(".json").split('-')
         val reference = BuiltinCheckpointReference(parts[1].toInt(), parts[2])
         val resumed = harness(fixture, ModelProvider { _, _ -> answer() }).resumeReceipt(request(), reference, acceptedRevision) {}
-        assertEquals(BuiltinStop.VALIDATION_REQUIRED, assertIs<BuiltinLoopEvidence>(resumed.providerEvidence).stop)
+        assertEquals(BuiltinStop.NO_CHANGE, assertIs<BuiltinLoopEvidence>(resumed.providerEvidence).stop)
     }
 
     @Test fun `snapshot hashes are canonical bounded and distinguish path contents and root identity`() {
@@ -395,7 +395,7 @@ class BuiltinCheckpointTest {
         }
         assertEquals("FREE", BuiltinJournalLockProbe.observe(fixture.journal.path, directory))
         val resumed = harness(fixture, ModelProvider { _, _ -> answer() }).resumeReceipt(request(), reference, acceptedRevision) {}
-        assertEquals(BuiltinStop.VALIDATION_REQUIRED, assertIs<BuiltinLoopEvidence>(resumed.providerEvidence).stop)
+        assertEquals(BuiltinStop.NO_CHANGE, assertIs<BuiltinLoopEvidence>(resumed.providerEvidence).stop)
     }
 
     @Test fun `legacy checkpoint schemas with a valid journal and commitment are refused`() {
@@ -450,7 +450,7 @@ class BuiltinCheckpointTest {
         assertTrue(failing.closed)
         assertReleased(teardown, "session teardown")
         val resumed = harness(teardown, ModelProvider { _, _ -> answer() }).resumeReceipt(request(), latestCheckpoint(teardown), acceptedRevision) {}
-        assertEquals(BuiltinStop.VALIDATION_REQUIRED, assertIs<BuiltinLoopEvidence>(resumed.providerEvidence).stop)
+        assertEquals(BuiltinStop.NO_CHANGE, assertIs<BuiltinLoopEvidence>(resumed.providerEvidence).stop)
 
         // The provider throws an Error and teardown throws another: the first failure wins, teardown is suppressed.
         val doubled = fixture("provider-and-teardown-error")
@@ -476,7 +476,7 @@ class BuiltinCheckpointTest {
         assertFailsWith<AssertionError> { BuiltinJournal.reopenCheckpoint(reopen.journal, request(), commitment, poisoned) }
         assertReleased(reopen, "reopenCheckpoint")
         val reopened = harness(reopen, ModelProvider { _, _ -> answer() }).resumeReceipt(request(), reference, acceptedRevision) {}
-        assertEquals(BuiltinStop.VALIDATION_REQUIRED, assertIs<BuiltinLoopEvidence>(reopened.providerEvidence).stop)
+        assertEquals(BuiltinStop.NO_CHANGE, assertIs<BuiltinLoopEvidence>(reopened.providerEvidence).stop)
 
         // Secret admission runs after the lease and before the journal file exists, so the Error leaves no file.
         val open = fixture("open-error")

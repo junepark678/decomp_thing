@@ -2,6 +2,7 @@ package decompengine.builtin
 
 import com.agentclientprotocol.protocol.AcpExpectedError
 import decompengine.acp.*
+import decompengine.acp.AcpHarnessProvenance
 import decompengine.agent.*
 import decompengine.builtin.provider.*
 import decompengine.repair.BoundedRepairOutput
@@ -118,6 +119,7 @@ class BuiltinCapturedRepairHarness(
     secrets: Collection<String> = emptyList(),
     private val sourceStoreConfiguration: BuiltinSourceStoreConfiguration? = null,
     private val expectedAcceptedRevisionSha256: String? = null,
+    private val factoryProvenance: AcpHarnessProvenance? = null,
 ) : CapturedRepairAgentHarness {
     private val secrets = admitBuiltinSecrets(secrets)
     init {
@@ -126,8 +128,9 @@ class BuiltinCapturedRepairHarness(
         require(sourceStoreConfiguration == null || checkpointConfiguration != null)
         require(resume == null || !resume.requiresSourceStore || sourceStoreConfiguration != null)
         require(resume == null || expectedAcceptedRevisionSha256?.matches(Regex("[a-f0-9]{64}")) == true)
+        require(factoryProvenance == null || factoryProvenance.harness == "builtin")
     }
-    override fun implementationIdentifier() = "builtin-captured-repair-v1"
+    override fun implementationIdentifier() = factoryProvenance?.implementationId ?: "builtin-captured-repair-v1"
     override fun execute(request: AgentExecutionRequest, onEvent: (AgentExecutionEvent) -> Unit) =
         executeReceipt(request, onEvent).requireResult()
     override fun executeReceipt(request: AgentExecutionRequest, onEvent: (AgentExecutionEvent) -> Unit) = AgentExecutionReceipt(
@@ -238,7 +241,7 @@ class BuiltinCapturedRepairHarness(
                 }
                 override fun close() = session.close()
             }
-        }, limits, secrets, journalConfiguration, checkpointConfiguration)
+        }, limits, secrets, journalConfiguration, checkpointConfiguration, factoryProvenance)
         val receipt = if (resume == null) harness.executeReceipt(request, onEvent)
             else harness.resumeReceipt(request, resume.checkpoint, checkNotNull(expectedAcceptedRevisionSha256), onEvent)
         val changes = openedCapture?.changes() ?: emptyList()

@@ -15,6 +15,10 @@ import decompengine.acp.AcpSandboxLaunchEvidence
 import decompengine.acp.AcpSandboxMountEvidence
 import decompengine.acp.AcpSandboxResourceLimits
 import decompengine.acp.AcpTerminalAuditRecord
+import decompengine.builtin.BuiltinCapturedExecutionEvidence
+import decompengine.builtin.BuiltinLoopEvidence
+import decompengine.builtin.BuiltinStop
+import decompengine.builtin.builtinCapturedAuditJson
 import decompengine.agent.AgentExecutionEvent
 import decompengine.agent.AgentContextUsageEvent
 import decompengine.agent.AGENT_EXECUTION_CONTRACT_VERSION
@@ -43,7 +47,9 @@ import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.util.Collections
 import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
@@ -407,6 +413,88 @@ internal class AcpExecutionReceiptDocument private constructor(
             taskId: String,
             maximumFullArtifactBytes: Int = MAXIMUM_ARCHIVED_EVIDENCE_BYTES,
         ): AcpExecutionReceiptDocument? {
+            val builtin = when (val provider = receipt.providerEvidence) {
+                is BuiltinLoopEvidence -> provider to provider.toolAudit
+                is BuiltinCapturedExecutionEvidence -> provider.loop to builtinCapturedAuditJson(
+                    provider.filesystemAudit, provider.restorationAudit, provider.contextAudit,
+                )
+                else -> null
+            }
+            if (builtin != null) {
+                val binding = AgentExecutionRequestBinding.capture(request)
+                require(receipt.requestBinding == binding) {
+                    "built-in receipt request differs from its invocation binding"
+                }
+                require(promptSha256.isSha256()) { "built-in receipt prompt digest is invalid" }
+                val (loop, toolAudit) = builtin
+                val factory = loop.factoryProvenance ?: return null
+                require(factory.harness == "builtin") { "built-in receipt has unsupported factory provenance" }
+                val returned = (receipt.outcome as? AgentExecutionOutcome.Returned)?.result
+                val candidates = when (val provider = receipt.providerEvidence) {
+                    is BuiltinCapturedExecutionEvidence -> provider.candidateChanges
+                    else -> loop.candidateChanges
+                }
+                val eventChanges = events.events.filterIsInstance<ArchivedFileChangeEvent>().map { it.change }
+                val releaseComplete = returned?.stopReason == AgentStopReason.COMPLETED &&
+                    loop.stop in setOf(BuiltinStop.COMPLETED, BuiltinStop.VALIDATION_REQUIRED) &&
+                    loop.cleanupComplete && loop.modelCalls > 0 &&
+                    loop.toolCalls > 0 && events.complete && events.observedEventCount == events.events.size.toLong() &&
+                    eventChanges == returned.changes && candidates == returned.changes && toolAudit != null &&
+                    builtinAuditCoversChanges(toolAudit, returned.changes)
+                val archivedRequest = ArchivedReceiptRequest.capture(request, promptSha256, wirePromptSha256 = null)
+                val candidateSha256 = agentFileChangeSetSha256(candidates)
+                val toolAuditSha256 = toolAudit?.let { sha256(OracleJson.canonicalBytes(it)) }
+                val json = buildString {
+                    append("{\n  \"schemaVersion\": 2,")
+                    append("\n  \"kind\": ").append(evidenceKind.jsonString()).append(',')
+                    append("\n  ").append(taskIdentityField.jsonString()).append(": ").append(taskId.jsonString()).append(',')
+                    appendReceiptRequest(archivedRequest)
+                    append("\n  \"provider\": {\"id\":\"builtin\",\"evidenceSchemaVersion\":1,")
+                    append("\"stop\":").append(loop.stop.name.jsonString()).append(',')
+                    append("\"cleanupComplete\":").append(loop.cleanupComplete).append(',')
+                    append("\"modelCalls\":").append(loop.modelCalls).append(',')
+                    append("\"toolCalls\":").append(loop.toolCalls).append(',')
+                    append("\"inputTokens\":").append(loop.inputTokens).append(',')
+                    append("\"outputTokens\":").append(loop.outputTokens).append(',')
+                    append("\"estimatedUsage\":").append(loop.estimatedUsage).append(',')
+                    append("\"candidateChangesSha256\":").append(candidateSha256.jsonString()).append(',')
+                    append("\"toolAuditSha256\":").append(toolAuditSha256.jsonNullable()).append(',')
+                    append("\"toolAudit\":").append(toolAudit?.toString() ?: "null").append("},")
+                    append("\n  \"lifecycle\": {\"phaseReached\":\"builtin-final-workspace-snapshot\",")
+                    append("\"cleanupDisposition\":").append(if (loop.cleanupComplete) "\"verified\"" else "\"incomplete\"").append(',')
+                    append("\"filesystemAuditComplete\":").append(toolAudit != null).append(',')
+                    append("\"terminalAuditComplete\":false,\"permissionAuditComplete\":false,")
+                    append("\"releaseComplete\":").append(releaseComplete).append("},")
+                    append("\n  \"factoryProvenance\": {")
+                    append("\"descriptor\":").append(factory.stableDescriptor.jsonString()).append(',')
+                    append("\"harness\":").append(factory.harness.jsonString()).append(',')
+                    append("\"implementationId\":").append(factory.implementationId.jsonString()).append(',')
+                    append("\"agentExecutionContractVersion\":").append(factory.agentExecutionContractVersion).append(',')
+                    append("\"configurationSha256\":").append(factory.configurationSha256.jsonNullable()).append(',')
+                    append("\"deprecated\":false,")
+                    append("\"model\":").append(checkNotNull(factory.model).jsonString()).append(',')
+                    append("\"reasoningEffort\":").append(factory.reasoningEffort.jsonNullable()).append("},")
+                    append("\n  \"protocol\":null,\"agent\":null,\"session\":null,")
+                    appendReceiptEvents(events)
+                    appendReceiptOutcome(receipt.outcome)
+                    appendReceiptPolicyAudits(emptyList(), emptyList(), emptyList())
+                    append("\n  \"process\":null,\"sandbox\":null\n}\n")
+                }
+                require(json.toByteArray(StandardCharsets.UTF_8).size <= maximumFullArtifactBytes) {
+                    "built-in receipt exceeds its artifact byte limit"
+                }
+                return AcpExecutionReceiptDocument(
+                    requestSha256 = binding.requestSha256,
+                    wirePromptSha256 = null,
+                    resultChangesSha256 = agentFileChangeSetSha256(returned?.changes.orEmpty()),
+                    terminalOutcome = when (val outcome = receipt.outcome) {
+                        is AgentExecutionOutcome.Returned -> "returned-${outcome.result.stopReason.name.wireName()}"
+                        is AgentExecutionOutcome.Failed -> "failed-${outcome.failure.kind.name.wireName()}"
+                    },
+                    releaseComplete = releaseComplete,
+                    json = json,
+                )
+            }
             val artifact = BoundedAcpExecutionReceiptArtifact.captureOrNull(
                 request,
                 promptSha256,
@@ -438,6 +526,7 @@ internal data class VerifiedAcpExecutionReceiptDocument(
     val terminalOutcome: String,
     val releaseComplete: Boolean,
     val releaseFacts: VerifiedAcpReleaseReceiptFacts?,
+    val changes: List<VerifiedAcpReceiptChange>? = releaseFacts?.changes,
 )
 
 /**
@@ -469,9 +558,21 @@ internal fun verifyAcpExecutionReceiptDocument(
     require(promptSha256.isSha256()) { "ACP receipt workflow prompt digest is invalid" }
 
     val provider = root.receiptObject("provider")
-    require(provider.keys == setOf("id", "evidenceSchemaVersion") &&
-        provider.receiptString("id") == "acp" && provider.receiptInt("evidenceSchemaVersion") == 2
-    ) { "receipt is not invocation-bound ACP-v2 evidence" }
+    val providerId = provider.receiptString("id")
+    when (providerId) {
+        "acp" -> require(provider.keys == setOf("id", "evidenceSchemaVersion") &&
+            provider.receiptInt("evidenceSchemaVersion") == 2
+        ) { "receipt is not invocation-bound ACP-v2 evidence" }
+        "builtin" -> {
+            require(provider.keys == setOf(
+                "id", "evidenceSchemaVersion", "stop", "cleanupComplete", "modelCalls", "toolCalls",
+                "inputTokens", "outputTokens", "estimatedUsage", "candidateChangesSha256", "toolAuditSha256", "toolAudit",
+            ) && provider.receiptInt("evidenceSchemaVersion") == 1
+            ) { "receipt is not invocation-bound built-in evidence" }
+            ReconstructionAcpEvidenceArchiveVerifier.verifyBuiltinFactoryProvenance(root)
+        }
+        else -> throw IllegalArgumentException("receipt provider is unsupported")
+    }
 
     val lifecycle = root.receiptObject("lifecycle")
     require(lifecycle.keys == ACP_RECEIPT_BINDING_LIFECYCLE_FIELDS) {
@@ -483,6 +584,7 @@ internal fun verifyAcpExecutionReceiptDocument(
         "ACP receipt outcome has missing, extra, or duplicate fields"
     }
     var resultChangesSha256 = agentFileChangeSetSha256(emptyList())
+    var verifiedChanges: List<VerifiedAcpReceiptChange>? = null
     val terminalOutcome = when (outcome.receiptString("type")) {
         "returned" -> {
             require(outcome.getValue("failure") is JsonNull) { "returned ACP receipt also contains a failure" }
@@ -512,7 +614,15 @@ internal fun verifyAcpExecutionReceiptDocument(
         }
         else -> throw IllegalArgumentException("ACP receipt outcome type is invalid")
     }
-    val releaseFacts = if (releaseComplete) {
+    val releaseFacts = if (releaseComplete && providerId == "builtin") {
+        require(terminalOutcome == "returned-completed") {
+            "built-in receipt release marker disagrees with its terminal outcome"
+        }
+        val changes = ReconstructionAcpEvidenceArchiveVerifier.verifyBuiltinReleaseReceipt(root)
+        resultChangesSha256 = changes.aggregateSha256
+        verifiedChanges = changes.records
+        null
+    } else if (releaseComplete) {
         require(terminalOutcome == "returned-completed" &&
             lifecycle.receiptString("phaseReached") == "final-workspace-snapshot" &&
             lifecycle.receiptString("cleanupDisposition") == "verified" &&
@@ -567,7 +677,9 @@ internal fun verifyAcpExecutionReceiptDocument(
         }
         session.receiptTextCommitment("harnessId", expected = implementationId, requireNonEmpty = true)
         session.receiptTextCommitment("sessionId", requireNonEmpty = true)
-        ReconstructionAcpEvidenceArchiveVerifier.verifyReleaseCompleteReceipt(root)
+        ReconstructionAcpEvidenceArchiveVerifier.verifyReleaseCompleteReceipt(root).also {
+            verifiedChanges = it.changes
+        }
     } else {
         null
     }
@@ -578,7 +690,42 @@ internal fun verifyAcpExecutionReceiptDocument(
         terminalOutcome,
         releaseComplete,
         releaseFacts,
+        verifiedChanges,
     )
+}
+
+/** Every returned candidate path must have a completed authorized filesystem write. */
+internal fun builtinAuditCoversChanges(audit: JsonObject, changes: List<AgentFileChange>): Boolean {
+    val paths = changes.map { change ->
+        expectedAcpTextCommitment(change.path.rootId).sha256 to
+            expectedAcpTextCommitment(change.path.relativePath).sha256
+    }.toSet()
+    return builtinAuditCoversCommittedPaths(audit, paths)
+}
+
+internal fun builtinAuditCoversReceiptChanges(
+    audit: JsonObject,
+    changes: List<VerifiedAcpReceiptChange>,
+): Boolean = builtinAuditCoversCommittedPaths(
+    audit,
+    changes.map { it.rootId.sha256 to it.relativePath.sha256 }.toSet(),
+)
+
+private fun builtinAuditCoversCommittedPaths(audit: JsonObject, paths: Set<Pair<String, String>>): Boolean {
+    if (paths.isEmpty()) return true
+    val records = (audit["filesystem"] as? JsonArray).orEmpty() + (audit["restoration"] as? JsonArray).orEmpty()
+    val completedWrites = records.mapNotNull { element ->
+        val record = element as? JsonObject ?: return@mapNotNull null
+        if ((record["methodSha256"] as? JsonPrimitive)?.contentOrNull != sha256("fs/write_text_file".toByteArray()) ||
+            (record["outcome"] as? JsonPrimitive)?.contentOrNull != "ALLOWED" ||
+            (record["reason"] as? JsonPrimitive)?.contentOrNull != "COMPLETED"
+        ) return@mapNotNull null
+        val path = record["policyPath"] as? JsonObject ?: return@mapNotNull null
+        val root = (path["rootSha256"] as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
+        val relative = (path["pathSha256"] as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
+        root to relative
+    }.toSet()
+    return paths.all(completedWrites::contains)
 }
 
 private fun JsonObject.receiptString(field: String): String =

@@ -1,11 +1,15 @@
 package decompengine.acp
 
+import decompengine.selectPatchStrategy
 import decompengine.agent.AGENT_EXECUTION_CONTRACT_VERSION
+import decompengine.builtin.BuiltinAgentHarness
+import decompengine.builtin.BuiltinCapturedRepairHarness
 import decompengine.repair.RepairClientAgentHarness
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.PosixFilePermission
+import java.time.Duration
 import kotlin.io.path.createTempFile
 import kotlin.io.path.writeBytes
 import kotlin.io.path.writeText
@@ -21,10 +25,11 @@ import kotlin.test.assertTrue
 
 class AcpHarnessFactoryTest {
     @Test
-    fun `omitted selection defaults to a fully provisioned ACP harness`() {
+    fun `explicit ACP selection remains fully provisioned`() {
         val config = writeConfig(validConfig())
         val selection = AcpHarnessFactory.fromEnvironment(
             mapOf(
+                "ACP_HARNESS" to "acp",
                 "ACP_CONFIG_FILE" to config.toString(),
                 "TEST_ACP_SECRET" to "first-secret-canary",
             ),
@@ -69,13 +74,144 @@ class AcpHarnessFactoryTest {
     }
 
     @Test
+    fun `omitted selection defaults to the built-in private-key route with its own provenance`() {
+        val root = Files.createTempDirectory(Path.of(".").toAbsolutePath().normalize(), "builtin-factory-")
+        val keyFile = root.resolve("model-key")
+        try {
+            keyFile.writeText("fake-key\n")
+            makePrivate(keyFile)
+            val environment = mapOf(
+                "BASE_URL" to "https://example.invalid/v1",
+                "API_KEY_FILE" to keyFile.toString(),
+                "MODEL" to "fixture-model",
+                "REASONING_EFFORT" to "high",
+            )
+            val selection = AcpHarnessFactory.fromEnvironment(environment)
+
+            assertEquals(AcpHarnessKind.BUILTIN, selection.kind)
+            assertIs<BuiltinAgentHarness>(selection.createHarness())
+            assertIs<BuiltinCapturedRepairHarness>(selection.createRepairHarness())
+            assertIs<BuiltinCapturedRepairHarness>(selectPatchStrategy(null, environment).harness)
+            val limits = assertNotNull(selection.builtinLimits)
+            assertEquals(Duration.ofMinutes(10), limits.provider.requestTimeout)
+            assertEquals(Duration.ofMinutes(10), limits.provider.streamIdleTimeout)
+            assertEquals(Duration.ofMinutes(20), limits.provider.overallTimeout)
+            assertEquals(128_000, limits.provider.maxOutputTokens)
+            assertEquals("fixture-model", selection.model)
+            assertEquals("high", selection.reasoningEffort)
+            assertEquals(null, selection.provenance.acpProtocolVersion)
+            assertEquals(null, selection.provenance.acpSdkVersion)
+            assertEquals("fixture-model", selection.provenance.model)
+            assertEquals("high", selection.provenance.reasoningEffort)
+            assertTrue(selection.provenance.configurationSha256.orEmpty().matches(Regex("[0-9a-f]{64}")))
+            assertTrue(selection.provenance.stableDescriptor.startsWith("agent-harness-v1:builtin:"))
+            assertFalse(selection.provenance.stableDescriptor.contains("example.invalid"))
+            assertFalse(selection.provenance.stableDescriptor.contains("fake-key"))
+            assertFalse(selection.provenance.stableDescriptor.contains(keyFile.toString()))
+        } finally {
+            Files.deleteIfExists(keyFile)
+            Files.deleteIfExists(root)
+        }
+    }
+
+    @Test
+    fun `usage recording requires an explicit workflow and protected output context`() {
+        val root = Files.createTempDirectory(Path.of("build").toAbsolutePath().normalize(), "builtin-usage-context-")
+        val keyFile = root.resolve("model-key")
+        try {
+            keyFile.writeText("fake-key\n")
+            makePrivate(keyFile)
+            val environment = mapOf(
+                "BASE_URL" to "https://example.invalid/v1",
+                "API_KEY_FILE" to keyFile.toString(),
+                "MODEL" to "fixture-model",
+                "API_USER_LABEL" to "researcher",
+                "API_RUN_ID" to "run_2174",
+            )
+            val selection = AcpHarnessFactory.fromEnvironment(environment)
+            assertFailsWith<IllegalArgumentException> { selection.createHarness() }
+            assertIs<BuiltinAgentHarness>(selection.createHarness(BuiltinUsageContext("reconstruct", listOf(root))))
+        } finally {
+            Files.deleteIfExists(keyFile)
+            Files.deleteIfExists(root)
+        }
+    }
+
+    @Test
+    fun `built-in configuration names missing invalid and forbidden settings without values`() {
+        val missingBase = assertFailsWith<IllegalArgumentException> { AcpHarnessFactory.fromEnvironment(emptyMap()) }
+        assertTrue(missingBase.message.orEmpty().contains("BASE_URL"))
+        val missingModel = assertFailsWith<IllegalArgumentException> {
+            AcpHarnessFactory.fromEnvironment(mapOf("BASE_URL" to "https://example.invalid/v1"))
+        }
+        assertTrue(missingModel.message.orEmpty().contains("MODEL"))
+        val missingKeyFile = assertFailsWith<IllegalArgumentException> {
+            AcpHarnessFactory.fromEnvironment(mapOf(
+                "BASE_URL" to "https://example.invalid/v1", "MODEL" to "fixture-model",
+            ))
+        }
+        assertTrue(missingKeyFile.message.orEmpty().contains("API_KEY_FILE"))
+        val forbiddenKey = assertFailsWith<IllegalArgumentException> {
+            AcpHarnessFactory.fromEnvironment(mapOf(
+                "BASE_URL" to "https://example.invalid/v1", "MODEL" to "fixture-model",
+                "API_KEY_FILE" to "/private/fixture", "API_KEY" to "private-canary",
+            ))
+        }
+        assertTrue(forbiddenKey.message.orEmpty().contains("API_KEY_FILE"))
+        assertFalse(forbiddenKey.message.orEmpty().contains("private-canary"))
+        assertFalse(forbiddenKey.message.orEmpty().contains("/private/fixture"))
+        val invalidReasoning = assertFailsWith<IllegalArgumentException> {
+            AcpHarnessFactory.fromEnvironment(mapOf(
+                "BASE_URL" to "https://example.invalid/v1", "MODEL" to "fixture-model",
+                "API_KEY_FILE" to "/private/fixture", "REASONING_EFFORT" to "private-canary",
+            ))
+        }
+        assertTrue(invalidReasoning.message.orEmpty().contains("REASONING_EFFORT"))
+        assertFalse(invalidReasoning.message.orEmpty().contains("private-canary"))
+    }
+
+    @Test
+    fun `built-in key files reject symlinks shared permissions and oversized content`() {
+        val root = Files.createTempDirectory(Path.of(".").toAbsolutePath().normalize(), "builtin-key-policy-")
+        val keyFile = root.resolve("model-key")
+        val link = root.resolve("model-key-link")
+        val base = mapOf("BASE_URL" to "https://example.invalid/v1", "MODEL" to "fixture-model")
+        fun environment(path: Path) = base + ("API_KEY_FILE" to path.toString())
+        try {
+            keyFile.writeText("fake-key")
+            makePrivate(keyFile)
+            Files.createSymbolicLink(link, keyFile.fileName)
+            val symlink = assertFailsWith<IllegalArgumentException> { AcpHarnessFactory.fromEnvironment(environment(link)) }
+            assertTrue(symlink.message.orEmpty().contains("API_KEY_FILE"))
+            Files.delete(link)
+
+            Files.setPosixFilePermissions(keyFile, setOf(
+                PosixFilePermission.OWNER_READ,
+                PosixFilePermission.OWNER_WRITE,
+                PosixFilePermission.GROUP_READ,
+            ))
+            val shared = assertFailsWith<IllegalArgumentException> { AcpHarnessFactory.fromEnvironment(environment(keyFile)) }
+            assertTrue(shared.message.orEmpty().contains("group or other"))
+
+            keyFile.writeBytes(ByteArray(8 * 1024 + 1) { 'x'.code.toByte() })
+            makePrivate(keyFile)
+            val oversized = assertFailsWith<IllegalArgumentException> { AcpHarnessFactory.fromEnvironment(environment(keyFile)) }
+            assertTrue(oversized.message.orEmpty().contains("8192 bytes"))
+        } finally {
+            Files.deleteIfExists(link)
+            Files.deleteIfExists(keyFile)
+            Files.deleteIfExists(root)
+        }
+    }
+
+    @Test
     fun `secret resolution is explicit and excluded from stable configuration provenance`() {
         val config = writeConfig(validConfig())
         val first = AcpHarnessFactory.fromEnvironment(
-            mapOf("ACP_CONFIG_FILE" to config.toString(), "TEST_ACP_SECRET" to "secret-one"),
+            mapOf("ACP_HARNESS" to "acp", "ACP_CONFIG_FILE" to config.toString(), "TEST_ACP_SECRET" to "secret-one"),
         )
         val second = AcpHarnessFactory.fromEnvironment(
-            mapOf("ACP_CONFIG_FILE" to config.toString(), "TEST_ACP_SECRET" to "secret-two"),
+            mapOf("ACP_HARNESS" to "acp", "ACP_CONFIG_FILE" to config.toString(), "TEST_ACP_SECRET" to "secret-two"),
         )
 
         assertNotEquals(
@@ -85,7 +221,7 @@ class AcpHarnessFactoryTest {
         assertEquals(first.provenance.configurationSha256, second.provenance.configurationSha256)
         assertEquals(first.provenance.stableDescriptor, second.provenance.stableDescriptor)
         val missing = assertFailsWith<IllegalArgumentException> {
-            AcpHarnessFactory.fromEnvironment(mapOf("ACP_CONFIG_FILE" to config.toString()))
+            AcpHarnessFactory.fromEnvironment(mapOf("ACP_HARNESS" to "acp", "ACP_CONFIG_FILE" to config.toString()))
         }
         assertTrue(missing.message.orEmpty().contains("unavailable secret source"))
         assertFalse(missing.message.orEmpty().contains("TEST_ACP_SECRET"))
@@ -156,14 +292,14 @@ class AcpHarnessFactoryTest {
 
     @Test
     fun `old direct selection unknown values and blank selection fail closed`() {
-        listOf("direct", "builtin", "unexpected", "ACP", " acp", "legacy-openai ", "").forEach { selected ->
+        listOf("direct", "unexpected", "ACP", " acp", "legacy-openai ", "").forEach { selected ->
             val failure = assertFailsWith<IllegalArgumentException>(selected) {
                 AcpHarnessFactory.fromEnvironment(mapOf("ACP_HARNESS" to selected))
             }
             if (selected == "direct") assertTrue(failure.message.orEmpty().contains("no longer supported"))
         }
         val missing = assertFailsWith<IllegalArgumentException> { AcpHarnessFactory.fromEnvironment(emptyMap()) }
-        assertTrue(missing.message.orEmpty().contains("ACP_CONFIG_FILE is required"))
+        assertTrue(missing.message.orEmpty().contains("BASE_URL"))
     }
 
     @Test
@@ -172,6 +308,7 @@ class AcpHarnessFactoryTest {
         val failure = assertFailsWith<IllegalArgumentException> {
             AcpHarnessFactory.fromEnvironment(
                 mapOf(
+                    "ACP_HARNESS" to "acp",
                     "ACP_CONFIG_FILE" to config.toString(),
                     "ACP_AGENT_ARGS" to "--unsafe split value",
                     "TEST_ACP_SECRET" to "secret",
@@ -328,7 +465,7 @@ class AcpHarnessFactoryTest {
     fun `configuration input is bounded private normalized and strict UTF-8`() {
         val relative = assertFailsWith<IllegalArgumentException> {
             AcpHarnessFactory.fromEnvironment(
-                mapOf("ACP_CONFIG_FILE" to "relative.json", "TEST_ACP_SECRET" to "secret"),
+                mapOf("ACP_HARNESS" to "acp", "ACP_CONFIG_FILE" to "relative.json", "TEST_ACP_SECRET" to "secret"),
             )
         }
         assertTrue(relative.message.orEmpty().contains("absolute normalized"))
@@ -453,7 +590,7 @@ class AcpHarnessFactoryTest {
     }
 
     private fun select(path: Path): AcpHarnessSelection = AcpHarnessFactory.fromEnvironment(
-        mapOf("ACP_CONFIG_FILE" to path.toString(), "TEST_ACP_SECRET" to "secret"),
+        mapOf("ACP_HARNESS" to "acp", "ACP_CONFIG_FILE" to path.toString(), "TEST_ACP_SECRET" to "secret"),
     )
 
     private fun writeConfig(payload: String): Path =

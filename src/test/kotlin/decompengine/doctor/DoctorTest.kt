@@ -12,6 +12,9 @@ import decompengine.agent.AgentExecutionRequestBinding
 import decompengine.agent.AgentFailure
 import decompengine.agent.AgentFailureKind
 import java.net.URI
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermission
 import kotlin.io.path.createTempDirectory
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -338,7 +341,7 @@ class DoctorTest {
         listOf("direct", "ACP", " acp", "legacy-openai ", "").forEach { selected ->
             val report = doctor.inspect(DoctorOptions(output, harnessOverride = selected))
             assertTrue(
-                report.checks.any { it.name == "ACP harness" && !it.passed },
+                report.checks.any { it.name == "agent harness" && !it.passed },
                 selected,
             )
             assertFalse(report.checks.any { it.name.startsWith("LLM") }, selected)
@@ -373,8 +376,8 @@ class DoctorTest {
     }
 
     @Test
-    fun `default harness fails closed without ACP provisioning and does not request legacy credentials`() {
-        val temp = createTempDirectory("doctor-acp-default-")
+    fun `default harness requires built-in settings and does not request legacy credentials`() {
+        val temp = createTempDirectory("doctor-builtin-default-")
         val doctor = Doctor(
             environment = emptyMap(),
             commandProbe = CommandProbe { _, _ -> CommandProbeResult(0, "ok") },
@@ -386,13 +389,47 @@ class DoctorTest {
         assertFalse(report.passed)
         assertTrue(
             report.checks.any {
-                it.name == "ACP harness" &&
+                it.name == "agent harness" &&
                     !it.passed &&
-                    it.detail.contains("ACP_CONFIG_FILE is required")
+                    it.detail.contains("BASE_URL is required")
             },
             report.checks.toString(),
         )
         assertFalse(report.checks.any { it.name.startsWith("LLM") })
+    }
+
+    @Test
+    fun `default built-in doctor reports route model and limits without a model request`() {
+        val root = Files.createTempDirectory(Path.of("build"), "doctor-builtin-route-").toAbsolutePath().normalize()
+        val keyFile = root.resolve("model-key")
+        try {
+            Files.writeString(keyFile, "fixture-key")
+            Files.setPosixFilePermissions(keyFile, setOf(
+                PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE,
+            ))
+            val doctor = Doctor(
+                environment = mapOf(
+                    "BASE_URL" to "https://example.invalid/v1",
+                    "MODEL" to "fixture-model",
+                    "API_KEY_FILE" to keyFile.toString(),
+                    "REASONING_EFFORT" to "high",
+                ),
+                commandProbe = CommandProbe { _, _ -> CommandProbeResult(0, "ok") },
+                connectivityProbe = ConnectivityProbe { _, _ -> error("built-in doctor must not request a model") },
+            )
+
+            val report = doctor.inspect(DoctorOptions(root.resolve("output")))
+            val route = report.checks.single { it.name == "agent harness" }
+            assertTrue(route.passed, route.detail)
+            assertTrue(route.detail.contains("builtin model fixture-model"), route.detail)
+            assertTrue(route.detail.contains("context=2097152 bytes"), route.detail)
+            assertTrue(route.detail.contains("input=1000000 tokens"), route.detail)
+            assertTrue(report.checks.single { it.name == "model preflight" }.detail.contains("no model request was sent"))
+            assertFalse(report.checks.any { it.name.startsWith("LLM") })
+        } finally {
+            Files.deleteIfExists(keyFile)
+            root.toFile().deleteRecursively()
+        }
     }
 
     @Test

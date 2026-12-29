@@ -4,6 +4,7 @@ import decompengine.agent.AgentCancellation
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import java.time.Duration
+import java.time.Instant
 import java.util.Collections
 
 const val MODEL_PROVIDER_CONTRACT_VERSION = 1
@@ -13,7 +14,7 @@ enum class ModelFinishReason { STOP, TOOL_CALLS, LENGTH, REFUSED }
 enum class ModelFailureKind {
     CONFIGURATION, INVALID_REQUEST, AUTHENTICATION, AUTHORIZATION, RATE_LIMIT,
     MODEL_UNAVAILABLE, UNSUPPORTED_FEATURE, TRANSPORT, TIMEOUT, MALFORMED_RESPONSE,
-    CANCELLED, RESOURCE_EXHAUSTED, SECRET_EXPOSURE,
+    CANCELLED, RESOURCE_EXHAUSTED, SECRET_EXPOSURE, REFUSAL,
 }
 
 /** Diagnostic messages and exception causes never contain wire bodies, URLs or credentials. */
@@ -97,9 +98,24 @@ class ModelRequest(
     override fun toString() = "ModelRequest(schemaVersion=$schemaVersion, content=redacted)"
 }
 
-data class ModelUsage(val inputTokens: Long, val outputTokens: Long, val estimated: Boolean) {
-    init { require(inputTokens >= 0 && outputTokens >= 0) }
+data class ModelUsage(
+    val inputTokens: Long,
+    val outputTokens: Long,
+    val estimated: Boolean,
+    val reasoningTokens: Long? = null,
+) {
+    init { require(inputTokens >= 0 && outputTokens >= 0 && (reasoningTokens == null || reasoningTokens >= 0)) }
 }
+
+/** Content-free accounting facts for one request handed to the HTTP client. */
+data class ModelAttempt(
+    val number: Int,
+    val startedAt: Instant,
+    val duration: Duration,
+    val finishReason: ModelFinishReason? = null,
+    val failureKind: ModelFailureKind? = null,
+    val usage: ModelUsage? = null,
+)
 
 /** Stable configured identity exposed by the provider instance that performs the request. */
 class ModelProviderIdentity(val provider: String, val model: String) {

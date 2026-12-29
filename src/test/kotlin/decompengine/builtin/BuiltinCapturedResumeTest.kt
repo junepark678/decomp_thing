@@ -92,7 +92,7 @@ class BuiltinCapturedResumeTest {
         val continued = execute(config, ModelProvider { _, _ ->
             if (turn++ == 0) response(listOf(call("revert2", text = "old"))) else response()
         }, resume = resume(first))
-        assertEquals(BuiltinStop.VALIDATION_REQUIRED, evidence(continued).loop.stop)
+        assertEquals(BuiltinStop.NO_CHANGE, evidence(continued).loop.stop)
         assertTrue(continued.result.changes.isEmpty()); assertTrue(evidence(continued).candidateChanges.isEmpty())
         initial().forEach { (path, bytes) -> assertContentEquals(bytes, continued.files.getValue(path)) }
     }
@@ -222,7 +222,7 @@ class BuiltinCapturedResumeTest {
                 response()
             }
         }, resume = resume(first), context = context)
-        assertEquals(BuiltinStop.VALIDATION_REQUIRED, evidence(continued).loop.stop)
+        assertEquals(BuiltinStop.NO_CHANGE, evidence(continued).loop.stop)
         assertEquals(decompengine.project.sha256(body.toByteArray()), assertNotNull(page).getValue("sha256").jsonPrimitive.content)
         // Hashing the body after resume would allocate its 32 MiB UTF-8 encoding.
         assertTrue(allocated in 0 until 8L * 1024 * 1024, "resumed page read allocated $allocated bytes")

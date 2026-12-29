@@ -44,6 +44,9 @@ class GhidraDecompilerTest {
         }
 
         val invocation = work.resolve("invocation.txt").readText()
+        val projectDirectory = Path.of(invocation.lineSequence().first())
+        assertTrue(projectDirectory.parent == temp)
+        assertFalse(projectDirectory.exists())
         assertTrue(invocation.contains("-import\n${input.toAbsolutePath()}"))
         assertTrue(invocation.contains("-postScript\nExportDecompiledC.java"))
         assertTrue(invocation.endsWith("${raw.toAbsolutePath()}\n"))

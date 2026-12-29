@@ -43,6 +43,9 @@ class AcpAuthenticationInventory private constructor(
         private val COMMITMENT_KEY = KeyGenerator.getInstance("HmacSHA256").apply { init(256) }.generateKey()
         private val COMMITMENT_SCOPE = UUID.randomUUID().toString()
 
+        /** Built-in routes have no ACP authentication methods to advertise or inspect. */
+        internal fun empty(): AcpAuthenticationInventory = capture(emptyList<AuthMethod>(), emptyList())
+
         internal fun capture(
             methods: List<AuthMethod>,
             sensitiveValues: Collection<String>,

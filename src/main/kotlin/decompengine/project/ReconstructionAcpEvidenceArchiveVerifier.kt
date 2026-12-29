@@ -27,6 +27,7 @@ import decompengine.agent.AgentPermissionDecision
 import decompengine.agent.AgentPlanStatus
 import decompengine.agent.AgentToolStatus
 import decompengine.agent.AgentWorkspacePath
+import decompengine.builtin.verifyBuiltinCapturedAudit
 import decompengine.oracle.core.OracleJson
 import decompengine.oracle.core.StrictJsonLimits
 import java.nio.charset.StandardCharsets
@@ -333,8 +334,7 @@ internal object ReconstructionAcpEvidenceArchiveVerifier {
                         else -> null
                     },
                 )
-                val releaseFacts = requireNotNull(verifiedReceipt.releaseFacts)
-                val exactChange = releaseFacts.changes.single()
+                val exactChange = requireNotNull(verifiedReceipt.changes).single()
                 acceptedContributions += VerifiedCandidateAcpContribution(
                     workflow = "reconstruction",
                     taskId = moduleId,
@@ -344,7 +344,7 @@ internal object ReconstructionAcpEvidenceArchiveVerifier {
                     requestSha256 = verifiedReceipt.requestSha256,
                     promptSha256 = verifiedReceipt.promptSha256,
                     resultChangesSha256 = verifiedReceipt.resultChangesSha256,
-                    session = releaseFacts.session,
+                    session = verifiedReceipt.releaseFacts?.session,
                     changes = listOf(
                         VerifiedCandidateAcpChange(
                             path = receiptSource.path,
@@ -690,6 +690,12 @@ internal object ReconstructionAcpEvidenceArchiveVerifier {
             "reconstruction ACP execution receipt names the wrong module: $moduleId"
         }
 
+        if (root.requiredObject("provider", "agent receipt").requiredString("id", "agent receipt provider") == "builtin") {
+            return verifyBuiltinExecutionReceipt(
+                root, bytes, moduleId, source, sourceBytes, checkpoint, expectedAccessPolicySha256,
+            )
+        }
+
         val requestBounds = verifyReceiptRequest(root, checkpoint, expectedAccessPolicySha256)
         val provider = root.requiredObject("provider", "ACP receipt")
         provider.requireExactKeys(RECEIPT_PROVIDER_FIELDS, "ACP receipt provider")
@@ -764,6 +770,71 @@ internal object ReconstructionAcpEvidenceArchiveVerifier {
         )
     }
 
+    private fun verifyBuiltinExecutionReceipt(
+        root: JsonObject,
+        bytes: ByteArray,
+        moduleId: String,
+        source: GeneratedFileEvidence,
+        sourceBytes: Long,
+        checkpoint: ReconstructionCheckpoint,
+        expectedAccessPolicySha256: Set<String>?,
+    ): VerifiedAcpExecutionReceiptDocument {
+        val bounds = verifyGenericReceiptRequest(root, allowMissingWirePrompt = true)
+        val request = root.requiredObject("request", "built-in receipt")
+        require(bounds.requestSha256 == checkpoint.executionRequestSha256 &&
+            request.requiredSha256("promptSha256", "built-in receipt request") == checkpoint.promptSha256 &&
+            (expectedAccessPolicySha256 == null ||
+                request.requiredSha256("accessPolicySha256", "built-in receipt request") in expectedAccessPolicySha256) &&
+            request.getValue("wirePromptSha256") is JsonNull &&
+            request.requiredBoolean("filesystemCapabilityEnabled", "built-in receipt request") &&
+            !request.requiredBoolean("terminalCapabilityEnabled", "built-in receipt request")
+        ) { "built-in receipt request differs from its reconstruction checkpoint" }
+
+        val verified = verifyAcpExecutionReceiptDocument(
+            bytes, RECONSTRUCTION_ACP_RECEIPT_KIND, "moduleId", moduleId,
+        )
+        require(verified.releaseComplete && verified.terminalOutcome == "returned-completed") {
+            "built-in receipt is not release-complete"
+        }
+        val factory = verifyBuiltinFactoryProvenance(root)
+        require(source.generator == "agent:${factory.implementationId}" &&
+            checkpoint.generator == source.generator &&
+            checkpoint.reconstructorIdentity == checkpoint.expectedReconstructorIdentity(factory)
+        ) { "built-in receipt factory provenance differs from module generator provenance: $moduleId" }
+
+        val resultChanges = verifyBuiltinReleaseReceipt(root)
+        val exactChange = resultChanges.records.singleOrNull()
+        require(exactChange != null &&
+            exactChange.rootId == expectedAcpTextCommitment("project") &&
+            exactChange.relativePath == expectedAcpTextCommitment(source.path) &&
+            exactChange.kind in setOf("created", "modified") &&
+            exactChange.afterSha256 == source.sha256 &&
+            (exactChange.sizeBytes == null || exactChange.sizeBytes == sourceBytes) &&
+            sourceBytes <= bounds.maximumOutputBytes
+        ) { "built-in receipt result does not identify the archived module source" }
+        val expectedAggregate = agentFileChangeSetSha256(
+            listOf(
+                AgentFileChange(
+                    AgentWorkspacePath("project", source.path),
+                    when (exactChange.kind) {
+                        "created" -> AgentFileChangeKind.CREATED
+                        "modified" -> AgentFileChangeKind.MODIFIED
+                        else -> error("reconstruction receipt cannot delete its accepted module source")
+                    },
+                    exactChange.beforeSha256,
+                    exactChange.afterSha256,
+                    exactChange.sizeBytes,
+                ),
+            ),
+        )
+        require(resultChanges.aggregateSha256 == expectedAggregate &&
+            checkpoint.executionRequestSha256 == verified.requestSha256 &&
+            checkpoint.executionTerminalOutcome == verified.terminalOutcome &&
+            checkpoint.executionReleaseComplete == true
+        ) { "checkpoint assessment is cross-paired with a different built-in invocation receipt" }
+        return verified
+    }
+
     private fun verifyReceiptRequest(
         root: JsonObject,
         checkpoint: ReconstructionCheckpoint,
@@ -828,7 +899,121 @@ internal object ReconstructionAcpEvidenceArchiveVerifier {
         )
     }
 
-    private fun verifyGenericReceiptRequest(root: JsonObject): ReceiptBounds {
+    /** Verify a built-in release receipt without assigning it ACP protocol or sandbox authority. */
+    internal fun verifyBuiltinReleaseReceipt(root: JsonObject): VerifiedAcpReceiptChangeSet {
+        val bounds = verifyGenericReceiptRequest(root, allowMissingWirePrompt = true)
+        val request = root.requiredObject("request", "built-in receipt")
+        require(request.getValue("wirePromptSha256") is JsonNull &&
+            request.requiredBoolean("filesystemCapabilityEnabled", "built-in receipt request") &&
+            !request.requiredBoolean("terminalCapabilityEnabled", "built-in receipt request")
+        ) { "built-in receipt request has unsupported capabilities" }
+
+        val provider = root.requiredObject("provider", "built-in receipt")
+        provider.requireExactKeys(BUILTIN_RECEIPT_PROVIDER_FIELDS, "built-in receipt provider")
+        require(provider.requiredString("id", "built-in receipt provider") == "builtin" &&
+            provider.requiredLong("evidenceSchemaVersion", "built-in receipt provider") == 1L &&
+            provider.requiredString("stop", "built-in receipt provider") in setOf("COMPLETED", "VALIDATION_REQUIRED") &&
+            provider.requiredBoolean("cleanupComplete", "built-in receipt provider")
+        ) { "built-in receipt provider did not complete cleanup" }
+        val modelCalls = provider.requiredNonNegativeLong("modelCalls", "built-in receipt provider")
+        val toolCalls = provider.requiredNonNegativeLong("toolCalls", "built-in receipt provider")
+        require(modelCalls > 0 && toolCalls > 0 && toolCalls <= bounds.maximumToolCalls) {
+            "built-in receipt call counts exceed their request bounds"
+        }
+        val inputTokens = provider.requiredNonNegativeLong("inputTokens", "built-in receipt provider")
+        val outputTokens = provider.requiredNonNegativeLong("outputTokens", "built-in receipt provider")
+        require(bounds.maximumInputTokens == null || inputTokens <= bounds.maximumInputTokens) {
+            "built-in receipt input-token usage exceeds its ceiling"
+        }
+        require(bounds.maximumOutputTokens == null || outputTokens <= bounds.maximumOutputTokens) {
+            "built-in receipt output-token usage exceeds its ceiling"
+        }
+        provider.requiredBoolean("estimatedUsage", "built-in receipt provider")
+        val candidateChangesSha256 = provider.requiredSha256("candidateChangesSha256", "built-in receipt provider")
+        val audit = provider.getValue("toolAudit")
+        require(audit !is JsonNull) { "built-in release receipt is missing filesystem audit evidence" }
+        verifyBuiltinCapturedAudit(audit)
+        require(provider.requiredSha256("toolAuditSha256", "built-in receipt provider") ==
+            sha256(OracleJson.canonicalBytes(audit))) { "built-in receipt filesystem audit digest differs" }
+
+        val lifecycle = root.requiredObject("lifecycle", "built-in receipt")
+        lifecycle.requireExactKeys(RECEIPT_LIFECYCLE_FIELDS, "built-in receipt lifecycle")
+        require(lifecycle.requiredString("phaseReached", "built-in receipt lifecycle") ==
+            "builtin-final-workspace-snapshot" &&
+            lifecycle.requiredString("cleanupDisposition", "built-in receipt lifecycle") == "verified" &&
+            lifecycle.requiredBoolean("filesystemAuditComplete", "built-in receipt lifecycle") &&
+            !lifecycle.requiredBoolean("terminalAuditComplete", "built-in receipt lifecycle") &&
+            !lifecycle.requiredBoolean("permissionAuditComplete", "built-in receipt lifecycle") &&
+            lifecycle.requiredBoolean("releaseComplete", "built-in receipt lifecycle")
+        ) { "built-in receipt release lifecycle is incomplete" }
+
+        verifyBuiltinFactoryProvenance(root)
+        require(root.getValue("protocol") is JsonNull && root.getValue("agent") is JsonNull &&
+            root.getValue("session") is JsonNull && root.getValue("process") is JsonNull &&
+            root.getValue("sandbox") is JsonNull
+        ) { "built-in receipt contains unsupported ACP provider evidence" }
+        verifyEmptyBuiltinPolicyAudits(root.requiredObject("policyAudits", "built-in receipt"))
+
+        val eventChanges = verifyReceiptEvents(root.requiredObject("events", "built-in receipt"))
+        val resultChanges = verifyGenericReceiptOutcome(
+            root.requiredObject("outcome", "built-in receipt"),
+            bounds,
+        )
+        require(eventChanges == resultChanges.records && candidateChangesSha256 == resultChanges.aggregateSha256 &&
+            builtinAuditCoversReceiptChanges(audit as JsonObject, resultChanges.records)
+        ) {
+            "built-in receipt event, candidate, and returned changes differ"
+        }
+        return resultChanges
+    }
+
+    internal fun verifyBuiltinFactoryProvenance(root: JsonObject): FactoryIdentity {
+        val factory = root.requiredObject("factoryProvenance", "built-in receipt")
+        factory.requireExactKeys(BUILTIN_RECEIPT_FACTORY_FIELDS, "built-in factory provenance")
+        val implementationId = factory.requiredString("implementationId", "built-in factory provenance")
+        require(factory.requiredString("harness", "built-in factory provenance") == "builtin" &&
+            implementationId.matches(PROVENANCE_ID) &&
+            factory.requiredLong("agentExecutionContractVersion", "built-in factory provenance") ==
+                AGENT_EXECUTION_CONTRACT_VERSION.toLong() &&
+            !factory.requiredBoolean("deprecated", "built-in factory provenance")
+        ) { "built-in factory provenance is unsupported" }
+        val configurationSha256 = factory.requiredSha256("configurationSha256", "built-in factory provenance")
+        val model = factory.requiredString("model", "built-in factory provenance")
+        require(model.matches(BUILTIN_MODEL_ID)) { "built-in factory model identity is invalid" }
+        val reasoning = factory.optionalString("reasoningEffort", "built-in factory provenance")
+        require(reasoning == null || reasoning in BUILTIN_REASONING_EFFORTS) {
+            "built-in factory reasoning effort is invalid"
+        }
+        val expectedDescriptor = listOf(
+            "agent-harness-v1", "builtin", "contract-$AGENT_EXECUTION_CONTRACT_VERSION",
+            "provider-contract-1", "model-${sha256(model.toByteArray(StandardCharsets.UTF_8))}",
+            reasoning?.let { "reasoning-$it" } ?: "reasoning-default",
+            "implementation-$implementationId", "configuration-$configurationSha256", "supported",
+        ).joinToString(":")
+        val descriptor = factory.requiredString("descriptor", "built-in factory provenance")
+        require(descriptor == expectedDescriptor) { "built-in factory descriptor is internally inconsistent" }
+        return FactoryIdentity(implementationId, configurationSha256, descriptor)
+    }
+
+    private fun verifyEmptyBuiltinPolicyAudits(audits: JsonObject) {
+        audits.requireExactKeys(POLICY_AUDIT_FIELDS, "built-in receipt policy audits")
+        for (name in POLICY_AUDIT_FIELDS) {
+            val audit = audits.requiredObject(name, "built-in receipt policy audits")
+            audit.requireExactKeys(setOf("maximumRetainedRecords", "recordCount", "aggregateSha256", "records"),
+                "built-in receipt policy audit")
+            require(audit.requiredNonNegativeLong("maximumRetainedRecords", "built-in receipt policy audit") ==
+                MAXIMUM_RECONSTRUCTION_ACP_AUDIT_RECORDS.toLong() &&
+                audit.requiredNonNegativeLong("recordCount", "built-in receipt policy audit") == 0L &&
+                audit.requiredSha256("aggregateSha256", "built-in receipt policy audit").isNotEmpty() &&
+                audit.requiredArray("records", "built-in receipt policy audit").isEmpty()
+            ) { "built-in receipt contains unsupported ACP policy audit records" }
+        }
+    }
+
+    private fun verifyGenericReceiptRequest(
+        root: JsonObject,
+        allowMissingWirePrompt: Boolean = false,
+    ): ReceiptBounds {
         val request = root.requiredObject("request", "ACP receipt")
         request.requireExactKeys(RECEIPT_REQUEST_FIELDS, "ACP receipt request")
         require(request.requiredLong("contractVersion", "ACP receipt request") ==
@@ -842,7 +1027,9 @@ internal object ReconstructionAcpEvidenceArchiveVerifier {
             requireNonEmpty = true,
         )
         request.requiredSha256("promptSha256", "ACP receipt request")
-        request.requiredSha256("wirePromptSha256", "ACP receipt request")
+        if (allowMissingWirePrompt && request.getValue("wirePromptSha256") is JsonNull) {
+            // The built-in adapter does not expose ACP's wire prompt representation.
+        } else request.requiredSha256("wirePromptSha256", "ACP receipt request")
         verifyGenericTextCommitmentList(
             request.requiredObject("workspaceRootIds", "ACP receipt request"),
             "ACP workspace root IDs",
@@ -1669,7 +1856,7 @@ internal object ReconstructionAcpEvidenceArchiveVerifier {
         }
     }
 
-    private data class FactoryIdentity(
+    internal data class FactoryIdentity(
         val implementationId: String,
         val configurationSha256: String,
         val descriptor: String,
@@ -1711,6 +1898,8 @@ internal object ReconstructionAcpEvidenceArchiveVerifier {
     private const val RECONSTRUCTION_ACP_RECEIPT_KIND =
         "decomp-engine.reconstruction-acp-execution-receipt"
     private val PROVENANCE_ID = Regex("[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}")
+    private val BUILTIN_MODEL_ID = Regex("[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}")
+    private val BUILTIN_REASONING_EFFORTS = setOf("low", "medium", "high", "xhigh", "max")
     private val MESSAGE_ROLES = AgentMessageRole.entries.mapTo(linkedSetOf()) { it.wireName() }
     private val PLAN_STATUSES = AgentPlanStatus.entries.mapTo(linkedSetOf()) { it.wireName() }
     private val TOOL_STATUSES = AgentToolStatus.entries.mapTo(linkedSetOf()) { it.wireName() }
@@ -1759,6 +1948,10 @@ internal object ReconstructionAcpEvidenceArchiveVerifier {
         "wallClockTimeoutNanos", "idleTimeoutNanos", "maximumInputTokens", "maximumOutputTokens",
     )
     private val RECEIPT_PROVIDER_FIELDS = setOf("id", "evidenceSchemaVersion")
+    private val BUILTIN_RECEIPT_PROVIDER_FIELDS = setOf(
+        "id", "evidenceSchemaVersion", "stop", "cleanupComplete", "modelCalls", "toolCalls",
+        "inputTokens", "outputTokens", "estimatedUsage", "candidateChangesSha256", "toolAuditSha256", "toolAudit",
+    )
     private val RECEIPT_LIFECYCLE_FIELDS = setOf(
         "phaseReached", "cleanupDisposition", "filesystemAuditComplete", "terminalAuditComplete",
         "permissionAuditComplete", "releaseComplete",
@@ -1767,6 +1960,7 @@ internal object ReconstructionAcpEvidenceArchiveVerifier {
         "descriptor", "harness", "implementationId", "agentExecutionContractVersion",
         "configurationSha256", "deprecated",
     )
+    private val BUILTIN_RECEIPT_FACTORY_FIELDS = FACTORY_FIELDS + setOf("model", "reasoningEffort")
     private val PROTOCOL_FIELDS = setOf("name", "version", "sdkVersion", "clientImplementation")
     private val CLIENT_FIELDS = setOf("name", "version")
     private val AGENT_FIELDS = setOf("configuredImplementationId", "negotiatedImplementation", "negotiatedCapabilities")
