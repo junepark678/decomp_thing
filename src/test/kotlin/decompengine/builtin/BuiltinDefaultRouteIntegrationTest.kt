@@ -46,6 +46,7 @@ import decompengine.repair.TRACE_REPAIR_ACP_TASK_FIELD
 import decompengine.repair.TestOnlyGeneratedCRepairValidationBoundary
 import decompengine.repair.TraceGuidedRepairLoop
 import decompengine.repair.forTesting
+import decompengine.testing.ChildJvm
 import decompengine.validation.ProcessInput
 import java.io.ByteArrayOutputStream
 import java.io.PrintStream
@@ -548,19 +549,18 @@ class BuiltinDefaultRouteIntegrationTest {
     private fun tlsContexts(root: Path): TlsContexts {
         val keystore = root.resolve("server.p12")
         val certificate = root.resolve("server.pem")
-        val keytool = Path.of(System.getProperty("java.home"), "bin", "keytool").toString()
-        val generated = ProcessBuilder(
-            keytool, "-genkeypair", "-alias", "server", "-keyalg", "RSA", "-keysize", "2048",
+        val generated = ProcessBuilder(ChildJvm.toolCommand(
+            "keytool", "-genkeypair", "-alias", "server", "-keyalg", "RSA", "-keysize", "2048",
             "-validity", "2", "-storetype", "PKCS12", "-keystore", keystore.toString(),
             "-storepass", TLS_PASSWORD, "-keypass", TLS_PASSWORD, "-dname", "CN=127.0.0.1",
             "-ext", "SAN=ip:127.0.0.1", "-ext", "EKU=serverAuth", "-noprompt",
-        ).redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD).start()
+        )).redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD).start()
         assertTrue(generated.waitFor(30, TimeUnit.SECONDS))
         assertEquals(0, generated.exitValue())
-        val exported = ProcessBuilder(
-            keytool, "-exportcert", "-rfc", "-alias", "server", "-keystore", keystore.toString(),
+        val exported = ProcessBuilder(ChildJvm.toolCommand(
+            "keytool", "-exportcert", "-rfc", "-alias", "server", "-keystore", keystore.toString(),
             "-storepass", TLS_PASSWORD, "-file", certificate.toString(),
-        ).redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD).start()
+        )).redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD).start()
         assertTrue(exported.waitFor(30, TimeUnit.SECONDS))
         assertEquals(0, exported.exitValue())
 

@@ -131,6 +131,7 @@ class AcpHarnessSelection internal constructor(
     /** Validate frozen settings without constructing an execution adapter. */
     fun validateConfiguration() = configurationValidation()
 
+    @JvmOverloads
     fun createHarness(usageContext: BuiltinUsageContext? = null): AgentHarness = harnessProvider(usageContext)
 
     /** Repair owns a captured staging authority and needs its matching harness adapter. */
