@@ -1353,6 +1353,26 @@ class MvpPatchWorkflowTest {
     }
 
     @Test
+    fun `rejects an original that cannot be executed before observing or decompiling it`() {
+        val tempDir = createTempDirectory("mvp-not-executable-")
+        val input = compileC(tempDir, "original", originalSource())
+        assertTrue(input.toFile().setExecutable(false, false))
+        val output = tempDir.resolve("output")
+
+        val failure = assertFailsWith<MvpPatchException> {
+            MvpPatchWorkflow(
+                harness = RepairClientAgentHarness(QueueRepairClient()),
+                environment = emptyMap(),
+                decompiler = BinaryDecompiler { _, _, _, _ -> error("must not run") },
+                binaryExecution = BinaryExecutionBoundary { _, _, _ -> error("must not run") },
+            ).run(MvpPatchOptions(input, output, assumeYes = true))
+        }
+
+        assertTrue(failure.message.orEmpty().contains("not executable"))
+        assertTrue(output.resolve("summary/result.json").readText().contains("\"original-behavior\"").not())
+    }
+
+    @Test
     fun `yes automation records approval without prompting`() {
         val tempDir = createTempDirectory("mvp-yes-")
         val input = compileC(tempDir, "original", originalSource())

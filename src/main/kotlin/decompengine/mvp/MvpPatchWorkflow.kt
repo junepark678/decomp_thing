@@ -44,6 +44,7 @@ import java.util.Collections
 import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteIfExists
 import kotlin.io.path.exists
+import kotlin.io.path.isExecutable
 import kotlin.io.path.isRegularFile
 import kotlin.io.path.pathString
 import kotlin.io.path.readBytes
@@ -54,7 +55,8 @@ data class MvpPatchOptions(
     val inputElf: Path, val outputDir: Path, val assumeYes: Boolean = false,
     val vulnerabilityCase: MvpVulnerabilityCase = MvpVulnerabilityCase.OUT_OF_BOUNDS_WRITE,
 )
-class MvpPatchException(message: String) : RuntimeException(message)
+/** [code] is the fixed reason of an agent turn that ended without a usable replacement. */
+class MvpPatchException(message: String, val code: String? = null) : RuntimeException(message)
 enum class MvpPublicationMode { REQUIRE_ACP_RELEASE, TEST_ONLY_NON_RELEASE }
 
 class MvpPatchWorkflow(
@@ -109,9 +111,11 @@ class MvpPatchWorkflow(
                 evidence.startPhase(phase)
                 it.phase(phase)
                 requireElf64(input)
+                if (!input.isExecutable()) throw MvpPatchException("input ELF is not executable, so its behavior cannot be observed")
                 it.command(listOf("readelf", "-h", "-s", input.pathString), work, "ELF metadata")
                 val original = it.binary(binaryExecution, input, input.parent, "observe original", arguments = vulnerabilityCase.arguments)
                 evidence.isolation = original.isolation.requireSecure().toString()
+                if (!original.ranToItsOwnEnd()) throw MvpPatchException("original program could not be observed: it did not start or was stopped by the sandbox")
                 if (vulnerabilityCase == MvpVulnerabilityCase.OUT_OF_BOUNDS_WRITE && original.stdout.isBlank()) throw MvpPatchException("original produced no observable stdout")
                 evidence.check("original behavior observation", vulnerabilityCase != MvpVulnerabilityCase.OUT_OF_BOUNDS_WRITE || original.exitCode == 0, "exit=${original.exitCode}, stdoutBytes=${original.stdout.toByteArray().size}")
                 evidence.passPhase(phase, "ELF metadata inspected and default behavior retained")
@@ -174,8 +178,14 @@ class MvpPatchWorkflow(
                         environment = vulnerabilityCase.isolatedEnvironment(), arguments = vulnerabilityCase.arguments)
                 }
                 finding.isolation.requireSecure()
-                if (!vulnerabilityCase.matchesFinding(finding.exitCode, finding.combined) ||
-                    (vulnerabilityCase == MvpVulnerabilityCase.COMMAND_INJECTION && finding.stderr.isNotEmpty())) {
+                val reproduced = vulnerabilityCase.matchesFinding(finding.exitCode, finding.combined) &&
+                    (vulnerabilityCase != MvpVulnerabilityCase.COMMAND_INJECTION || finding.stderr.isEmpty())
+                val cleanEnd = finding.exitCode == 0 &&
+                    (vulnerabilityCase != MvpVulnerabilityCase.COMMAND_INJECTION ||
+                        (finding.stdout == vulnerabilityCase.safeStdout && finding.stderr.isEmpty())) &&
+                    !Regex("(?i)(sanitizer|runtime error:|undefined behavior)").containsMatchIn(finding.combined)
+                evidence.weaknessBefore = if (!reproduced && cleanEnd) "not-seen" else "undetermined"
+                if (!reproduced) {
                     throw MvpPatchException("reconstructed program did not reproduce ${vulnerabilityCase.cwe}: ${vulnerabilityCase.evidenceKind}")
                 }
                 val findingPath = output.resolve(vulnerabilityCase.findingRelativePath)
@@ -188,6 +198,7 @@ class MvpPatchWorkflow(
                 evidence.check(if (vulnerabilityCase == MvpVulnerabilityCase.OUT_OF_BOUNDS_WRITE) "CWE-787 reproduction" else "case-specific reproduction",
                     true, "${vulnerabilityCase.cwe}: ${vulnerabilityCase.evidenceKind}; exit=${finding.exitCode}")
                 evidence.passPhase(phase, "${vulnerabilityCase.cwe} reproduced using ${vulnerabilityCase.evidenceKind}")
+                evidence.weaknessBefore = "seen"
                 retainAgentExecutionEvidence(
                     evidenceDir.resolve(RECONSTRUCTION_AGENT_ASSESSMENT),
                     RECONSTRUCTION_AGENT_EVIDENCE,
@@ -254,16 +265,24 @@ class MvpPatchWorkflow(
                 compile(it, compilerPolicy, profile, proposedSource, patchedAsan, sanitizer = true, warningsAsErrors = true, vulnerabilityCase = vulnerabilityCase)
                 evidence.check("patched sanitizer build", true, "compiled with -Werror and case-specific instrumentation")
                 if (vulnerabilityCase.isCompilerDiagnostic) {
-                    it.command(compilerPolicy.diagnosticCommand(proposedSource, vulnerabilityCase), work, "corrected compiler weakness diagnostic")
+                    val diagnostic = it.command(
+                        compilerPolicy.diagnosticCommand(proposedSource, vulnerabilityCase), work,
+                        "corrected compiler weakness diagnostic", requireSuccess = false, accepted = setOf(0, 1),
+                    )
+                    if (vulnerabilityCase.matchesFinding(diagnostic.exitCode, diagnostic.stdout + diagnostic.stderr)) {
+                        evidence.weaknessAfter = "seen"
+                        throw MvpPatchException("patched source still reproduces ${vulnerabilityCase.cwe} compiler diagnostic")
+                    }
+                    if (diagnostic.exitCode != 0) throw MvpPatchException("corrected compiler weakness diagnostic failed")
                 }
-                verify(it, patchedAsan, original, "sanitizer security validation", vulnerabilityCase)
+                verify(it, patchedAsan, original, "sanitizer security validation", vulnerabilityCase, evidence)
                 evidence.check("sanitizer security validation", true, "${vulnerabilityCase.cwe} repaired contract and case-specific security regression passed")
                 val release = work.resolve("patched_release")
                 compile(it, compilerPolicy, profile, proposedSource, release, sanitizer = false, warningsAsErrors = true)
                 evidence.check("hardened release build", true, "compiled with FORTIFY_SOURCE=2, stack protector, PIE, RELRO, and immediate binding")
                 verifyHardening(it, release)
                 evidence.check("binary hardening inspection", true, "ELF is PIE with GNU_RELRO and immediate binding")
-                verify(it, release, original, "release verification", vulnerabilityCase)
+                verify(it, release, original, "release verification", vulnerabilityCase, evidence)
                 evidence.check("behavior validation", true, "exit code and stdout satisfy the selected repaired behavior contract")
                 evidence.passPhase(phase, "all sanitizer, hardening, security, and behavior checks passed")
                 retainAgentExecutionEvidence(
@@ -288,6 +307,7 @@ class MvpPatchWorkflow(
                     summaryDir.resolve("SUMMARY.md"), output, input, raw, reconstructed,
                     proposedSource, finalBinary, result, null, evidence,
                 )
+                writeMvpResult(summaryDir.resolve("result.json"), input, result, null, evidence)
             }
         } catch (failure: Exception) {
             finalBinary.deleteIfExists()
@@ -328,6 +348,7 @@ class MvpPatchWorkflow(
                 summaryDir.resolve("SUMMARY.md"), output, input, raw, decompiled.resolve("decompiled.c"),
                 patchedSourceDir.resolve("patched.c"), finalBinary, "FAIL", "$phase: ${failure.message}", evidence,
             )
+            writeMvpResult(summaryDir.resolve("result.json"), input, "FAIL", failure, evidence)
             throw if (failure is MvpPatchException) failure else MvpPatchException(failure.message ?: failure.javaClass.simpleName)
         }
     }
@@ -350,10 +371,12 @@ class MvpPatchWorkflow(
     }
 
     private fun verify(logger: StreamingLogger, binary: Path, expected: BinaryExecutionResult, label: String,
-        vulnerabilityCase: MvpVulnerabilityCase) {
+        vulnerabilityCase: MvpVulnerabilityCase, evidence: MvpRunEvidence) {
         val result = logger.binary(binaryExecution, binary, binary.parent, label,
             environment = vulnerabilityCase.isolatedEnvironment(), arguments = vulnerabilityCase.arguments)
         result.isolation.requireSecure()
+        // Also after the instrumented run passed: a finding in the release build outranks it.
+        if (vulnerabilityCase.matchesFinding(result.exitCode, result.combined)) evidence.weaknessAfter = "seen"
         val expectedOutput = if (vulnerabilityCase == MvpVulnerabilityCase.OUT_OF_BOUNDS_WRITE) expected.stdout else vulnerabilityCase.safeStdout
         if (result.exitCode != 0 || result.stdout != expectedOutput || result.stderr.isNotEmpty() || result.combined.contains("Sanitizer")) {
             throw MvpPatchException(if (vulnerabilityCase == MvpVulnerabilityCase.OUT_OF_BOUNDS_WRITE) "$label did not preserve observed behavior"
@@ -368,6 +391,7 @@ class MvpPatchWorkflow(
                 throw MvpPatchException("$label did not preserve benign literal input behavior")
             }
         }
+        if (label == "sanitizer security validation") evidence.weaknessAfter = "not-seen"
     }
 
     private fun verifyHardening(logger: StreamingLogger, binary: Path) {
@@ -482,7 +506,7 @@ class MvpPatchWorkflow(
                 execution = executionEvidence,
                 issue = AcpExecutionOutcomeIssue(code, message),
             )
-            throw MvpPatchException("$message [$code]")
+            throw MvpPatchException("$message [$code]", code)
         }
         val result = when (val outcome = staged.receipt.outcome) {
             is AgentExecutionOutcome.Returned -> outcome.result
@@ -806,6 +830,10 @@ private fun singleReplacement(patches: List<Pair<String, String>>, suffix: Strin
     }
     return patches.single().second.removeSurrounding("```c\n", "\n```")
 }
+
+/** A vulnerable original may crash; a timeout, a kill, a failed start or a sandbox error is no observation of it. */
+private fun BinaryExecutionResult.ranToItsOwnEnd(): Boolean =
+    exitCode >= 0 && exitCode !in 124..127 && exitCode != 137 && !(stdout.isEmpty() && stderr.startsWith("bwrap: "))
 
 private fun requireElf64(path: Path) {
     val bytes = path.readBytes()
