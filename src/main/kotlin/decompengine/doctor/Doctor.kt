@@ -24,8 +24,7 @@ import kotlin.io.path.pathString
 data class DoctorOptions(
     val outputDir: Path,
     val toolsOnly: Boolean = false,
-) {
-}
+)
 
 data class DoctorCheck(
     val name: String,
@@ -388,25 +387,3 @@ private val DOCTOR_MOUNT_ADMISSION = Regex(
 )
 
 private fun String.firstLineOr(fallback: String): String = lineSequence().firstOrNull { it.isNotBlank() }?.trim() ?: fallback
-
-private val PREFLIGHT_DIAGNOSTIC_FIELDS = setOf(
-    "exitCode",
-    "missingCapabilities",
-    "offeredVersion",
-    "remainingPids",
-    "requestedVersion",
-    "sandboxCleanupVerified",
-    "supportedVersions",
-)
-
-/** Preserve JSON quoting while making terminal-active Unicode visible as escapes. */
-internal fun quoteTerminalPreview(value: String): String = buildString {
-    kotlinx.serialization.json.JsonPrimitive(value).toString().forEach { character ->
-        when (Character.getType(character)) {
-            Character.CONTROL.toInt(), Character.FORMAT.toInt(), Character.SURROGATE.toInt(),
-            Character.LINE_SEPARATOR.toInt(), Character.PARAGRAPH_SEPARATOR.toInt() ->
-                append("\\u").append(character.code.toString(16).padStart(4, '0'))
-            else -> append(character)
-        }
-    }
-}

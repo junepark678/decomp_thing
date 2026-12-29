@@ -62,7 +62,7 @@ presentation); API, attachment and source requests never receive the SPA shell. 
 `updated_at` reports its `created_at`, and `metadata.entry_point` stays numeric. Legacy API failures use
 `{requestId, error: {code, message}}`.
 
-**Explicit execution routes.** `POST /jobs` (upload), `POST /jobs/J/explore`, `POST /jobs/J/reconstruct` and
+**Explicit execution routes.** `POST /jobs` (upload), `POST /jobs/J/explore` and `POST /jobs/J/reconstruct`
 remain explicit, session- and CSRF-guarded requests in the legacy presentation.
 In the SPA presentation each answers 404 or 405 and starts nothing, even with a valid session and CSRF token;
 SPA uploads use `POST /api/v1/jobs` and SPA workflow starts use the v1 run API.

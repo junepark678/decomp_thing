@@ -131,7 +131,7 @@ class DoctorInvocationTest {
             assertEquals(expected, diagnostic.toString())
             diagnostic.reset()
         }
-        for (value in listOf("visible\nusage:", "[--profile <id>]\n   or:", "[--auth-methods]\n")) {
+        for (value in listOf("visible\nusage:", "[--profile <id>]\n   or:", "doctor [--output <directory>] [--profile <id>]\n")) {
             assertEquals(2, renderDoctorUsageError("visible", false, listOf(value), PrintStream(diagnostic)))
             val text = diagnostic.toString()
             assertFalse(text.contains(value))
@@ -269,6 +269,27 @@ class DoctorInvocationTest {
             assertSame(profile, invocation.profile)
             assertTrue(invocation.options.toolsOnly)
             assertEquals(defaultOutput, invocation.options.outputDir)
+        }
+    }
+
+    @Test
+    fun `profile selections require exact supported values`() {
+        val profileId = ReconstructionProfiles.builtIn.first().id
+        for (selected in listOf("missing-profile", profileId.uppercase(), " $profileId", "$profileId ", "")) {
+            val failure = assertFailsWith<IllegalArgumentException> {
+                parseDoctorInvocation(listOf("--profile", selected), defaultOutput)
+            }
+            assertEquals("unsupported reconstruction profile: $selected", failure.message)
+        }
+    }
+
+    @Test
+    fun `unknown and removed arguments fail as unexpected`() {
+        for (argument in listOf("--unknown", "unexpected", "--workflow", "--auth-methods")) {
+            val failure = assertFailsWith<IllegalArgumentException> {
+                parseDoctorInvocation(listOf(argument), defaultOutput)
+            }
+            assertEquals("unexpected argument: $argument", failure.message)
         }
     }
 

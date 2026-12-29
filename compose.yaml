@@ -6,12 +6,9 @@ services:
         APP_UID: ${LOCAL_UID:-1000}
         APP_GID: ${LOCAL_GID:-1000}
     user: "${LOCAL_UID:-1000}:${LOCAL_GID:-1000}"
-    userns_mode: host
     init: true
     stdin_open: true
     tty: true
-    pid: host
-    cgroup: host
     read_only: true
     cap_drop:
       - ALL
@@ -55,6 +52,7 @@ services:
       - ${INPUT_DIR:-./input}:/input:ro
       - ${OUTPUT_DIR:-./output}:/output:ro
       - runner-control:/runner
+
   fixture-builder:
     profiles:
       - acceptance
@@ -87,7 +85,6 @@ services:
     volumes:
       - ${CVUL_SOURCE_DIR:-./benchmarks/fixtures/c-vul/src}:/fixture:ro
       - ${INPUT_DIR:-./input}:/input
-
 
 volumes:
   runner-control:

@@ -307,7 +307,7 @@ Environment check failed (1 check(s)); resolve each [failed] item above.
 ```
 
 The exit status is non-zero when any check fails. `--tools-only` needs no agent. Plain `doctor` also checks the agent
-harness (see the README); `doctor` checks its configuration and `doctor --tools-only` checks local tools without reading model settings.
+harness settings (see the README) without sending a model request.
 
 ## Collecting support information
 

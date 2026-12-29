@@ -1,6 +1,7 @@
 package decompengine.web
 
 import com.sun.net.httpserver.HttpExchange
+import decompengine.acp.AcpHarnessFactory
 import decompengine.acp.AcpHarnessSelection
 import decompengine.acp.AcpPreflightCancelledException
 import decompengine.agent.AgentCancellation
@@ -142,6 +143,28 @@ internal class WebAgentPreflight(
     }
 
     companion object { const val REASON_FAILED = "AGENT_PREFLIGHT_FAILED" }
+}
+
+/**
+ * Explicit inspection of the configured model route: its settings and private key file first, then host readiness.
+ * It never contacts the model. An invalid setting fails the inspection, and only a public identity is retained.
+ */
+internal class WebAgentRouteInspection(
+    private val environment: Map<String, String>,
+    private val inspectReadiness: () -> Unit,
+) : (AgentCancellation) -> Unit {
+    private class Selected(val identity: String, val summary: WebAgentRouteSummary)
+    @Volatile private var selected: Selected? = null
+
+    override fun invoke(cancellation: AgentCancellation) {
+        selected = null
+        val selection = AcpHarnessFactory.fromEnvironment(environment)
+        selected = Selected(selection.provenance.stableDescriptor, WebAgentRouteSummary.from(selection))
+        if (!cancellation.isCancellationRequested()) inspectReadiness()
+    }
+
+    fun configurationIdentity(): String? = selected?.identity
+    fun routeSummary(): WebAgentRouteSummary? = selected?.summary
 }
 
 /** This explicit inspection has no resource version or idempotent replay contract. */

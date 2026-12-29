@@ -111,9 +111,7 @@ data class AcpHarnessProvenance(
  * not accidentally share sticky cleanup state between unrelated workflows.
  */
 class AcpHarnessSelection internal constructor(
-    val configuration: AcpProcessConfiguration?,
     val provenance: AcpHarnessProvenance,
-    private val configurationValidation: () -> Unit = {},
     internal val builtinConfiguration: BuiltinHarnessConfiguration? = null,
     val builtinLimits: BuiltinLoopLimits? = null,
     private val repairHarnessProvider: ((BuiltinUsageContext?) -> AgentHarness)? = null,
@@ -122,9 +120,6 @@ class AcpHarnessSelection internal constructor(
 ) {
     val model: String? get() = builtinConfiguration?.model
     val reasoningEffort: String? get() = builtinConfiguration?.reasoningEffort
-
-    /** Validate frozen settings without constructing an execution adapter. */
-    fun validateConfiguration() = configurationValidation()
 
     @JvmOverloads
     fun createHarness(usageContext: BuiltinUsageContext? = null): AgentHarness = harnessProvider(usageContext)
@@ -171,7 +166,8 @@ object AcpHarnessFactory {
         }
     }
 
-    const val OBSOLETE_ROUTE_MESSAGE = "The acp and legacy-openai routes were removed. Remove --harness, ACP_HARNESS and ACP_CONFIG_FILE, and set BASE_URL, API_KEY_FILE and MODEL (optional: REASONING_EFFORT)."
+    const val OBSOLETE_ROUTE_MESSAGE = "The acp and legacy-openai routes were removed. Remove --harness, ACP_HARNESS and " +
+        "ACP_CONFIG_FILE, and set BASE_URL, API_KEY_FILE and MODEL (optional: REASONING_EFFORT)."
 
     private fun builtinSelection(environment: Map<String, String>): AcpHarnessSelection {
         require(!environment.containsKey("API_KEY")) {
@@ -235,7 +231,6 @@ object AcpHarnessFactory {
             context,
         )
         return AcpHarnessSelection(
-            configuration = null,
             provenance = provenance,
             builtinConfiguration = configuration,
             builtinLimits = limits,

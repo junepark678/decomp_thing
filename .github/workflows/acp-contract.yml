@@ -151,4 +151,4 @@ jobs:
           name: containment-required-contract-diagnostics
           if-no-files-found: ignore
           retention-days: 14
-          path: build/containment-required-contract-diagnostics/
+          path: build/acp-required-contract-diagnostics/

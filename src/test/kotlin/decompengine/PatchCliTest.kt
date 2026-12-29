@@ -201,7 +201,7 @@ class PatchCliTest {
                 assertTrue(bytes.toString(Charsets.UTF_8).startsWith("unexpected argument: [redacted]\n$prefix "))
                 assertFalse(bytes.toString(Charsets.UTF_8).contains("private"))
                 bytes.reset()
-                for (secret in listOf(prefix, "legacy-openai]\n")) {
+                for (secret in listOf(prefix, "${command.usage.takeLast(12)}\n")) {
                     assertEquals(2, renderWorkflowUsageError(command, "boundary", listOf(secret), output))
                     assertEquals("boundary\n${command.usage}\n", bytes.toString(Charsets.UTF_8))
                     bytes.reset()

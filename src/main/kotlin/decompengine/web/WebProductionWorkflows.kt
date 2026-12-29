@@ -63,7 +63,7 @@ internal interface WebWorkflowEngines {
     /** [activity] is called after each completed exploration sample. */
     fun explore(binary: Path, reportsDirectory: Path, activity: () -> Unit)
     fun reconstruct(binary: Path, reportsDirectory: Path, mode: WebReconstructionMode, progress: AgentWorkflowProgress)
-    fun repair(project: Path, binary: Path, reportsDirectory: Path, harness: String,
+    fun repair(project: Path, binary: Path, reportsDirectory: Path,
         owner: RepairPublicationOwner?): WebRepairResult
 
     companion object {
@@ -86,7 +86,7 @@ internal interface WebWorkflowEngines {
                     profile = strategy.profile, progress = progress).reconstruct(binary, reportsDirectory)
             }
 
-            override fun repair(project: Path, binary: Path, reportsDirectory: Path, harness: String,
+            override fun repair(project: Path, binary: Path, reportsDirectory: Path,
                 owner: RepairPublicationOwner?): WebRepairResult {
                 val configuration = RepairRuntimeConfiguration(
                     repairIndexProfile.profileId(), reportsDirectory.resolve("repair_history.json"),
@@ -122,7 +122,7 @@ internal fun productionDurableWebWorkflows(
     engines: WebWorkflowEngines = WebWorkflowEngines.production(environment, sensitiveValues),
     executor: BoundedWorkflowExecutor = BoundedWorkflowExecutor(),
 ): List<DurableWebWorkflowAdapter> {
-    val agentHarness = WebHarnessReadinessProjector.agentHarnessCapabilityId(environment)
+    val agentHarness = WebHarnessReadinessProjector.AGENT_HARNESS_CAPABILITY_ID
     return listOf(
         ExploreWorkflowAdapter(engines, executor),
         ReconstructWorkflowAdapter(engines, executor, WebReconstructionMode.AGENT, agentHarness, sensitiveValues),
@@ -278,11 +278,11 @@ internal class RepairWorkflowAdapter(
         override fun eligibleForStartup(attempt: WorkflowAttempt) = attempt.repairBinding != null
         override fun verify(context: DurableWebWorkflowPublicationContext) = verifyRepairAcceptance(context, acceptanceLimits)
     }
-    private val harness = when (harnessCapabilityId) {
-        "agent-builtin" -> "builtin"
-        "agent-acp" -> "acp"
-        "agent-legacy-openai" -> "legacy-openai"
-        else -> throw IllegalArgumentException("unknown repair harness capability: $harnessCapabilityId")
+    // Older records keep their recorded capability id, but this adapter only ever runs the built-in route.
+    init {
+        require(harnessCapabilityId == WebHarnessReadinessProjector.AGENT_HARNESS_CAPABILITY_ID) {
+            "unknown repair harness capability: $harnessCapabilityId"
+        }
     }
 
     override fun execute(context: DurableWebWorkflowContext): DurableWebWorkflowOutcome {
@@ -295,7 +295,7 @@ internal class RepairWorkflowAdapter(
             val owner = context.attempt.repairPublicationNonce?.let {
                 RepairPublicationOwner(context.job.id, context.attempt.runId, it)
             }
-            engines.repair(project, context.job.binaryPath, context.reportsDirectory, harness, owner)
+            engines.repair(project, context.job.binaryPath, context.reportsDirectory, owner)
         }
         val completed = unwrap(result)
         if (completed is BoundedWorkflowResult.Threw && completed.failure is AcceptedRepairSourceChanged) {

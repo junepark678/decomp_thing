@@ -5,7 +5,6 @@ import decompengine.selectPatchStrategy
 import decompengine.agent.AGENT_EXECUTION_CONTRACT_VERSION
 import decompengine.builtin.BuiltinAgentHarness
 import decompengine.builtin.BuiltinCapturedRepairHarness
-import decompengine.repair.RepairClientAgentHarness
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
@@ -204,11 +203,290 @@ class AcpHarnessFactoryTest {
             listOf("fake-key", "x".repeat(4096)).forEach { key ->
                 keyFile.writeText(key + "\n")
                 makePrivate(keyFile)
+                assertEquals("fixture-model", AcpHarnessFactory.fromEnvironment(environment).model)
             }
         } finally {
             Files.deleteIfExists(keyFile)
             Files.deleteIfExists(root)
         }
+    }
+
+    @Test
+    fun `missing model settings name the first setting`() {
+        val missing = assertFailsWith<IllegalArgumentException> { AcpHarnessFactory.fromEnvironment(emptyMap()) }
+        assertTrue(missing.message.orEmpty().contains("BASE_URL"))
+    }
+
+    @Test
+    fun `obsolete route settings reject any value before configuration access and never echo values`() {
+        val secret = "PRIVATE_ROUTE_SETTING_VALUE"
+        for ((name, value) in listOf("ACP_HARNESS" to "builtin", "ACP_HARNESS" to "", "ACP_CONFIG_FILE" to secret, "ACP_CONFIG_FILE" to "")) {
+            val failure = assertFailsWith<IllegalArgumentException> {
+                AcpHarnessFactory.fromEnvironment(mapOf(name to value, "BASE_URL" to secret, "MODEL" to secret, "API_KEY_FILE" to secret))
+            }
+            assertEquals(AcpHarnessFactory.OBSOLETE_ROUTE_MESSAGE, failure.message)
+            assertFalse(failure.message.orEmpty().contains(secret))
+        }
+    }
+
+    @Test
+    fun `private sandbox configuration parses into explicit bounded settings`() {
+        val config = writeConfig(validConfig())
+        val loaded = AcpHarnessProvisioning.load(config.toString(), mapOf("TEST_ACP_SECRET" to "first-secret-canary"))
+        val provisioned = loaded.configuration
+        assertEquals(
+            listOf("--mode", "two words", "", "literal-\$()"),
+            provisioned.arguments,
+            "ordered argv must not be shell-split, trimmed, or interpreted",
+        )
+        assertFalse(provisioned.inheritParentEnvironment)
+        assertEquals(AcpEnvironmentProvenance.PUBLIC, provisioned.environment.getValue("PUBLIC_MODE").provenance)
+        assertEquals(AcpEnvironmentProvenance.SECRET, provisioned.environment.getValue("AGENT_TOKEN").provenance)
+        assertEquals("first-secret-canary", provisioned.environment.getValue("AGENT_TOKEN").value)
+        assertEquals(
+            setOf(AcpRequiredAgentCapability.LOAD_SESSION, AcpRequiredAgentCapability.PROMPT_EMBEDDED_CONTEXT),
+            provisioned.requiredAgentCapabilities,
+        )
+        assertEquals(1_200_000, provisioned.timeouts.request.toMillis())
+        assertEquals(1_048_576, provisioned.maximumFrameBytes)
+        assertEquals(1_024, provisioned.maximumProtocolFrames)
+        assertEquals(262_144, provisioned.maximumStderrBytes)
+        assertEquals(8 * 1024 * 1024, provisioned.filesystemLimits.maximumReadBytes)
+        assertNull(provisioned.sessionPreferences.modelId)
+        assertNull(provisioned.sessionPreferences.modeId)
+        assertTrue(provisioned.sessionPreferences.configOptions.isEmpty())
+        val sandbox = assertNotNull(provisioned.sandboxBoundary)
+        assertEquals(Path.of("/usr/bin/bwrap"), sandbox.bubblewrapExecutable)
+        assertEquals(Path.of("/tmp"), sandbox.agentWorkingDirectory)
+        assertEquals(1, sandbox.launcherRuntimeMounts.size)
+        assertEquals(1, sandbox.agentRuntimeMounts.size)
+        assertEquals(32, sandbox.agentResourceLimits.maximumProcesses)
+        assertNull(provisioned.terminalPolicy, "terminal authority must be derived by a workflow, not static JSON")
+        assertTrue(loaded.canonicalSha256.matches(Regex("[0-9a-f]{64}")))
+    }
+
+    @Test
+    fun `secret resolution is explicit and excluded from the configuration digest`() {
+        val config = writeConfig(validConfig()).toString()
+        val first = AcpHarnessProvisioning.load(config, mapOf("TEST_ACP_SECRET" to "secret-one"))
+        val second = AcpHarnessProvisioning.load(config, mapOf("TEST_ACP_SECRET" to "secret-two"))
+
+        assertNotEquals(first.configuration.environment.getValue("AGENT_TOKEN").value,
+            second.configuration.environment.getValue("AGENT_TOKEN").value)
+        assertEquals(first.canonicalSha256, second.canonicalSha256)
+        val missing = assertFailsWith<IllegalArgumentException> { AcpHarnessProvisioning.load(config, emptyMap()) }
+        assertTrue(missing.message.orEmpty().contains("unavailable secret source"))
+        assertFalse(missing.message.orEmpty().contains("TEST_ACP_SECRET"))
+    }
+
+    @Test
+    fun `harness provenance rejects incoherent ACP and legacy identities`() {
+        assertFailsWith<IllegalArgumentException> {
+            AcpHarnessProvenance(
+                harness = "acp",
+                implementationId = "fixture",
+                agentExecutionContractVersion = AGENT_EXECUTION_CONTRACT_VERSION,
+                acpProtocolVersion = ACP_STABLE_PROTOCOL_VERSION,
+                acpSdkVersion = ACP_KOTLIN_SDK_VERSION,
+                configurationSha256 = null,
+                deprecated = false,
+            )
+        }
+        assertFailsWith<IllegalArgumentException> {
+            AcpHarnessProvenance(
+                harness = "legacy-openai",
+                implementationId = "fixture",
+                agentExecutionContractVersion = AGENT_EXECUTION_CONTRACT_VERSION,
+                acpProtocolVersion = ACP_STABLE_PROTOCOL_VERSION,
+                acpSdkVersion = ACP_KOTLIN_SDK_VERSION,
+                configurationSha256 = "1".repeat(64),
+                deprecated = true,
+            )
+        }
+    }
+
+    @Test
+    fun `strict document rejects duplicate unknown missing and trailing fields`() {
+        val mutations = listOf(
+            validConfig().replace(
+                "\"schemaVersion\": 2,",
+                "\"schemaVersion\": 2,\n  \"schemaVersion\": 2,",
+            ) to "duplicate JSON key",
+            validConfig().replace(
+                "\"schemaVersion\": 2,",
+                "\"schemaVersion\": 2,\n  \"unknown\": true,",
+            ) to "unknown field",
+            validConfig().replace("  \"implementationId\": \"fixture-acp\",\n", "") to "missing required field",
+            validConfig() + " false" to "trailing JSON data",
+        )
+        mutations.forEach { (payload, expected) ->
+            val config = writeConfig(payload)
+            val failure = assertFailsWith<IllegalArgumentException>(expected) {
+                select(config)
+            }
+            assertTrue(failure.message.orEmpty().contains(expected), failure.message)
+        }
+    }
+
+    @Test
+    fun `schema v2 binds nullable or omitted model and mode plus ordered typed config options`() {
+        val configured = select(writeConfig(validConfig(session = """
+            {
+              "modelId": "model-safe",
+              "modeId": "mode-safe",
+              "configOptions": [
+                {"id":"reasoning","type":"select","value":"high"},
+                {"id":"telemetry","type":"boolean","value":false}
+              ]
+            }
+        """.trimIndent()))).sessionPreferences
+
+        assertEquals("model-safe", configured.modelId)
+        assertEquals("mode-safe", configured.modeId)
+        assertEquals(
+            listOf(
+                AcpSessionConfigPreference("reasoning", AcpSessionConfigValue.Select("high")),
+                AcpSessionConfigPreference("telemetry", AcpSessionConfigValue.BooleanValue(false)),
+            ),
+            configured.configOptions,
+        )
+
+        val explicitNull = select(writeConfig(validConfig(session = """
+            {"modelId":null,"modeId":null,"configOptions":[]}
+        """.trimIndent()))).sessionPreferences
+        assertNull(explicitNull.modelId)
+        assertNull(explicitNull.modeId)
+        assertTrue(explicitNull.configOptions.isEmpty())
+    }
+
+    @Test
+    fun `schema v1 and ambiguous or unbounded session preferences fail closed`() {
+        val legacy = assertFailsWith<IllegalArgumentException> {
+            select(writeConfig(validConfig().replace("\"schemaVersion\": 2", "\"schemaVersion\": 1")))
+        }
+        assertTrue(legacy.message.orEmpty().contains("migrate to schemaVersion 2"), legacy.message)
+
+        val invalidSessions = listOf(
+            """{"configOptions":[{"id":"reasoning","type":"select","value":"high"},{"id":"reasoning","type":"select","value":"low"}]}""" to "duplicated",
+            """{"configOptions":[{"id":"reasoning","type":"boolean","value":"false"}]}""" to "JSON boolean",
+            """{"configOptions":[{"id":"reasoning","type":"opaque","value":"high"}]}""" to "unsupported type",
+            """{"configOptions":[],"unknown":true}""" to "unknown field",
+        )
+        invalidSessions.forEach { (session, expected) ->
+            val failure = assertFailsWith<IllegalArgumentException>(expected) {
+                select(writeConfig(validConfig(session = session)))
+            }
+            assertTrue(failure.message.orEmpty().contains(expected), failure.message)
+        }
+
+        val overBound = (0..MAXIMUM_CONFIGURED_ACP_SESSION_OPTIONS).joinToString(",") { index ->
+            """{"id":"option-$index","type":"boolean","value":false}"""
+        }
+        val bounded = assertFailsWith<IllegalArgumentException> {
+            select(writeConfig(validConfig(session = """{"configOptions":[$overBound]}""")))
+        }
+        assertTrue(bounded.message.orEmpty().contains("entry limit"), bounded.message)
+
+        listOf(
+            { AcpSessionPreferences(modelId = "model\u0000id") },
+            { AcpSessionPreferences(modeId = "mode\nid") },
+            {
+                AcpSessionPreferences(configOptions = listOf(
+                    AcpSessionConfigPreference("option\u007fid", AcpSessionConfigValue.BooleanValue(false)),
+                ))
+            },
+            {
+                AcpSessionPreferences(configOptions = listOf(
+                    AcpSessionConfigPreference("reasoning", AcpSessionConfigValue.Select("high\u0085value")),
+                ))
+            },
+        ).forEach { constructor ->
+            val control = assertFailsWith<IllegalArgumentException> { constructor() }
+            assertTrue(control.message.orEmpty().contains("control characters"), control.message)
+        }
+
+        val escapedControl = assertFailsWith<IllegalArgumentException> {
+            select(writeConfig(validConfig(session =
+                "{\"modelId\":\"model-\\u0000id\",\"configOptions\":[]}",
+            )))
+        }
+        assertTrue(escapedControl.message.orEmpty().contains("control characters"), escapedControl.message)
+    }
+
+    @Test
+    fun `strict document rejects non-ASCII digits in Unicode escapes`() {
+        val asciiEscape = validConfig().replace(
+            "\"implementationId\": \"fixture-acp\"",
+            "\"implementationId\": \"fixture-\\u0041cp\"",
+        )
+        val malformedEscape = validConfig().replace(
+            "\"implementationId\": \"fixture-acp\"",
+            "\"implementationId\": \"fixture-\\u٠٠٤١cp\"",
+        )
+
+        assertEquals("fixture-Acp", select(writeConfig(asciiEscape)).implementationId)
+        val failure = assertFailsWith<IllegalArgumentException> {
+            select(writeConfig(malformedEscape))
+        }
+
+        assertTrue(failure.message.orEmpty().contains("Unicode escape is malformed"), failure.message)
+    }
+
+    @Test
+    fun `structured collections reject duplicate environment and capability entries`() {
+        val duplicateEnvironment = validConfig(
+            environmentEntries = """
+                {"name":"PUBLIC_MODE","provenance":"public","value":"safe"},
+                {"name":"PUBLIC_MODE","provenance":"public","value":"other"}
+            """.trimIndent(),
+            capabilities = "\"loadSession\"",
+        )
+        val duplicateCapability = validConfig(capabilities = "\"loadSession\", \"loadSession\"")
+        val first = assertFailsWith<IllegalArgumentException> { select(writeConfig(duplicateEnvironment)) }
+        assertTrue(first.message.orEmpty().contains("duplicate name"))
+        val second = assertFailsWith<IllegalArgumentException> { select(writeConfig(duplicateCapability)) }
+        assertTrue(second.message.orEmpty().contains("duplicate ACP required capability"))
+    }
+
+    @Test
+    fun `configuration input is bounded private normalized and strict UTF-8`() {
+        val relative = assertFailsWith<IllegalArgumentException> {
+            AcpHarnessProvisioning.load("relative.json", mapOf("TEST_ACP_SECRET" to "secret"))
+        }
+        assertTrue(relative.message.orEmpty().contains("absolute normalized"))
+
+        val publicFile = writeConfig(validConfig())
+        Files.setPosixFilePermissions(publicFile, setOf(
+            PosixFilePermission.OWNER_READ,
+            PosixFilePermission.OWNER_WRITE,
+            PosixFilePermission.GROUP_READ,
+        ))
+        val permissions = assertFailsWith<IllegalArgumentException> { select(publicFile) }
+        assertTrue(permissions.message.orEmpty().contains("group or other"))
+
+        val malformed = createTempFile("acp-config-malformed-", ".json").toAbsolutePath().normalize()
+        malformed.writeBytes(byteArrayOf(0xc3.toByte(), 0x28))
+        makePrivate(malformed)
+        val utf8 = assertFailsWith<IllegalArgumentException> { select(malformed) }
+        assertTrue(utf8.message.orEmpty().contains("strict UTF-8"))
+
+        val oversized = createTempFile("acp-config-oversized-", ".json").toAbsolutePath().normalize()
+        oversized.writeBytes(ByteArray(4 * 1024 * 1024 + 1) { ' '.code.toByte() })
+        makePrivate(oversized)
+        val size = assertFailsWith<IllegalArgumentException> { select(oversized) }
+        assertTrue(size.message.orEmpty().contains("between 1 and"))
+
+        val linked = writeConfig(validConfig())
+        val secondLink = linked.resolveSibling("${linked.fileName}.hard-link")
+        Files.createLink(secondLink, linked)
+        val links = assertFailsWith<IllegalArgumentException> { select(linked) }
+        assertTrue(links.message.orEmpty().contains("exactly one filesystem link"))
+
+        val symlinkTarget = writeConfig(validConfig())
+        val symlink = symlinkTarget.resolveSibling("${symlinkTarget.fileName}.symbolic-link")
+        Files.createSymbolicLink(symlink, symlinkTarget)
+        val symbolic = assertFailsWith<IllegalArgumentException> { select(symlink) }
+        assertTrue(symbolic.message.orEmpty().contains("regular file without following links"))
     }
 
     @Test
@@ -258,9 +536,46 @@ class AcpHarnessFactoryTest {
         assertEquals(expected.canonicalSha256, actual.canonicalSha256)
     }
 
-    private fun select(path: Path): AcpHarnessSelection = AcpHarnessFactory.fromEnvironment(
-        mapOf("ACP_HARNESS" to "acp", "ACP_CONFIG_FILE" to path.toString(), "TEST_ACP_SECRET" to "secret"),
-    )
+    @Test
+    fun `sandbox provisioning cannot widen defaults or overlap the agent executable`() {
+        val widened = validConfig().replace("\"maximumProcesses\": 32", "\"maximumProcesses\": 33")
+        val widenedFailure = assertFailsWith<IllegalArgumentException> { select(writeConfig(widened)) }
+        assertTrue(widenedFailure.message.orEmpty().contains("maximumProcesses"))
+
+        val overlap = validConfig().replace(
+            "\"destination\":\"/runtime/agent\"",
+            "\"destination\":\"/opt/decomp\"",
+        )
+        val overlapFailure = assertFailsWith<IllegalArgumentException> { select(writeConfig(overlap)) }
+        assertTrue(overlapFailure.message.orEmpty().contains("overlap the agent executable"))
+    }
+
+    @Test
+    fun `static runtime mounts allow the full boundary count and reserve the executable separately`() {
+        val mounts = (0 until MAXIMUM_SANDBOX_MOUNTS).joinToString(",\n") { index ->
+            """{"source":"/opt/acp-runtime-$index","destination":"/runtime/acp-$index","expectedManifestSha256":"${"2".repeat(64)}"}"""
+        }
+        val atLimit = select(writeConfig(validConfig(
+            launcherMountEntries = mounts,
+            agentMountEntries = "",
+        )))
+        assertEquals(
+            MAXIMUM_SANDBOX_MOUNTS,
+            assertNotNull(atLimit.sandboxBoundary).launcherRuntimeMounts.size,
+        )
+
+        val overLimit = assertFailsWith<IllegalArgumentException> {
+            select(writeConfig(validConfig(
+                launcherMountEntries = mounts,
+                agentMountEntries =
+                    """{"source":"/opt/acp-extra","destination":"/runtime/acp-extra","expectedManifestSha256":"${"3".repeat(64)}"}""",
+            )))
+        }
+        assertTrue(overLimit.message.orEmpty().contains("combined ACP runtime mounts exceed"))
+    }
+
+    private fun select(path: Path): AcpProcessConfiguration =
+        AcpHarnessProvisioning.load(path.toString(), mapOf("TEST_ACP_SECRET" to "secret")).configuration
 
     private fun writeConfig(payload: String): Path =
         createTempFile("acp-config-", ".json").toAbsolutePath().normalize().also { path ->
@@ -354,16 +669,4 @@ class AcpHarnessFactoryTest {
           }
         }
     """.trimIndent() + "\n"
-
-    @Test
-    fun `obsolete route settings reject any value before configuration access and never echo values`() {
-        val secret = "PRIVATE_ROUTE_SETTING_VALUE"
-        for ((name, value) in listOf("ACP_HARNESS" to "builtin", "ACP_HARNESS" to "", "ACP_CONFIG_FILE" to secret, "ACP_CONFIG_FILE" to "")) {
-            val failure = assertFailsWith<IllegalArgumentException> {
-                AcpHarnessFactory.fromEnvironment(mapOf(name to value, "BASE_URL" to secret, "MODEL" to secret, "API_KEY_FILE" to secret))
-            }
-            assertEquals(AcpHarnessFactory.OBSOLETE_ROUTE_MESSAGE, failure.message)
-            assertFalse(failure.message.orEmpty().contains(secret))
-        }
-    }
 }

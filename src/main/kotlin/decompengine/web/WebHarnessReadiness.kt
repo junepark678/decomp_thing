@@ -370,9 +370,10 @@ internal class WebHarnessReadinessProjector(
             bindObservation: Boolean,
             repairValidatorQualified: () -> Boolean = decompengine.project.LinuxGeneratedCRepairValidationBoundary::productionQualified,
         ): WebHarnessReadiness {
-            if (environment.containsKey("ACP_HARNESS") || environment.containsKey("ACP_CONFIG_FILE")) {
+            if (runCatching { AcpHarnessFactory.rejectObsoleteSettings(environment) }.isFailure) {
+                // Startup names the settings to remove. A public response keeps the fixed text without setting names.
                 return WebHarnessReadiness("unsupported", "HARNESS_UNSUPPORTED",
-                    AcpHarnessFactory.OBSOLETE_ROUTE_MESSAGE,
+                    "The configured harness selection is not supported.",
                     prerequisites = WebWorkflowPrerequisites(
                         WebPrerequisite.HARNESS_UNSUPPORTED,
                         WebPrerequisite.SANDBOX_UNCHECKED,
@@ -396,9 +397,7 @@ internal class WebHarnessReadinessProjector(
                     prerequisites = facts(WebPrerequisite.HARNESS_MISSING, null))
             }
             val selection = try {
-                val configured = AcpHarnessFactory.fromEnvironment(environment)
-                configured.validateConfiguration()
-                configured
+                AcpHarnessFactory.fromEnvironment(environment)
             } catch (_: Exception) {
                 return WebHarnessReadiness("unavailable", "HARNESS_CONFIGURATION_INVALID", "The agent harness configuration is invalid.",
                     prerequisites = facts(WebPrerequisite.HARNESS_INVALID, null))
@@ -445,9 +444,8 @@ internal class WebHarnessReadinessProjector(
             } catch (_: Exception) { null }
         }
 
-        /** Stable public identity of the configured agent selection; never a path or configuration value. */
-        fun agentHarnessCapabilityId(environment: Map<String, String> = System.getenv()): String =
-            "agent-builtin"
+        /** Stable public identity of the model route in new records; never a path or configuration value. */
+        const val AGENT_HARNESS_CAPABILITY_ID = "agent-builtin"
 
         // Presence only: the analysis run re-verifies the bundle, and launching it here would not be bounded.
         private fun bundledGhidraPresent(): Boolean = try {

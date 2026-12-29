@@ -12,7 +12,7 @@ import kotlin.test.assertTrue
 
 class ObsoleteHarnessCliTest {
     @Test
-    fun `every model command reports the fixed obsolete option message without echoing its value`() {
+    fun `every model command stops at an obsolete option or setting before any output and without its value`() {
         val root = Files.createTempDirectory(Path.of(ChildJvm.temporaryDirectory), "obsolete-harness-cli-")
         val privateValue = "PRIVATE_CLI_ROUTE_VALUE"
         val commands = listOf(
@@ -46,8 +46,16 @@ class ObsoleteHarnessCliTest {
             assertFalse(Files.exists(root.resolve("out")))
             assertFalse(Files.exists(root.resolve("project")))
         }
-        assertObsolete(listOf("reconstruct", root.resolve("input").toString(), "--output", root.resolve("evidence").toString(),
-            "--evidence-only"), mapOf("ACP_HARNESS" to ""))
-        assertFalse(Files.exists(root.resolve("evidence")))
+        val jobs = root.resolve("jobs")
+        val withoutOption = commands.filterNot { it.first() in setOf("patch", "web") }.map { it.dropLast(2) } + listOf(
+            listOf("reconstruct", root.resolve("input").toString(), "--output", root.resolve("out").toString(), "--evidence-only"),
+            listOf("doctor", "--tools-only", "--output", root.resolve("out").toString()),
+            listOf("patch", root.resolve("input").toString(), "--output", root.resolve("out").toString(), "--yes"),
+            listOf("web", "--port", "0", "--data-dir", jobs.toString()),
+        )
+        for ((name, value) in listOf("ACP_HARNESS" to "", "ACP_CONFIG_FILE" to privateValue)) for (arguments in withoutOption) {
+            assertObsolete(arguments, mapOf(name to value))
+            for (created in listOf("out", "project", "jobs")) assertFalse(Files.exists(root.resolve(created)), "$arguments created $created")
+        }
     }
 }

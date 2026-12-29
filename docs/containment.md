@@ -1,6 +1,10 @@
 # Execution containment
 
-This guide documents the host-side containment boundaries that remain in use by the built-in model route. It does not describe an external agent client or model-provider broker.
+This guide documents the host-side containment code: the sandbox gate helper, the filesystem and terminal brokers and
+the web job store. The built-in model route is the only selectable route. Passages that name `AcpAgentHarness`, its
+admission queue or its protocol session describe the former external-agent client. That code can no longer be selected,
+does not run for the built-in route, and leaves with
+[#2188](https://github.com/minsago-elite/decomp_thing/issues/2188).
 
 ## Production gate-helper artifact
 
@@ -625,3 +629,61 @@ effective mounted closure manifest for every executable/runtime mount. A length-
 complete metadata record. Evidence is absent for every launch that fails before the write-ahead authorization callback;
 after the one-byte commit attempt, delivery is inherently outcome-ambiguous and the launch is treated and evidenced as
 authorized rather than misreported as a denial.
+
+## Reproducing the web job recovery matrix
+
+The selected storage/web classes are declared in `SUITES` in
+`scripts/verify-web-job-recovery.py`. Required case names come from each class's literal zero-argument
+`@Test` declarations. The corpus covers publication, controlled JVM exits, ownership/shutdown,
+retained-file inventory and HTTP presentation; it also retains supporting integration checks. A complete
+case inventory supplies the inputs to the supported fault/configuration acceptance audit.
+
+### Reuse existing core reports
+
+Primary Actions verification reuses the core JVM invocation. While its reports are still at their
+original location, the report-only command is:
+
+```sh
+python3 scripts/verify-web-job-recovery.py \
+  --reports build/test-results/test \
+  --output build/web-job-recovery-inventory.json
+```
+
+Use `build/test-results/full-suite` after the CI retention step renames the directory. For downloaded
+reports, point `--reports` at their repository-local `test-results/full-suite` directory. `--reports` and
+`--output` must be supplied together and resolve inside the repository. This mode inspects XML without
+invoking Gradle and permits unrelated core suites alongside the required corpus.
+
+The schema-3 inventory records every required method, declaration-source commitment, suite XML
+byte/hash commitment, actual outcome and matching per-case configuration record. Missing, duplicate,
+malformed, failing or skipped required cases and missing/misbound records fail verification. Retain the
+CI checkout/compile evidence separately: the inspector's source snapshot does not authenticate which
+source produced supplied reports.
+
+### Run an isolated reproduction
+
+From a provisioned checkout with cached Gradle dependencies, run:
+
+```sh
+python3 scripts/verify-web-job-recovery.py
+```
+
+This offline mode invokes Gradle for the declared corpus, with fresh JUnit/HTML reports, Gradle output,
+JVM temporary storage and a schema-2 terminal manifest under a unique
+`build/web-job-recovery-verification/` directory. Fixture factories retain their repository-local roots
+and explicit parents; those roots need not be inside the invocation's evidence directory. Their actual
+filesystem observations are attached to their own case records.
+
+The manifest retains source commit/tree, dirty-worktree and tracked-diff bindings, exact command,
+declaration/report commitments, observed runtime/filesystem details and outcomes. Use a clean committed
+checkout; the tracked-diff digest does not capture untracked source contents. The runner disables test
+output reuse and refuses nonzero builds, unexpected/missing/duplicate suites, malformed or empty
+reports, failures, errors, skips and missing case configuration. An interrupted run without a terminal
+manifest is incomplete. Its lock serializes this runner; keep unrelated Gradle invocations separate.
+
+Both modes keep no-root cases and unsupported block-size observations explicit and retain
+`fullMatrixQualified=false`. Record the tested native-host architecture, filesystem properties,
+fault/restart boundaries and unsupported/skipped cases in the acceptance matrix. The store contract
+admits `amd64`/`x86_64` and `aarch64`; compiler-target coverage does not establish native-host coverage.
+Observed fixture facts do not grant immutable-host, process execution or safe reclamation authority.
+Neither mode selects the patch reproduction lane or certifies B-series release readiness.

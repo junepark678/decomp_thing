@@ -448,6 +448,11 @@ private fun runRepair(args: List<String>) {
     val projectDirectory: Path = project
     val reportsDir = decompengine.repair.repairReportsDirectory(projectDirectory, reports)
     val environment = System.getenv()
+    try {
+        AcpHarnessFactory.rejectObsoleteSettings(environment)
+    } catch (failure: IllegalArgumentException) {
+        repairUsageError(failure.message ?: AcpHarnessFactory.OBSOLETE_ROUTE_MESSAGE)
+    }
     val sensitiveValues = environmentSensitiveValues(environment)
     val exitCode = runRepairCliAction(sensitiveValues) { redactor ->
         val configuration = prepareRepairCliConfiguration(
@@ -844,6 +849,7 @@ private fun runnerUsageError(message: String): Nothing {
 private fun runDoctor(args: List<String>) {
     val environment = System.getenv()
     val invocation = try {
+        AcpHarnessFactory.rejectObsoleteSettings(environment)
         val defaultOutput = Path.of(environment["OUTPUT_DIR"] ?: if (Files.isDirectory(Path.of("/output"))) "/output" else "output")
         parseDoctorInvocation(args, defaultOutput)
     } catch (failure: IllegalArgumentException) {
@@ -918,6 +924,7 @@ internal fun renderDoctorUsageError(
     val usage = "usage: llm_bin_patch doctor --tools-only [--output <directory>] [--profile <id>]\n" +
         "   or: llm_bin_patch doctor [--output <directory>] [--profile <id>]\n"
     val detail = when {
+        message == AcpHarnessFactory.OBSOLETE_ROUTE_MESSAGE -> message
         toolsOnly -> "invalid doctor configuration; check the options below"
         message.length > 16_384 - usage.length - 1 -> redactor.text(message, 0)
         else -> message
@@ -1038,9 +1045,9 @@ private fun printHelp() {
           llm_bin_patch llvm-native-runtime-measurement [--listener-continuity] <oci-layout> <fixed-client> <empty-config> <private-socket> <fresh-output>
           llm_bin_patch web [--host 127.0.0.1] [--port 8000] [--listen-backlog 64] [--data-dir .decomp_engine/jobs] [--ui legacy|spa] [--base-path /] [--dev-frontend-origin http://127.0.0.1:5173] [--git-import-root <directory>]
 
-        Agent harness selection for doctor, patch, reconstruction, and repair:
-          Doctor reports the built-in route, model and limits without a model request; ACP performs initialize-only preflight.
-          Doctor's --tools-only mode is agent-free and cannot be combined with agent selectors.
+        Model route for doctor, patch, reconstruction, repair and web:
+          Set BASE_URL, API_KEY_FILE and MODEL (optional: REASONING_EFFORT, API_USER_LABEL, API_RUN_ID).
+          Doctor reports the route, model and limits without a model request; its --tools-only mode reads no model setting.
           Doctor's --profile selects generated-c-make-v1 (default) or generated-c-ninja-v1.
           gcc-engine-plan requires contained execution and retains scratch plus linked evidence; results remain incomplete and release-ineligible.
           gcc-engine-runtime-diagnostic retains a diagnostic execution journal without qualification, scoring, or release authority.
@@ -1053,7 +1060,7 @@ private fun printHelp() {
           Override with --scratch-min-bytes, --scratch-max-bytes, --scratch-min-inodes, --scratch-max-inodes.
           llvm-native-runtime-measurement retains raw read-only evidence with all authority flags false.
           --listener-continuity records listener credentials; daemon and HTTP responder identities remain unapproved.
-          ACP remains read-only and never receives oracle write, validation, scoring, or certification authority.
+          Model output remains a candidate and never receives oracle write, validation, scoring, or certification authority.
         """.trimIndent(),
     )
 }

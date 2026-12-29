@@ -60,7 +60,7 @@ class WebProductionWorkflowsTest {
         val jobStore = JobStore(root.resolve("jobs"))
         val job = jobStore.createFromUpload("same.elf", elfFixture())
         val engines = FakeEngines()
-        val adapter = RepairWorkflowAdapter(engines, FAST, "agent-acp")
+        val adapter = RepairWorkflowAdapter(engines, FAST, "agent-builtin")
         fun run(context: DurableWebWorkflowContext): DurableWebWorkflowOutcome.Completed =
             assertIs<DurableWebWorkflowOutcome.Completed>(adapter.execute(context))
         fun contextFor(runId: String, nonce: String): DurableWebWorkflowContext {
@@ -91,20 +91,21 @@ class WebProductionWorkflowsTest {
     }
 
     @Test
-    fun `repair runs the harness the server configuration selected`() = withRoot { root ->
+    fun `new repairs record the built in route and no other capability is accepted`() = withRoot { root ->
         val source = root.resolve("template")
         writeSourceTree(source, "routes")
         val job = JobStore(root.resolve("jobs")).createFromUpload("routes.elf", elfFixture())
-        listOf(emptyMap<String, String>() to "builtin").forEachIndexed { index, (environment, expected) ->
-            val engines = FakeEngines()
-            val adapter = productionDurableWebWorkflows(environment, emptyList(), engines, FAST)
-                .single { it.workflow == WorkflowKind.REPAIR }
-            val initial = context(root, root.resolve("run_$index"), WebWorkflowDefaults.REPAIR)
-            assertIs<DurableWebWorkflowOutcome.Completed>(adapter.execute(initial.copy(job = job, inputSourceTree = source,
-                attempt = initial.attempt.copy(jobId = job.id, workflow = WorkflowKind.REPAIR, runId = "run_$index"))))
-            assertEquals(listOf(expected), engines.harnesses)
+        val engines = FakeEngines()
+        val adapters = productionDurableWebWorkflows(emptyMap(), emptyList(), engines, FAST)
+        val adapter = adapters.single { it.workflow == WorkflowKind.REPAIR }
+        val initial = context(root, root.resolve("run_route"), WebWorkflowDefaults.REPAIR)
+        assertIs<DurableWebWorkflowOutcome.Completed>(adapter.execute(initial.copy(job = job, inputSourceTree = source,
+            attempt = initial.attempt.copy(jobId = job.id, workflow = WorkflowKind.REPAIR, runId = "run_route"))))
+        assertEquals(1, engines.calls.get())
+        assertEquals(setOf("agent-builtin"), adapters.filter { it.launch?.contactsAgent == true }.map { it.harnessCapabilityId }.toSet())
+        for (other in listOf("agent-acp", "agent-legacy-openai", "agent-unknown")) {
+            assertFailsWith<IllegalArgumentException>(other) { RepairWorkflowAdapter(FakeEngines(), FAST, other) }
         }
-        assertFailsWith<IllegalArgumentException> { RepairWorkflowAdapter(FakeEngines(), FAST, "agent-unknown") }
     }
 
     @Test
@@ -119,7 +120,7 @@ class WebProductionWorkflowsTest {
                     harnessCapabilityId = EVIDENCE_ONLY_CAPABILITY), "binding_reconstruct_01").attempt
             val repair = service.requestDurableStart(job.id, version(service, job.id),
                 NewWorkflowAttempt(WorkflowKind.REPAIR, WebWorkflowDefaults.REPAIR, input.candidate!!.revisionId,
-                    "agent-acp"), "binding_repair_start_01").attempt
+                    "agent-builtin"), "binding_repair_start_01").attempt
             assertEquals(WorkflowRecoveryDisposition.COMPLETED_UNPUBLISHED, repair.recoveryDisposition)
             val result = assertNotNull(repair.repairBinding)
             val graph = readProjectRecordedRepairHistory(store.runReportsDirectory(job.id, repair.runId).resolve("source-tree"))
@@ -164,7 +165,7 @@ class WebProductionWorkflowsTest {
                     NewWorkflowAttempt(WorkflowKind.RECONSTRUCT, WebWorkflowDefaults.RECONSTRUCT_EVIDENCE,
                         harnessCapabilityId = EVIDENCE_ONLY_CAPABILITY), "restart_reconstruct_01").attempt
                 val repair = service.requestDurableStart(job.id, version(service, job.id),
-                    NewWorkflowAttempt(WorkflowKind.REPAIR, WebWorkflowDefaults.REPAIR, input.candidate!!.revisionId, "agent-acp"),
+                    NewWorkflowAttempt(WorkflowKind.REPAIR, WebWorkflowDefaults.REPAIR, input.candidate!!.revisionId, "agent-builtin"),
                     "restart_repair_start_01").attempt
                 // The direct executor ran the task on this thread; publication restored the interrupt it observed.
                 assertEquals(withhold == "interrupt", Thread.interrupted(), withhold)
@@ -308,7 +309,7 @@ class WebProductionWorkflowsTest {
             }
             writeSourceTree(reports.resolve("source-tree"), "base")
         }
-        val agent = ReconstructWorkflowAdapter(engines, FAST, WebReconstructionMode.AGENT, "agent-acp", emptyList(), allowTestOnlyExecution = true)
+        val agent = ReconstructWorkflowAdapter(engines, FAST, WebReconstructionMode.AGENT, "agent-builtin", emptyList(), allowTestOnlyExecution = true)
         val completed = assertIs<DurableWebWorkflowOutcome.Completed>(agent.execute(context(root, root.resolve("counted"), WebWorkflowDefaults.RECONSTRUCT_AGENT)))
         assertEquals(5uL, completed.usage?.toolCalls); assertEquals(7uL, completed.usage?.inputTokens)
         assertLimitExhausted(agent.execute(context(root, root.resolve("bounded"), WebWorkflowDefaults.RECONSTRUCT_AGENT.copy(maxToolCalls = 4uL))))
@@ -389,7 +390,7 @@ class WebProductionWorkflowsTest {
     fun `repair stays unavailable until the production repair validator is qualified`() = withRoot { root ->
         assertFalse(decompengine.project.LinuxGeneratedCRepairValidationBoundary.productionQualified())
         // The read-only acceptance verifier is registered; execution stays gated on the validator below.
-        assertNotNull(RepairWorkflowAdapter(FakeEngines(), FAST, "agent-acp").publication)
+        assertNotNull(RepairWorkflowAdapter(FakeEngines(), FAST, "agent-builtin").publication)
         val ready = WebPrerequisite.AVAILABLE
         val prerequisites = WebWorkflowPrerequisites(ready, ready, ready, WebHarnessReadinessProjector.probeEnvironment(emptyMap(),
             root.resolve("bwrap"), root.resolve("timeout"), { true }, { true }).prerequisites!!.repairValidator)
@@ -405,7 +406,7 @@ class WebProductionWorkflowsTest {
             service.initializeExistingStorage()
             assertCode("WORKFLOW_PREREQUISITE_UNAVAILABLE") {
                 service.requestDurableStart(job.id, version(service, job.id), NewWorkflowAttempt(WorkflowKind.REPAIR, WebWorkflowDefaults.REPAIR,
-                    "source_any", "agent-acp"), "repair_validator_closed", prerequisites)
+                    "source_any", "agent-builtin"), "repair_validator_closed", prerequisites)
             }
         }
         assertEquals(0, engines.calls.get())
@@ -453,7 +454,7 @@ class WebProductionWorkflowsTest {
             assertEquals(1, engines.calls.get())
             // Options that do not need the sandbox, or that already miss another prerequisite, never run the check.
             val evidence = NewWorkflowAttempt(WorkflowKind.RECONSTRUCT, WebWorkflowDefaults.RECONSTRUCT_EVIDENCE, harnessCapabilityId = EVIDENCE_ONLY_CAPABILITY)
-            val repair = NewWorkflowAttempt(WorkflowKind.REPAIR, WebWorkflowDefaults.REPAIR, "source_any", "agent-acp")
+            val repair = NewWorkflowAttempt(WorkflowKind.REPAIR, WebWorkflowDefaults.REPAIR, "source_any", "agent-builtin")
             for (request in listOf(evidence, repair)) assertEquals(facts, webAdmissionPrerequisites(adapters(engines), request, facts) { error("checked") })
             assertNull(webAdmissionPrerequisites(adapters(engines), explore, null) { error("checked") })
         }
@@ -466,9 +467,8 @@ class WebProductionWorkflowsTest {
             assertEquals("PROBE_TIMEOUT", hung.inspectSandbox().reasonCode)
         } finally { projector.close(); hung.close() }
         // The execution-capable check is the explicit path; its result makes helpers available.
-        val checked = WebHarnessReadinessProjector.probeEnvironment(mapOf("ACP_HARNESS" to "legacy-openai",
-            "BASE_URL" to "https://example.invalid/v1", "API_KEY" to "legacy-key", "MODEL" to "legacy-model"), bwrap, timeout, { true }, { true })
-        assertEquals("HARNESS_UNSUPPORTED", checked.reasonCode)
+        val checked = WebHarnessReadinessProjector.probeEnvironment(builtinEnvironment(root), bwrap, timeout, { true }, { true })
+        assertTrue(assertNotNull(checked.prerequisites).sandbox.available)
     }
 
     @Test
@@ -497,7 +497,7 @@ class WebProductionWorkflowsTest {
                 decompengine.agent.AgentExecutionOutcome.Returned(decompengine.agent.AgentExecutionResult(
                     decompengine.agent.AgentStopReason.COMPLETED, usage = decompengine.agent.AgentUsage(toolCalls = 0)))))
         }
-        val agent = ReconstructWorkflowAdapter(engines, FAST, WebReconstructionMode.AGENT, "agent-acp", emptyList(), allowTestOnlyExecution = true)
+        val agent = ReconstructWorkflowAdapter(engines, FAST, WebReconstructionMode.AGENT, "agent-builtin", emptyList(), allowTestOnlyExecution = true)
         val outcome = assertIs<DurableWebWorkflowOutcome.Completed>(agent.execute(
             context(root, root.resolve("receipt-zero"), WebWorkflowDefaults.RECONSTRUCT_AGENT)))
         assertEquals(0uL, outcome.usage?.toolCalls)
@@ -516,7 +516,7 @@ class WebProductionWorkflowsTest {
             }
             writeSourceTree(reports.resolve("source-tree"), "base")
         }
-        val agent = ReconstructWorkflowAdapter(engines, FAST, WebReconstructionMode.AGENT, "agent-acp", emptyList(), allowTestOnlyExecution = true)
+        val agent = ReconstructWorkflowAdapter(engines, FAST, WebReconstructionMode.AGENT, "agent-builtin", emptyList(), allowTestOnlyExecution = true)
         val exhausted = agent.execute(context(root, root.resolve("tools"), WebWorkflowDefaults.RECONSTRUCT_AGENT.copy(maxToolCalls = 2uL)))
         assertLimitExhausted(exhausted)
         assertEquals(baseCandidate(), (exhausted as DurableWebWorkflowOutcome.Failed).candidate, "candidate output is retained, not accepted")
@@ -551,7 +551,7 @@ class WebProductionWorkflowsTest {
     @Test
     fun `production agent reconstruction is unavailable until module compiler containment is qualified`() = withRoot { root ->
         val engines = FakeEngines()
-        val adapter = ReconstructWorkflowAdapter(engines, FAST, WebReconstructionMode.AGENT, "agent-acp", emptyList())
+        val adapter = ReconstructWorkflowAdapter(engines, FAST, WebReconstructionMode.AGENT, "agent-builtin", emptyList())
         val readiness = WebHarnessReadiness("supported", null, "ready", prerequisites = WebWorkflowPrerequisites.UNCHECKED)
 
         assertTrue(WebWorkflowRequirement.MODULE_COMPILATION_CONTAINMENT in adapter.requirements)
@@ -577,7 +577,7 @@ class WebProductionWorkflowsTest {
                 WebPrerequisite.AVAILABLE, WebPrerequisite.AVAILABLE)
             fun start(request: NewWorkflowAttempt, key: String, prerequisites: WebWorkflowPrerequisites? = WebWorkflowPrerequisites.UNCHECKED) =
                 service.requestDurableStart(job.id, version(service, job.id), request, key, prerequisites)
-            val reconstruct = NewWorkflowAttempt(WorkflowKind.RECONSTRUCT, WebWorkflowDefaults.RECONSTRUCT_AGENT, harnessCapabilityId = "agent-acp")
+            val reconstruct = NewWorkflowAttempt(WorkflowKind.RECONSTRUCT, WebWorkflowDefaults.RECONSTRUCT_AGENT, harnessCapabilityId = "agent-builtin")
             assertCode("WORKFLOW_PREREQUISITE_UNAVAILABLE") { start(reconstruct, "agent_without_harness_01", agentMissing) }
             assertCode("WORKFLOW_PREREQUISITE_UNAVAILABLE") { start(reconstruct, "agent_unknown_readiness", null) }
             assertCode("HARNESS_UNAVAILABLE") { start(reconstruct.copy(harnessCapabilityId = null), "agent_unnamed_harness_01") }
@@ -586,7 +586,7 @@ class WebProductionWorkflowsTest {
             }
             val explore = NewWorkflowAttempt(WorkflowKind.EXPLORE, WebWorkflowDefaults.EXPLORE)
             assertCode("INPUT_REVISION_UNAVAILABLE") { start(explore.copy(inputRevisionId = "source_unrelated"), "explore_with_revision_1") }
-            val repair = NewWorkflowAttempt(WorkflowKind.REPAIR, WebWorkflowDefaults.REPAIR, harnessCapabilityId = "agent-acp")
+            val repair = NewWorkflowAttempt(WorkflowKind.REPAIR, WebWorkflowDefaults.REPAIR, harnessCapabilityId = "agent-builtin")
             assertCode("INPUT_REVISION_REQUIRED") { start(repair, "repair_without_revision") }
             assertCode("WORKFLOW_LIMITS_UNAVAILABLE") {
                 start(repair.copy(limits = repair.limits.copy(wallClockMs = 600_000uL, idleMs = 60_000uL)), "repair_fixed_limits_01")
@@ -658,7 +658,7 @@ class WebProductionWorkflowsTest {
             assertEquals(baseCandidate(), reconstructed.candidate); assertNull(reconstructed.acceptedRevision)
             assertEquals(WorkflowRecoveryDisposition.COMPLETED_UNPUBLISHED, reconstructed.recoveryDisposition)
             val repaired = start(NewWorkflowAttempt(WorkflowKind.REPAIR, WebWorkflowDefaults.REPAIR, reconstructed.candidate!!.revisionId,
-                "agent-acp"), "pipeline_repair_start_01").attempt
+                "agent-builtin"), "pipeline_repair_start_01").attempt
             assertEquals(WorkflowRunState.COMPLETED, repaired.state)
             accepted = assertNotNull(repaired.acceptedRevision)
             assertEquals(repaired.candidate, WorkflowCandidate(accepted.revisionId, accepted.sourceSha256))
@@ -692,7 +692,7 @@ class WebProductionWorkflowsTest {
         val repair = registrations.single { it.workflow == WorkflowKind.REPAIR }
         lateinit var service: WebJobService
         fun start(id: String, key: String) = service.requestDurableStart(job.id, version(service, job.id),
-            NewWorkflowAttempt(WorkflowKind.REPAIR, WebWorkflowDefaults.REPAIR, id, "agent-acp"), key).attempt
+            NewWorkflowAttempt(WorkflowKind.REPAIR, WebWorkflowDefaults.REPAIR, id, "agent-builtin"), key).attempt
         var competingStarts = 0
         val observed = object : DurableWebWorkflowAdapter by repair {
             override val publication = DurableWebWorkflowPublication { context ->
@@ -740,7 +740,7 @@ class WebProductionWorkflowsTest {
             val reconstructed = start(NewWorkflowAttempt(WorkflowKind.RECONSTRUCT, WebWorkflowDefaults.RECONSTRUCT_EVIDENCE,
                 harnessCapabilityId = EVIDENCE_ONLY_CAPABILITY), "test_only_reconstruct_01").attempt
             val repaired = start(NewWorkflowAttempt(WorkflowKind.REPAIR, WebWorkflowDefaults.REPAIR, reconstructed.candidate!!.revisionId,
-                "agent-acp"), "test_only_repair_start_1").attempt
+                "agent-builtin"), "test_only_repair_start_1").attempt
             assertEquals(WorkflowRunState.COMPLETED, repaired.state); assertNotNull(repaired.candidate)
             assertNull(repaired.acceptedRevision); assertTrue(repaired.publicationPending)
             assertNull(service.presentation(job.id).snapshot!!.acceptedRevision)
@@ -758,7 +758,7 @@ class WebProductionWorkflowsTest {
                 harnessCapabilityId = EVIDENCE_ONLY_CAPABILITY), "recover_reconstruct_01").attempt
             engines.repairBody = { error("inert repair failure") }
             val failed = start(NewWorkflowAttempt(WorkflowKind.REPAIR, WebWorkflowDefaults.REPAIR, reconstructed.candidate!!.revisionId,
-                "agent-acp"), "recover_repair_first_1").attempt
+                "agent-builtin"), "recover_repair_first_1").attempt
             assertEquals(WorkflowRunState.FAILED, failed.state)
             val controls = service.attemptControls(job.id, failed.runId)
             assertNull(controls.retryReason, "retry of a recorded candidate input was refused")
@@ -769,7 +769,7 @@ class WebProductionWorkflowsTest {
             engines.ownedRepair = ::commitReleaseObservation
             val retried = service.requestDurableRecovery(job.id, failed.runId, failed.version, WorkflowRecoveryMode.RETRY,
                 failed.inputRevisionId, "recover_retry_repair_1").attempt
-            assertEquals(failed.runId, retried.previousRunId); assertEquals("agent-acp", retried.harnessCapabilityId)
+            assertEquals(failed.runId, retried.previousRunId); assertEquals("agent-builtin", retried.harnessCapabilityId)
             assertEquals(WorkflowRunState.COMPLETED, retried.state); assertNotNull(retried.acceptedRevision)
             // The retry copied the selected revision afresh; the failed attempt's evidence and the input stay untouched.
             assertEquals("base", store.runReportsDirectory(job.id, reconstructed.runId).resolve("source-tree/code.c").readText())
@@ -810,6 +810,23 @@ class WebProductionWorkflowsTest {
     }
 
     @Test
+    fun `a failed agent inspection blocks agent options even when sandbox helpers are missing`() = withRoot { root ->
+        val environment = builtinEnvironment(root)
+        // No helper files exist: the aggregate harness state is already SANDBOX_HELPER_MISSING.
+        val passive = WebHarnessReadinessProjector.passiveReadiness(environment, root.resolve("bwrap"), root.resolve("timeout"), { true })
+        assertEquals("SANDBOX_HELPER_MISSING", passive.reasonCode); assertTrue(passive.prerequisites!!.agent.available)
+        val failed = passive.withAgentInspection(WebAgentPreflightSnapshot("failed", "inspection_1", WebAgentPreflight.REASON_FAILED,
+            passive.configurationIdentity))
+        assertEquals(WebAgentPreflight.REASON_FAILED, failed.prerequisites!!.agent.reasonCode)
+        val reported = webWorkflowCapabilities(adapters(FakeEngines()), failed).associateBy { it.getValue("id").jsonPrimitive.content }
+        assertEquals("unavailable", reported.getValue("workflow-reconstruct-agent").getValue("state").jsonPrimitive.content)
+        assertEquals(WebAgentPreflight.REASON_FAILED, reported.getValue("workflow-reconstruct-agent").getValue("reasonCode").jsonPrimitive.content)
+        // An inspection of a different configuration says nothing about the current agent.
+        val foreign = passive.withAgentInspection(WebAgentPreflightSnapshot("failed", "inspection_2", WebAgentPreflight.REASON_FAILED, "other_configuration"))
+        assertTrue(foreign.prerequisites!!.agent.available)
+    }
+
+    @Test
     fun `retry keeps recorded limits and rechecks prerequisites while replay stays read-only`() = withRoot { root ->
         val store = JobStore(root); val job = store.createFromUpload("retry-limits.elf", elfFixture())
         val engines = FakeEngines()
@@ -818,7 +835,7 @@ class WebProductionWorkflowsTest {
             val lowered = WebWorkflowDefaults.RECONSTRUCT_AGENT.copy(maxToolCalls = 10uL, wallClockMs = 600_000uL, idleMs = 60_000uL)
             engines.reconstructBody = { _, _, _ -> error("inert agent failure") }
             val failed = service.requestDurableStart(job.id, version(service, job.id),
-                NewWorkflowAttempt(WorkflowKind.RECONSTRUCT, lowered, harnessCapabilityId = "agent-acp"), "retry_limits_first_01").attempt
+                NewWorkflowAttempt(WorkflowKind.RECONSTRUCT, lowered, harnessCapabilityId = "agent-builtin"), "retry_limits_first_01").attempt
             assertEquals(WorkflowRunState.FAILED, failed.state); assertEquals(lowered, failed.limits)
             val calls = engines.calls.get()
             val agentMissing = WebWorkflowPrerequisites(WebPrerequisite(false, "AGENT_PREFLIGHT_FAILED", "The last operator inspection did not accept the configured agent."),
@@ -848,7 +865,7 @@ class WebProductionWorkflowsTest {
                 val reconstructed = start(NewWorkflowAttempt(WorkflowKind.RECONSTRUCT, WebWorkflowDefaults.RECONSTRUCT_EVIDENCE,
                     harnessCapabilityId = EVIDENCE_ONLY_CAPABILITY), "baseline_reconstruct_01").attempt
                 val repaired = start(NewWorkflowAttempt(WorkflowKind.REPAIR, WebWorkflowDefaults.REPAIR, reconstructed.candidate!!.revisionId,
-                    "agent-acp"), "baseline_repair_start_01").attempt
+                    "agent-builtin"), "baseline_repair_start_01").attempt
                 assertEquals(WorkflowRunState.COMPLETED, repaired.state)
                 val history = readProjectRecordedRepairHistory(store.runReportsDirectory(job.id, repaired.runId).resolve("source-tree"))
                 val baseline = assertNotNull(history.snapshot?.acceptedBaseline, "the accepted root was not projected")
@@ -865,7 +882,7 @@ class WebProductionWorkflowsTest {
         val running = store.createFromUpload("running.elf", elfFixture())
         val pending = store.createFromUpload("pending.elf", elfFixture())
         val accepted = store.createFromUpload("accepted.elf", elfFixture())
-        val repair = NewWorkflowAttempt(WorkflowKind.REPAIR, WebWorkflowDefaults.REPAIR, "source_input", "agent-acp")
+        val repair = NewWorkflowAttempt(WorkflowKind.REPAIR, WebWorkflowDefaults.REPAIR, "source_input", "agent-builtin")
         lateinit var acceptedReference: WorkflowAcceptanceReference
         WorkflowAttemptStore.open(root).use { owner ->
             fun snapshot(jobId: String) = (owner.inspect(jobId) as WorkflowJobInspection.Available).snapshot
@@ -924,7 +941,7 @@ class WebProductionWorkflowsTest {
             WorkflowAttemptStore.open(storage).use { owner ->
                 val snapshot = (owner.inspect(job.id) as WorkflowJobInspection.Available).snapshot
                 val queued = owner.create(job.id, snapshot.version, NewWorkflowAttempt(WorkflowKind.REPAIR,
-                    WebWorkflowDefaults.REPAIR, "source_input", "agent-acp")).attempt
+                    WebWorkflowDefaults.REPAIR, "source_input", "agent-builtin")).attempt
                 val started = owner.transition(job.id, queued.runId, queued.version, WorkflowTransition.Start).attempt
                 val project = store.runReportsDirectory(job.id, started.runId, create = true).resolve("source-tree")
                 completed = finishReleaseRepair(owner, job.id, started, project)
@@ -1011,7 +1028,7 @@ class WebProductionWorkflowsTest {
         val unbound = WorkflowAttemptStore.open(root).use { owner ->
             val snapshot = (owner.inspect(unboundJob.id) as WorkflowJobInspection.Available).snapshot
             val queued = owner.create(unboundJob.id, snapshot.version, NewWorkflowAttempt(WorkflowKind.REPAIR,
-                WebWorkflowDefaults.REPAIR, "source_input", "agent-acp")).attempt
+                WebWorkflowDefaults.REPAIR, "source_input", "agent-builtin")).attempt
             val started = owner.transition(unboundJob.id, queued.runId, queued.version, WorkflowTransition.Start).attempt
             owner.transition(unboundJob.id, started.runId, started.version, WorkflowTransition.Finish(
                 WorkflowRunState.COMPLETED, WorkflowTerminalReason.COMPLETED, candidate)).attempt
@@ -1026,7 +1043,7 @@ class WebProductionWorkflowsTest {
         // Even one reread of the earlier unbound repair would displace the later acceptance.
         val allowance = metadata(unboundJob) + 4 * metadata(boundJob) + evidence
         val engines = FakeEngines()
-        val repair = RepairWorkflowAdapter(engines, FAST, "agent-acp")
+        val repair = RepairWorkflowAdapter(engines, FAST, "agent-builtin")
         service(store, listOf(repair)).use { service ->
             service.initializeExistingStorage(WorkflowStartupRecoveryLimits(maximumReadBytes = allowance)) { false }
             assertEquals(expected, service.getAttempt(boundJob.id, bound.runId).acceptedRevision)
@@ -1166,7 +1183,7 @@ class WebProductionWorkflowsTest {
         val store = JobStore(root)
         val job = store.createFromUpload("pending.elf", elfFixture())
         completedRepairFixture(store, job)
-        val repair = RepairWorkflowAdapter(FakeEngines(), FAST, "agent-acp")
+        val repair = RepairWorkflowAdapter(FakeEngines(), FAST, "agent-builtin")
         var cancelled = false
         val observed = object : DurableWebWorkflowAdapter by repair {
             override val publication = DurableWebWorkflowPublication { context ->
@@ -1264,7 +1281,7 @@ class WebProductionWorkflowsTest {
         var cancelled = false
         var captures = 0
         val engines = FakeEngines()
-        val repair = RepairWorkflowAdapter(engines, FAST, "agent-acp")
+        val repair = RepairWorkflowAdapter(engines, FAST, "agent-builtin")
         val observed = object : DurableWebWorkflowAdapter by repair {
             override val publication = DurableWebWorkflowPublication { context ->
                 assertNotNull(repair.publication).verify(context.copy(reserveCapture = { bytes ->
@@ -1292,7 +1309,7 @@ class WebProductionWorkflowsTest {
     private fun completedRepairFixture(store: JobStore, job: Job): WorkflowAttempt = WorkflowAttemptStore.open(store.storageRoot).use { owner ->
         val snapshot = (owner.inspect(job.id) as WorkflowJobInspection.Available).snapshot
         val queued = owner.create(job.id, snapshot.version, NewWorkflowAttempt(WorkflowKind.REPAIR,
-            WebWorkflowDefaults.REPAIR, "source_input", "agent-acp")).attempt
+            WebWorkflowDefaults.REPAIR, "source_input", "agent-builtin")).attempt
         val started = owner.transition(job.id, queued.runId, queued.version, WorkflowTransition.Start).attempt
         val project = store.runReportsDirectory(job.id, started.runId, create = true).resolve("source-tree")
         finishReleaseRepair(owner, job.id, started, project)
@@ -1321,11 +1338,17 @@ class WebProductionWorkflowsTest {
         assertFalse(Files.exists(root.resolve("copy/link")))
     }
 
+    private fun builtinEnvironment(root: Path): Map<String, String> {
+        val key = root.toRealPath().resolve("model-key")
+        Files.writeString(key, "fake-key")
+        Files.setPosixFilePermissions(key, java.nio.file.attribute.PosixFilePermissions.fromString("rw-------"))
+        return mapOf("BASE_URL" to "https://example.invalid/v1", "API_KEY_FILE" to key.toString(), "MODEL" to "fixture-model")
+    }
+
     private class FakeEngines : WebWorkflowEngines {
         override val repairIndexProfile = ReleaseAcceptanceFixture.PROFILE
         val calls = AtomicInteger()
         val modes = mutableListOf<WebReconstructionMode>()
-        val harnesses = mutableListOf<String>()
         var exploreBody: (Path) -> Unit = { reports -> Files.createDirectories(reports); reports.resolve("exploration.json").writeText("{}") }
         var reconstructBody: (Path, WebReconstructionMode, AgentWorkflowProgress) -> Unit = { reports, mode, _ ->
             modes += mode; writeSourceTree(reports.resolve("source-tree"), "base")
@@ -1340,10 +1363,9 @@ class WebProductionWorkflowsTest {
         override fun reconstruct(binary: Path, reportsDirectory: Path, mode: WebReconstructionMode, progress: AgentWorkflowProgress) {
             calls.incrementAndGet(); reconstructBody(reportsDirectory, mode, progress)
         }
-        override fun repair(project: Path, binary: Path, reportsDirectory: Path, harness: String,
+        override fun repair(project: Path, binary: Path, reportsDirectory: Path,
         owner: decompengine.repair.RepairPublicationOwner?): WebRepairResult {
             calls.incrementAndGet()
-            harnesses += harness
             val publication = ownedRepair?.invoke(project, requireNotNull(owner))
             if (publication == null) repairBody(project)
             lastPublication = publication
@@ -1354,9 +1376,9 @@ class WebProductionWorkflowsTest {
     private fun adapters(engines: WebWorkflowEngines,
         acceptanceLimits: RepairAcceptanceReadLimits = RepairAcceptanceReadLimits()): List<DurableWebWorkflowAdapter> = listOf(
         ExploreWorkflowAdapter(engines, FAST, allowTestOnlyExecution = true),
-        ReconstructWorkflowAdapter(engines, FAST, WebReconstructionMode.AGENT, "agent-acp", emptyList(), allowTestOnlyExecution = true),
+        ReconstructWorkflowAdapter(engines, FAST, WebReconstructionMode.AGENT, "agent-builtin", emptyList(), allowTestOnlyExecution = true),
         ReconstructWorkflowAdapter(engines, FAST, WebReconstructionMode.EVIDENCE_ONLY, EVIDENCE_ONLY_CAPABILITY, emptyList()),
-        RepairWorkflowAdapter(engines, FAST, "agent-acp", acceptanceLimits),
+        RepairWorkflowAdapter(engines, FAST, "agent-builtin", acceptanceLimits),
     )
     private fun service(store: JobStore, adapters: List<DurableWebWorkflowAdapter>,
         attemptStoreFactory: (Path) -> WorkflowAttemptStore = { WorkflowAttemptStore.open(it, Clock.systemUTC()) }) = WebJobService(store,

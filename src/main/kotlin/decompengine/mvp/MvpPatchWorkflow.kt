@@ -22,6 +22,7 @@ import decompengine.project.ReconstructionProfile
 import decompengine.project.ReconstructionProfiles
 import decompengine.project.sha256
 import decompengine.repair.CapturedRepairStagingAuthority
+import decompengine.repair.FAILURE_KIND_CONTEXT_ID
 import decompengine.repair.RepairRequest
 import decompengine.repair.RepairResourceBudget
 import decompengine.repair.RepairResponse
@@ -453,7 +454,7 @@ class MvpPatchWorkflow(
                     objective = objective,
                     workspaceRoots = listOf(root),
                     contextInputs = listOf(
-                        AgentContextInput(decompengine.repair.FAILURE_KIND_CONTEXT_ID, request.failureKind),
+                        AgentContextInput(FAILURE_KIND_CONTEXT_ID, request.failureKind),
                     ),
                     accessPolicy = AgentAccessPolicy(
                         rules,
@@ -914,7 +915,7 @@ internal fun prepareMvpCapturedRequest(
     require(target in frozen.projectFiles) { "captured patch target is absent: $target" }
     val content = MvpContentBudget(budget.maximumRequestBytes, "captured patch request")
     content.charge("project")
-    content.charge(decompengine.repair.FAILURE_KIND_CONTEXT_ID)
+    content.charge(FAILURE_KIND_CONTEXT_ID)
     content.charge(frozen.failureKind)
     val staging = MvpContentBudget(budget.maximumStagingBytes, "captured patch staging")
     frozen.projectFiles.forEach { (path, text) ->

@@ -160,8 +160,8 @@ class DoctorTest {
         assertEquals("", diagnostic.preview("public " + fragmentSecret.substring(5, 25)))
         diagnostic.include("  private-credential  ")
         assertFalse(diagnostic.projected("  private-credential  ", "private-credential").contains("private-credential"))
-        val quoted = quoteTerminalPreview(diagnostic.preview("private-literal\nAuthorization: Basic synthetic-wire-value", 256))
-        assertFalse(quoted.contains("private-literal") || quoted.contains("synthetic-wire-value"))
+        val preview = diagnostic.preview("private-literal\nAuthorization: Basic synthetic-wire-value", 256)
+        assertFalse(preview.contains("private-literal") || preview.contains("synthetic-wire-value"))
     }
 
     @Test

@@ -327,12 +327,11 @@ class UploadServer(
         }
     })
     private val harnessReadiness = WebHarnessReadinessProjector()
-    private val agentPreflight = WebAgentPreflight(
-        configurationIdentity = { runCatching { AcpHarnessFactory.fromEnvironment(redactionEnvironment).provenance.stableDescriptor }.getOrNull() },
-        routeSummary = { runCatching { WebAgentRouteSummary.from(AcpHarnessFactory.fromEnvironment(redactionEnvironment)) }.getOrNull() },
-    ) { cancellation ->
-        check(!stopRequested.get() && !cancellation.isCancellationRequested()) { "Server is stopping" }
-        harnessReadiness.inspect()
+    private val agentInspection = WebAgentRouteInspection(redactionEnvironment) { harnessReadiness.inspect() }
+    private val agentPreflight = WebAgentPreflight(agentInspection::configurationIdentity, agentInspection::routeSummary) { cancellation ->
+        check(withActiveRequest {
+            agentInspection { stopRequested.get() || cancellation.isCancellationRequested() }
+        }) { "Server is stopping" }
     }
     private val gitAvailability = decompengine.git.GitRuntime.detect()
     private val gitRepositories = decompengine.git.ManagedGitRepositories(store.storageRoot, gitAvailability,

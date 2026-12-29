@@ -33,7 +33,7 @@ Hosted live tests use `live-fulltree` for `decompengine.oracle.fulltree.*` and
 `live-rest` for its complement, both retaining the `ci-live` tag. Their Gradle
 property is accepted only with `ciTestShard=live`; unknown values fail. New live
 classes enter exactly one group, and both selections fail if no tests match.
-`kotlin-live` runs the complement and retains the existing Goose/Codex preflights;
+`kotlin-live` runs the complement;
 `kotlin-live-fulltree` runs the full-tree group. The original `live` shell/Gradle
 entry point still selects the complete tagged suite. The `kotlin` aggregate
 requires all four jobs.
@@ -109,16 +109,6 @@ or release qualification follows from these records.
 The standalone runner's manifest is version 2; its Java/kernel/temporary-filesystem
 fields describe the launcher, while testcase configuration comes from the JUnit
 records. The report-consumption inventory is version 3.
-
-The pinned Codex ACP qualifier admits its exact-size/SHA-256 archive before
-`installDist`. Two official HTTPS endpoints have one bounded attempt each; only
-verified regular archives enter the content-keyed Actions download cache. Corrupt
-or linked cache entries refuse rather than repair or follow them, and atomic
-publication never replaces an existing entry. `--fetch-archive` stops before the
-build, extraction and qualification. The core job runs nine inert acquisition
-controls with fake curl and forbidden runtime/extraction commands. This caches
-archive bytes only; current qualification reports still require fresh execution.
-The original native mount-event refusal and cleanup gates remain unwaived.
 
 Hosted workflows additionally prepare fixtures and run credential-free
 preflights, frontend/browser jobs and separate contract/oracle workflows through
@@ -379,9 +369,9 @@ their checks. GitHub branch-protection requirements remain separate as noted abo
 | --- | --- | --- |
 | Frontend contracts and bundle | Normal; locked install, schema/generated-input drift, type/lint/component/state, isolated Git fixtures and bundle checks. Frontend behavior remains owned by #223 and integration by #227. | [ci.yml](../.github/workflows/ci.yml), `frontend/package.json` |
 | Packaged web contracts and browser | Normal; browser-expiry JVM suite with positive report gate, current archives, helper/closure/BOOT distribution checks and packaged session/metadata/live/scale/proxy journeys. #224 owns JVM contracts, #225 packaged journeys and #227 integration. | [ci.yml](../.github/workflows/ci.yml), [web-packaging.md](web-packaging.md) |
-| Kotlin core / oracle / live / live-fulltree / aggregate | Normal; complementary ordinary core/oracle namespaces and tagged full-tree/complement live groups run with required hosted fixtures. Oracle owns the isolated RSS/class-data checks; core owns real Angr and quota snapshot follow-up. Primary live retains the pinned credential-free Goose initialize and Codex authentication-boundary preflights. The `kotlin` aggregate requires every shard to succeed. | [ci.yml](../.github/workflows/ci.yml), [ci.sh](../scripts/ci.sh), `build.gradle.kts` |
+| Kotlin core / oracle / live / live-fulltree / aggregate | Normal; complementary ordinary core/oracle namespaces and tagged full-tree/complement live groups run with required hosted fixtures. Oracle owns the isolated RSS/class-data checks; core owns real Angr and quota snapshot follow-up. The `kotlin` aggregate requires every shard to succeed. | [ci.yml](../.github/workflows/ci.yml), [ci.sh](../scripts/ci.sh), `build.gradle.kts` |
 | Bundled Ghidra / archival Ghidra / Clang | Normal, including the heavier direct-API/native, Docker archival and strict Clang/sanitizer checks. | [ci.yml](../.github/workflows/ci.yml), `scripts/validate-archival-docker.sh`, `scripts/validate-clang.sh` |
-| ACP contract / Built-in core contract | Normal and dispatchable; required host and strict fixture inventories, with missing/failed/skipped required verification refused. | [acp-contract.yml](../.github/workflows/acp-contract.yml), [builtin-contract.yml](../.github/workflows/builtin-contract.yml) |
+| Containment contract / Built-in core contract | Normal and dispatchable; required host and strict fixture inventories, with missing/failed/skipped required verification refused. | [acp-contract.yml](../.github/workflows/acp-contract.yml), [builtin-contract.yml](../.github/workflows/builtin-contract.yml) |
 | GCC / LLVM oracle-model normal jobs | Normal; their existing source, provenance, artifact/reference and generation checks retain their separate oracle authority. The LLVM workflow also emits a dedicated `required-contract` check that succeeds only after the normal provenance lane succeeds; manual dispatch does not rerun these normal jobs. | [gcc-oracle-model.yml](../.github/workflows/gcc-oracle-model.yml), [llvm-oracle-model.yml](../.github/workflows/llvm-oracle-model.yml) |
 | Retained GCC driver DWARF interfaces | Explicit dispatch, or a triggered PR run already carrying `qualify:driver-dwarf-interfaces`. Applying the label alone is not a configured workflow trigger. | `driver-dwarf-interfaces` in [gcc-oracle-model.yml](../.github/workflows/gcc-oracle-model.yml) |
 | LLVM native runtime measurement | Explicit dispatch with `qualification=native-runtime-measurement`; measurement does not approve a production runtime. | `native-runtime-measurement` in [llvm-oracle-model.yml](../.github/workflows/llvm-oracle-model.yml) |
@@ -403,7 +393,7 @@ The test task first builds and verifies the same static ACP gate helper shipped 
 tests do not compile private helper copies. Distribution jobs should additionally run
 `./gradlew --no-daemon verifyAcpGateHelperDistribution`.
 
-The independent `ACP contract` workflow runs every ACP and shared-agent regression suite
+The independent `Containment contract` workflow runs every containment and shared-agent regression suite
 with `DECOMP_REQUIRE_LIVE_ACP_CONTRACT=1`. Missing host capabilities fail this lane.
 It installs the same checksum-verified frontend Node/npm distribution before invoking
 Gradle and adds its `bin` directory to subsequent steps through `GITHUB_PATH`.
@@ -611,22 +601,6 @@ jobs:
 ```
 
 ## CI Artifacts
-
-### Pinned Goose archive acquisition
-
-The live lane rechecks the exact Goose 1.46.0 archive size and SHA-256 on every
-cache read. Its digest-keyed Actions cache retains only archive bytes, with no
-restore prefix or runtime evidence. Missing bytes use the canonical official
-release URL and then its immutable release-asset API endpoint, with one attempt
-per endpoint, HTTPS-only redirects, a 15-second connection bound, 120 seconds per
-transfer and the exact archive byte ceiling. Invalid successful responses and
-invalid/linked cache entries refuse; complete verified bytes publish atomically
-without replacing an existing entry. Acquisition precedes the application build.
-Transport-only controls use inert bytes and a fake curl. The unchanged archive
-layout, provisioning, runtime manifest, credential-free initialize and required
-outcome gate still apply; no agent invocation is retried and no failure is waived.
-The `--fetch-archive` mode only verifies/acquires bytes and performs no extraction
-or runtime execution. This cache is an optimization, not measured speedup evidence.
 
 Useful artifacts to retain:
 

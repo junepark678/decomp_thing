@@ -3,9 +3,9 @@
 The target production architecture has two deliberately separate execution boundaries:
 
 1. Kotlin/JVM code generates, validates, reconciles, scores, and publishes authenticated oracle evidence.
-2. model-driven workflows consume selected evidence and edit candidate reconstruction workspaces under bounded authority.
+2. Model-driven workflows consume selected evidence and edit candidate reconstruction workspaces under bounded authority.
 
-An model route is never an oracle authority. Agent output is a candidate until deterministic host validation accepts it.
+A model route is never an oracle authority. Agent output is a candidate until deterministic host validation accepts it.
 The Kotlin oracle migration tracked by issue #136 is not complete, so the repository's remaining Python oracle
 entrypoints are migration/compatibility implementations and cannot authorize a new Kotlin-only release.
 

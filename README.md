@@ -5,6 +5,8 @@ LLM-assisted binary-to-C reconstruction tooling for Linux x86-64 ELF binaries.
 ## Built-in model route
 
 The application has one model route. Set `BASE_URL` to an HTTPS API base, `MODEL` to the model identifier, and `API_KEY_FILE` to an absolute private regular file owned by the current user with no group or other permissions. `API_KEY` is rejected. Optional `REASONING_EFFORT` accepts `low`, `medium`, `high`, `xhigh`, or `max`.
+The route allows 10 minutes per request, 10 minutes between stream events, 20 minutes overall, and up to 128,000 output tokens,
+subject to the selected workflow's stricter limits.
 
 ```bash
 export BASE_URL=https://api.example.invalid/v1
@@ -34,7 +36,7 @@ probe. Other cases use the appropriate ASan, UBSan, leak, or compiler diagnostic
 checks, with explicit safe behavior where the original execution is undefined.
 Clang and LLVM source-mapping tools are required for the supplemental checks;
 unsupported tools or isolation boundaries fail validation. Approval and
-complete release evidence still applies.
+complete release evidence are still required.
 
 See [the ten-case qualification contracts](docs/c-vul-qualification.md) for
 expected outcomes and limitations. Authored-reference and workflow control tests

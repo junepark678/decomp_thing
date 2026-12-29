@@ -98,8 +98,10 @@ class WebHarnessReadinessTest {
 
     @Test
     fun `obsolete selection is unsupported even when it names the built in route`() {
-        val result = WebHarnessReadinessProjector.probeEnvironment(mapOf("ACP_HARNESS" to "legacy-openai"))
-        assertEquals("HARNESS_UNSUPPORTED", result.reasonCode)
+        for (selected in listOf("builtin", "legacy-openai", "")) {
+            val result = WebHarnessReadinessProjector.probeEnvironment(mapOf("ACP_HARNESS" to selected))
+            assertEquals("HARNESS_UNSUPPORTED", result.reasonCode, selected)
+        }
     }
 
     @Test
