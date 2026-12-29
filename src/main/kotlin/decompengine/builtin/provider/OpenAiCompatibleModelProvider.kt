@@ -23,6 +23,7 @@ class OpenAiCompatibleConfiguration(
     internal val apiKey: String,
     internal val supportsTools: Boolean = true,
     allowLoopbackHttp: Boolean = false,
+    internal val reasoningEffort: String? = null,
 ) {
     internal val endpoint: URI
     init {
@@ -34,6 +35,7 @@ class OpenAiCompatibleConfiguration(
             require(uri.port == -1 || uri.port in 1..65535)
             require(model.matches(Regex("[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}")))
             require(apiKey.isNotBlank() && apiKey.length <= 8192 && apiKey.all { it.code in 33..126 })
+            require(reasoningEffort == null || reasoningEffort in setOf("low", "medium", "high", "xhigh", "max"))
             URI(baseUrl.trimEnd('/') + "/chat/completions")
         } catch (_: Exception) { throw ModelProviderException(ModelFailureKind.CONFIGURATION) }
     }
@@ -62,8 +64,9 @@ class OpenAiCompatibleModelProvider(private val configuration: OpenAiCompatibleC
                         .header("Content-Type", "application/json").header("Accept", "text/event-stream")
                         .timeout(minOf(limits.requestTimeout, remaining(deadline)))
                         .POST(HttpRequest.BodyPublishers.ofByteArray(body)).build()
-                    val stream = BoundedBody(limits.maxResponseBytes)
-                    val exchange = try { client.sendAsync(wire) { stream } }
+                    val exchange = try { client.sendAsync(wire) { info ->
+                        BoundedBody(if (info.statusCode() == 200) limits.maxResponseBytes else ERROR_CLASSIFICATION_PREFIX_BYTES)
+                    } }
                     catch (_: Exception) { fail(ModelFailureKind.TRANSPORT) }
                     try {
                         val response = await(exchange, request, attemptDeadline)
@@ -80,7 +83,9 @@ class OpenAiCompatibleModelProvider(private val configuration: OpenAiCompatibleC
                                 else -> ModelFailureKind.TRANSPORT
                             }
                             val transient = status in setOf(408, 429, 500, 502, 503, 504)
-                            stream.close() // Never consume or retain error bodies, even when they echo secrets.
+                            val refusal = isPolicyRefusal(readErrorClassificationPrefix(response.body(), request, attemptDeadline))
+                            response.body().close() // Discard the bounded classification prefix immediately.
+                            if (refusal) throw ModelProviderException(ModelFailureKind.REFUSAL, false, status)
                             if (!transient || attempt > limits.maxRetries) {
                                 throw ModelProviderException(kind, transient, status)
                             }
@@ -93,10 +98,10 @@ class OpenAiCompatibleModelProvider(private val configuration: OpenAiCompatibleC
                         }
                         if (response.headers().firstValue("Content-Type").orElse("").substringBefore(';').trim()
                             .lowercase() != "text/event-stream") fail(ModelFailureKind.MALFORMED_RESPONSE)
-                        return decode(stream, request, attemptDeadline, body.size, secrets, attempt, onEvent)
+                        return decode(response.body(), request, attemptDeadline, body.size, secrets, attempt, onEvent)
                     } finally {
                         // Own the subscriber before headers arrive, including cancellation races.
-                        stream.close()
+                        exchange.getNow(null)?.body()?.close()
                         if (!exchange.isDone) exchange.cancel(true)
                     }
                 }
@@ -113,6 +118,7 @@ class OpenAiCompatibleModelProvider(private val configuration: OpenAiCompatibleC
         json.writeBooleanField("stream", true)
         json.writeBooleanField("store", false)
         json.writeNumberField("max_completion_tokens", request.limits.maxOutputTokens)
+        configuration.reasoningEffort?.let { json.writeStringField("reasoning_effort", it) }
         json.writeObjectFieldStart("stream_options"); json.writeBooleanField("include_usage", true); json.writeEndObject()
         json.writeArrayFieldStart("messages")
         request.messages.forEach { message ->
@@ -174,11 +180,16 @@ class OpenAiCompatibleModelProvider(private val configuration: OpenAiCompatibleC
                 val textDeltas = mutableListOf<String>()
                 try {
                 val chunk = parseProviderObject(payload, limits.maxEventBytes)
-                if ("error" in chunk) fail(ModelFailureKind.MALFORMED_RESPONSE)
+                if ("error" in chunk) {
+                    if (isPolicyRefusal(chunk["error"])) fail(ModelFailureKind.REFUSAL)
+                    fail(ModelFailureKind.MALFORMED_RESPONSE)
+                }
                 chunk["usage"]?.takeUnless { it == JsonNull }?.jsonObject?.let {
                     if (usage != null) fail(ModelFailureKind.MALFORMED_RESPONSE)
+                    val details = it["completion_tokens_details"]?.takeUnless { value -> value == JsonNull }?.jsonObject
                     usage = ModelUsage(it.getValue("prompt_tokens").jsonPrimitive.long,
-                        it.getValue("completion_tokens").jsonPrimitive.long, false)
+                        it.getValue("completion_tokens").jsonPrimitive.long, false,
+                        details?.get("reasoning_tokens")?.takeUnless { value -> value == JsonNull }?.jsonPrimitive?.long)
                 }
                 val choices = chunk.getValue("choices").jsonArray
                 if (choices.size > 1 || (choices.isEmpty() && usage == null)) fail(ModelFailureKind.MALFORMED_RESPONSE)
@@ -192,9 +203,8 @@ class OpenAiCompatibleModelProvider(private val configuration: OpenAiCompatibleC
                         textDeltas += value
                     }
                     delta["refusal"]?.takeUnless { it == JsonNull }?.let {
-                        val value = it.jsonPrimitive.also { p -> require(p.isString) }.content
-                        outputBytes += value.toByteArray().size
-                        textDeltas += value
+                        it.jsonPrimitive.also { p -> require(p.isString) }
+                        fail(ModelFailureKind.REFUSAL)
                     }
                     if ("function_call" in delta) fail(ModelFailureKind.UNSUPPORTED_FEATURE)
                     delta["tool_calls"]?.jsonArray?.forEach { element ->
@@ -271,6 +281,29 @@ class OpenAiCompatibleModelProvider(private val configuration: OpenAiCompatibleC
 }
 
 private fun fail(kind: ModelFailureKind): Nothing = throw ModelProviderException(kind)
+
+private const val ERROR_CLASSIFICATION_PREFIX_BYTES = 4096
+
+/** Only stable machine-readable codes and types are inspected; error prose is never matched or retained. */
+private fun isPolicyRefusal(value: JsonElement?): Boolean {
+    val error = value as? JsonObject ?: return false
+    val known = setOf("content_policy_violation", "policy_violation", "content_filter", "refusal", "safety_violation")
+    return listOf("code", "type").any { field ->
+        val token = error[field]?.jsonPrimitive?.contentOrNull?.lowercase() ?: return@any false
+        token in known
+    }
+}
+
+private fun readErrorClassificationPrefix(body: BoundedBody, request: ModelRequest, deadline: Long): ByteArray =
+    try { body.next(request, deadline, request.limits.streamIdleTimeout) ?: ByteArray(0) }
+    catch (failure: ModelProviderException) {
+        if (failure.kind == ModelFailureKind.CANCELLED) throw failure
+        ByteArray(0)
+    }
+
+private fun isPolicyRefusal(prefix: ByteArray): Boolean = try {
+    isPolicyRefusal(parseProviderObject(prefix.decodeToString(), ERROR_CLASSIFICATION_PREFIX_BYTES)["error"])
+} catch (_: Exception) { false }
 private fun remaining(deadline: Long): Duration = Duration.ofNanos(maxOf(1, deadline - System.nanoTime()))
 private fun checkActive(request: ModelRequest, deadline: Long) {
     if (request.cancellation.isCancellationRequested() || Thread.currentThread().isInterrupted) fail(ModelFailureKind.CANCELLED)

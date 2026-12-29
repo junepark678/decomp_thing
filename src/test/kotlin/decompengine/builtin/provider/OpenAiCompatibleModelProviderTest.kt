@@ -29,9 +29,12 @@ class OpenAiCompatibleModelProviderTest {
         }) }
     }.toString()
     private fun text(value: String) = chunk(buildJsonObject { put("content", value) })
-    private fun usage(input: Long = 5, output: Long = 2) = buildJsonObject {
+    private fun usage(input: Long = 5, output: Long = 2, reasoning: Long? = null) = buildJsonObject {
         putJsonArray("choices") {}
-        putJsonObject("usage") { put("prompt_tokens", input); put("completion_tokens", output) }
+        putJsonObject("usage") {
+            put("prompt_tokens", input); put("completion_tokens", output)
+            reasoning?.let { putJsonObject("completion_tokens_details") { put("reasoning_tokens", it) } }
+        }
     }.toString()
     private fun events(vararg data: String) = data.joinToString("") { "data: $it\n\n" }
     private fun success(value: String = "hello") = events(text(value), chunk(finish = "stop"), usage(), "[DONE]")
@@ -58,6 +61,62 @@ class OpenAiCompatibleModelProviderTest {
         assertIs<ModelEvent.TextDelta>(seen.first())
         assertIs<ModelEvent.Finished>(seen.last())
         assertEquals(1, response.attempts)
+    }
+
+    @Test fun `reasoning effort is optional validated and sent in the request`() {
+        server({ exchange, _ ->
+            val body = Json.parseToJsonElement(exchange.requestBody.readAllBytes().decodeToString()).jsonObject
+            assertEquals("high", body["reasoning_effort"]?.jsonPrimitive?.content)
+            exchange.sse(success())
+        }, effort = "high") { provider, _ -> provider.generate(request()) {} }
+        server({ exchange, _ ->
+            val body = Json.parseToJsonElement(exchange.requestBody.readAllBytes().decodeToString()).jsonObject
+            assertFalse("reasoning_effort" in body)
+            exchange.sse(success())
+        }) { provider, _ -> provider.generate(request()) {} }
+        for (effort in listOf("", "none", "XHIGH", "extreme")) {
+            assertEquals(ModelFailureKind.CONFIGURATION, assertFailsWith<ModelProviderException> {
+                OpenAiCompatibleConfiguration("https://example.invalid/v1", "fixture-model", key, reasoningEffort = effort)
+            }.kind)
+        }
+    }
+
+    @Test fun `reasoning tokens are separate and absent usage remains null`() {
+        server({ exchange, _ -> exchange.sse(events(text("answer"), chunk(finish = "stop"), usage(reasoning = 17), "[DONE]")) }) { provider, _ ->
+            assertEquals(17, provider.generate(request()) {}.usage.reasoningTokens)
+        }
+        server({ exchange, _ -> exchange.sse(success()) }) { provider, _ ->
+            assertNull(provider.generate(request()) {}.usage.reasoningTokens)
+        }
+    }
+
+    @Test fun `refusals are classified without exposing bodies and are never retried`() {
+        val payload = "{\"error\":{\"code\":\"content_policy_violation\",\"message\":\"$key private prose\"}}"
+        server({ exchange, _ -> exchange.reply(400, payload) }) { provider, count ->
+            val failure = assertFailsWith<ModelProviderException> { provider.generate(request()) {} }
+            assertEquals(ModelFailureKind.REFUSAL, failure.kind)
+            assertEquals(400, failure.httpStatus)
+            assertFalse(failure.stackTraceToString().contains(key))
+            assertEquals(1, count.get())
+        }
+        server({ exchange, _ -> exchange.beginSse(); exchange.responseBody.write(events("{\"error\":{\"type\":\"policy_violation\"}}").toByteArray()) }) { provider, count ->
+            assertEquals(ModelFailureKind.REFUSAL, assertFailsWith<ModelProviderException> { provider.generate(request()) {} }.kind)
+            assertEquals(1, count.get())
+        }
+        server({ exchange, _ -> exchange.sse(events(chunk(buildJsonObject { put("refusal", "private refusal text") }), "[DONE]")) }) { provider, count ->
+            assertEquals(ModelFailureKind.REFUSAL, assertFailsWith<ModelProviderException> { provider.generate(request()) {} }.kind)
+            assertEquals(1, count.get())
+        }
+    }
+
+    @Test fun `caller supplied long limits retain bounded output controls`() = server({ exchange, _ ->
+        val body = Json.parseToJsonElement(exchange.requestBody.readAllBytes().decodeToString()).jsonObject
+        assertEquals(12000, body["max_completion_tokens"]?.jsonPrimitive?.int)
+        exchange.sse(success())
+    }) { provider, _ ->
+        val limits = ModelCallLimits(requestTimeout = Duration.ofMinutes(5), streamIdleTimeout = Duration.ofMinutes(4),
+            overallTimeout = Duration.ofMinutes(20), maxOutputTokens = 12000)
+        provider.generate(request(limits)) {}
     }
 
     @Test fun `text callback occurs while server is still generating`() {
@@ -330,6 +389,41 @@ class OpenAiCompatibleModelProviderTest {
         }
     }
 
+    @Test fun `SSE keepalive comments count as stream activity`() {
+        server({ exchange, _ ->
+            exchange.beginSse()
+            repeat(3) {
+                exchange.responseBody.write(": thinking\n\n".toByteArray()); exchange.responseBody.flush()
+                Thread.sleep(70)
+            }
+            exchange.responseBody.write(events(text("done"), chunk(finish = "stop"), "[DONE]").toByteArray())
+        }) { provider, _ ->
+            val limits = ModelCallLimits(streamIdleTimeout = Duration.ofMillis(100), overallTimeout = Duration.ofSeconds(2))
+            assertEquals("done", provider.generate(request(limits)) {}.text)
+        }
+    }
+
+    @Test fun `cancellation during a long silent phase ends promptly`() {
+        val source = AgentCancellationSource()
+        val release = CountDownLatch(1)
+        server({ exchange, _ -> exchange.beginSse(); exchange.responseBody.flush(); release.await(3, TimeUnit.SECONDS) }) { provider, count ->
+            val worker = Executors.newSingleThreadExecutor()
+            try {
+                val future = worker.submit<ModelFailureKind> {
+                    try {
+                        provider.generate(ModelRequest(request().messages,
+                            limits = ModelCallLimits(streamIdleTimeout = Duration.ofSeconds(10)), cancellation = source.cancellation)) {}
+                        null
+                    } catch (failure: ModelProviderException) { failure.kind }
+                }
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(1)
+                while (count.get() == 0 && System.nanoTime() < deadline) Thread.sleep(5)
+                source.cancel()
+                assertEquals(ModelFailureKind.CANCELLED, future.get(1, TimeUnit.SECONDS))
+            } finally { release.countDown(); worker.shutdownNow(); assertTrue(worker.awaitTermination(2, TimeUnit.SECONDS)) }
+        }
+    }
+
     @Test fun `redirects cannot forward authorization to another route`() = server({ exchange, _ ->
         exchange.responseHeaders.set("Location", "/untrusted"); exchange.reply(302, key)
     }) { provider, count ->
@@ -416,7 +510,7 @@ class OpenAiCompatibleModelProviderTest {
     private fun HttpExchange.sse(body: String) { beginSse(); responseBody.write(body.toByteArray()) }
     private fun HttpExchange.reply(status: Int, body: String) { sendResponseHeaders(status, body.toByteArray().size.toLong()); responseBody.write(body.toByteArray()) }
 
-    private fun server(handler: (HttpExchange, Int) -> Unit, test: (ModelProvider, AtomicInteger) -> Unit) {
+    private fun server(handler: (HttpExchange, Int) -> Unit, effort: String? = null, test: (ModelProvider, AtomicInteger) -> Unit) {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 4)
         val executor = Executors.newVirtualThreadPerTaskExecutor()
         val requests = AtomicInteger()
@@ -430,7 +524,7 @@ class OpenAiCompatibleModelProviderTest {
         server.start()
         try {
             val configuration = OpenAiCompatibleConfiguration("http://127.0.0.1:${server.address.port}/v1", "fixture-model", key,
-                allowLoopbackHttp = true)
+                allowLoopbackHttp = true, reasoningEffort = effort)
             test(OpenAiCompatibleModelProvider(configuration), requests)
             failures.peek()?.let { throw AssertionError("Fixture server failed", it) }
         } finally { server.stop(0); executor.shutdownNow(); assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS)) }
