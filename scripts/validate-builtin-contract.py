@@ -37,7 +37,7 @@ def main():
     summary.unlink(missing_ok=True)
     environment = dict(os.environ, DECOMP_REQUIRE_LIVE_ACP_CONTRACT="1")
     result = subprocess.run(
-        [str(ROOT / "gradlew"), "--no-daemon",
+        [str(ROOT / "gradlew"), "--no-daemon", "--offline",
          "-Dorg.gradle.internal.repository.max.tentatives=5", "-Dorg.gradle.internal.repository.initial.backoff=2000",
          "--rerun-tasks", "test", "--tests", "decompengine.builtin.*",
          "--tests", "decompengine.agent.*", "--console=plain"], cwd=ROOT, env=environment,
