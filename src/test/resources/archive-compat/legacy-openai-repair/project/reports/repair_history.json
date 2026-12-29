@@ -1,0 +1,73 @@
+{
+  "schemaVersion": 3,
+  "runs": [{"schemaVersion":2,"id":"run_00000001","status":"fully_accepted","baselineId":"root_490bd7c9f195205db7e41e06","acceptedHeadId":"revision_00000002_ff9ce3deb05824f7","provisionalHeadId":null,"regressionCorpusSha256":"5be1967f0dff7ec0f9290c0b614fe428a148b4fbdeccc7c0cb3c388708704f38","maximumAttempts":2,"attemptedCount":2,"startedEpochMillis":1798581922345,"deadlineEpochMillis":1798583122345,"expectedObservationsSha256":"1faa1f85f29c05b406a5935f8f7ade5f769f1e4f89a4385e109846f07c8400fd","originalBinarySha256":"0633ebe520ff4d63e5ad560739076708a82fd3b08df669df80fba65eeeeba333","rollbackFailureAttemptId":null,"rollbackResolution":null,"lastEvidence":{"kind":"valid","summary":"all 1 regression case(s) compiled and matched","artifactPath":"reports/iteration_2_behavior.behavior.json"}}],
+  "regressionInputs": [
+    {
+      "id": "hello_default",
+      "args": [],
+      "stdinHex": ""
+    }
+  ],
+  "iterations": [
+    {
+      "index": 1,
+      "failureKind": "behavior",
+      "prompt": "0ef506938fb464d2282e92e0657a25bd2c5fbd669e41d3c28decd96b8fadfbcf",
+      "summary": "repair attempt revision_00000001_94a50d3855e6deb9",
+      "succeeded": false,
+      "retainedRegressionIds": ["hello_default"],
+      "before": {
+      "kind": "behavior",
+      "summary": "1 of 1 regression case(s) mismatched",
+      "artifactPath": "reports/run_00000001_initial_behavior.diff.json"
+    },
+      "after": {
+      "kind": "no-validated-improvement",
+      "summary": "candidate did not improve the bounded repair objective",
+      "artifactPath": "reports/iteration_1_behavior.diff.json"
+    },
+      "agentInvocation": null,
+      "publicationMode": "test_only_non_release",
+      "disposition": "rejected",
+      "revisionId": "revision_00000001_94a50d3855e6deb9",
+      "parentRevisionId": "root_490bd7c9f195205db7e41e06",
+      "runId": "run_00000001",
+      "patches": [
+        {
+          "relativePath": "src/modules/reconstructed.c",
+          "replacementHex": "696e74206465636f6d705f656e67696e655f6d61696e28766f696429207b2072657475726e20353b207d0a"
+        }
+      ]
+    },
+    {
+      "index": 2,
+      "failureKind": "behavior",
+      "prompt": "0ef506938fb464d2282e92e0657a25bd2c5fbd669e41d3c28decd96b8fadfbcf",
+      "summary": "repair attempt revision_00000002_ff9ce3deb05824f7",
+      "succeeded": true,
+      "retainedRegressionIds": ["hello_default"],
+      "before": {
+      "kind": "behavior",
+      "summary": "1 of 1 regression case(s) mismatched",
+      "artifactPath": "reports/run_00000001_initial_behavior.diff.json"
+    },
+      "after": {
+      "kind": "valid",
+      "summary": "all 1 regression case(s) compiled and matched",
+      "artifactPath": "reports/iteration_2_behavior.behavior.json"
+    },
+      "agentInvocation": null,
+      "publicationMode": "test_only_non_release",
+      "disposition": "fully_accepted",
+      "revisionId": "revision_00000002_ff9ce3deb05824f7",
+      "parentRevisionId": "root_490bd7c9f195205db7e41e06",
+      "runId": "run_00000001",
+      "patches": [
+        {
+          "relativePath": "src/modules/reconstructed.c",
+          "replacementHex": "23696e636c756465203c737464696f2e683e0a0a696e74206465636f6d705f656e67696e655f6d61696e28766f696429207b0a2020202070757473282268656c6c6f2c20776f726c6422293b0a2020202072657475726e20303b0a7d0a"
+        }
+      ]
+    }
+  ]
+}

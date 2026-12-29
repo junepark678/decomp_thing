@@ -25,6 +25,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import decompengine.repair.ModuleRevisionGraph
 import decompengine.repair.ModuleRevisionStatus
 import decompengine.repair.RepairHistoryReadStatus
+import decompengine.repair.RepairHistoryProjectionStatus
 import decompengine.repair.open
 import decompengine.repair.readProjectRecordedRepairHistory
 import decompengine.jobs.WorkflowAttemptStore
@@ -207,6 +208,38 @@ class ArchiveCompatibilityFixtureTest {
         val receiptFailure = refuseRepairCopy(changedReceipt, profile)
         assertEquals("repair ACP receipt digest differs from its workflow assessment: revision_00000001_94bb1ce7aad58c7e",
             receiptFailure.message)
+    }
+
+    @Test
+    fun `frozen legacy client repair history retains accepted and rejected entries`() {
+        val source = Path.of("src/test/resources/archive-compat/legacy-openai-repair/project").toAbsolutePath().normalize()
+        val scratch = Path.of("build/test-tmp/archive-compat/legacy-openai-repair").toAbsolutePath().normalize()
+        deleteTree(scratch)
+        copyTree(source, scratch)
+
+        val history = readProjectRecordedRepairHistory(scratch)
+        assertEquals(RepairHistoryReadStatus.RECORDED, history.status)
+        val snapshot = requireNotNull(history.snapshot)
+        assertEquals(RepairHistoryProjectionStatus.MATCHED_CAPTURED_PROJECTION, history.projection.status)
+        val accepted = snapshot.attempts.single { it.status == ModuleRevisionStatus.ACCEPTED }
+        assertTrue(accepted.invocation == null)
+        assertTrue(snapshot.attempts.any { it.status == ModuleRevisionStatus.REJECTED })
+        ModuleRevisionGraph.open(scratch, GeneratedCRepairIndexProfile).use { graph ->
+            assertTrue(graph.snapshot.nodes.any { it.status == ModuleRevisionStatus.ACCEPTED && it.repairMetadata?.agentInvocation == null })
+            assertTrue(graph.snapshot.nodes.any { it.status == ModuleRevisionStatus.REJECTED && it.repairMetadata?.agentInvocation == null })
+        }
+
+        val changed = Path.of("build/test-tmp/archive-compat/legacy-openai-repair-changed").toAbsolutePath().normalize()
+        deleteTree(changed)
+        copyTree(source, changed)
+        val historyPath = changed.resolve("reports/repair_history.json")
+        val original = historyPath.readText()
+        val edited = original.replaceFirst("repair attempt revision_00000002_ff9ce3deb05824f7", "changed history summary")
+        assertTrue(original != edited)
+        historyPath.writeText(edited)
+        val refusal = readProjectRecordedRepairHistory(changed)
+        assertEquals(RepairHistoryReadStatus.RECORDED, refusal.status)
+        assertEquals(RepairHistoryProjectionStatus.DOES_NOT_MATCH_CAPTURED_GRAPH, refusal.projection.status)
     }
 
     private fun assertRefused(

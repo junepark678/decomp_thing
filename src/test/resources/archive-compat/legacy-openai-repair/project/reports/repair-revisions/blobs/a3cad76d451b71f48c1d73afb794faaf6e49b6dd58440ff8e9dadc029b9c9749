@@ -1,0 +1,1 @@
+int decomp_engine_main(void) { return 5; }
