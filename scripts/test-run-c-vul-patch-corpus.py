@@ -106,6 +106,8 @@ sys.exit(0 if case == '01' else 2)
             assert rows[("01", 1)]["build"]["compilerOptions"] == "not available"
             assert all(rows[(n, 1)]["tokens"] == "not available" for n in ("01", "02"))
             assert rows[("03", 1)]["status"] == "not run"
+            assert report["totals"]["requestedRuns"] == 2
+            assert report["totals"]["denominatorRuns"] == 10
             assert report["totals"]["notRunFailedOrRefused"] == 9
             assert FakeApi.requests == 3, "resume repeated the finished first program"
             assert not resumed.stdout and not resumed.stderr, "runner emitted application output"

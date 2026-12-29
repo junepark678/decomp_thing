@@ -232,7 +232,8 @@ def main(arguments=None):
                    row.get("weaknessAfterPatch") == "weakness already gone" and row.get("result") == "PASS"
                    for row in report["results"])
     report["totals"] = {
-        "selectedRuns": len(CASES) * args.repeats,
+        "requestedRuns": len(args.programs) * args.repeats,
+        "denominatorRuns": len(CASES) * args.repeats,
         "finishedRuns": sum(row.get("status") in ("passed", "failed", "refused") for row in report["results"]),
         "patchedUsualWay": sum(row.get("result") == "PASS" for row in report["results"]),
         "patchedWithWeaknessPresentBeforePatch": repaired,
