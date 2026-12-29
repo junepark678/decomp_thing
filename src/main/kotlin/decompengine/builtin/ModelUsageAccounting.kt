@@ -15,12 +15,14 @@ import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.OpenOption
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption.CREATE
+import java.nio.file.StandardOpenOption.READ
 import java.nio.file.StandardOpenOption.WRITE
 import java.nio.file.attribute.PosixFilePermissions
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** Data-only labels for one configured workflow's accounting records. */
 class ModelUsageAccountingConfiguration(
@@ -29,7 +31,7 @@ class ModelUsageAccountingConfiguration(
     val workflow: String,
     val runId: String,
     val effort: String,
-    val protectedRoots: List<Path> = emptyList(),
+    val protectedRoots: List<Path>,
 ) {
     init {
         require(path.isAbsolute && path.normalize() == path) { "Invalid accounting file configuration" }
@@ -45,32 +47,35 @@ class ModelUsageAccountingConfiguration(
 fun withModelUsageAccounting(
     provider: ModelProvider,
     configuration: ModelUsageAccountingConfiguration,
-): ModelProvider = ModelUsageAccountingProvider(provider, configuration)
+    reportAccountingFailure: () -> Unit = { System.err.println("Model usage accounting write failed") },
+): ModelProvider = ModelUsageAccountingProvider(provider, configuration, reportAccountingFailure)
 
 private class ModelUsageAccountingProvider(
     private val delegate: ModelProvider,
     private val configuration: ModelUsageAccountingConfiguration,
+    private val reportAccountingFailure: () -> Unit,
 ) : ModelProvider {
     override val identity get() = delegate.identity
+    private val failureReported = AtomicBoolean(false)
 
     override fun generate(request: ModelRequest, onEvent: (ModelEvent) -> Unit): ModelResponse {
-        val started = System.nanoTime()
-        val attempts = mutableListOf<Attempt>()
+        var attemptStartedNanos = System.nanoTime()
+        var attemptStartedAt = Instant.now()
         var current = 1
-        var attemptStarted = started
         try {
             val response = delegate.generate(request) { event ->
                 if (event is ModelEvent.Retrying) {
-                    attempts += Attempt(event.attempt, "retrying", event.kind.name.lowercase(),
-                        elapsedMillis(attemptStarted), null)
+                    appendIgnoringFailure(Attempt(event.attempt, "retrying", event.kind.name.lowercase(),
+                        elapsedMillis(attemptStartedNanos), attemptStartedAt, null))
                     current = event.attempt + 1
-                    attemptStarted = System.nanoTime()
+                    attemptStartedNanos = System.nanoTime() + event.delay.toNanos()
+                    attemptStartedAt = Instant.now().plus(event.delay)
                 }
                 onEvent(event)
             }
-            attempts += Attempt(current, if (response.finishReason.name == "REFUSED") "refused" else "success",
-                null, elapsedMillis(attemptStarted), response.usage)
-            attempts.forEach(::appendIgnoringFailure)
+            appendIgnoringFailure(Attempt(current,
+                if (response.finishReason == decompengine.builtin.provider.ModelFinishReason.REFUSED) "refused" else "success",
+                null, elapsedMillis(attemptStartedNanos), attemptStartedAt, response.usage))
             return response
         } catch (failure: Throwable) {
             val kind = (failure as? ModelProviderException)?.kind
@@ -79,21 +84,30 @@ private class ModelUsageAccountingProvider(
                 ModelFailureKind.TIMEOUT -> "timed_out"
                 else -> "failed"
             }
-            attempts += Attempt(current, outcome, kind?.name?.lowercase(), elapsedMillis(attemptStarted), null)
-            attempts.forEach(::appendIgnoringFailure)
+            appendIgnoringFailure(Attempt(current, outcome, kind?.name?.lowercase(), elapsedMillis(attemptStartedNanos),
+                attemptStartedAt, null))
             throw failure
         }
     }
 
     private fun appendIgnoringFailure(attempt: Attempt) {
         try { appendAccountingLine(configuration, delegate.identity?.model ?: "unknown", attempt) }
-        catch (_: Exception) { /* Accounting is best effort and cannot replace a workflow result. */ }
+        catch (_: Exception) {
+            if (failureReported.compareAndSet(false, true)) try { reportAccountingFailure() } catch (_: Exception) { }
+        }
     }
 
     private fun elapsedMillis(started: Long) = ((System.nanoTime() - started).coerceAtLeast(0) / 1_000_000)
 }
 
-private data class Attempt(val number: Int, val outcome: String, val failureKind: String?, val durationMillis: Long, val usage: ModelUsage?)
+private data class Attempt(
+    val number: Int,
+    val outcome: String,
+    val failureKind: String?,
+    val durationMillis: Long,
+    val time: Instant,
+    val usage: ModelUsage?,
+)
 
 private val accountingLocks = ConcurrentHashMap<Path, Any>()
 
@@ -117,7 +131,7 @@ private fun appendAccountingLine(configuration: ModelUsageAccountingConfiguratio
         }
     }
     val line = buildJsonObject {
-        put("time", Instant.now().toString()); put("user", configuration.userLabel); put("runId", configuration.runId)
+        put("time", attempt.time.toString()); put("user", configuration.userLabel); put("runId", configuration.runId)
         put("workflow", configuration.workflow); put("model", model); put("effort", configuration.effort)
         put("outcome", attempt.outcome); put("failureKind", attempt.failureKind?.let(::JsonPrimitive) ?: JsonNull)
         put("durationMillis", attempt.durationMillis); put("attempt", attempt.number)
@@ -128,9 +142,18 @@ private fun appendAccountingLine(configuration: ModelUsageAccountingConfiguratio
     }.toString() + "\n"
     val bytes = line.toByteArray(Charsets.UTF_8)
     synchronized(accountingLocks.computeIfAbsent(path) { Any() }) {
-        FileChannel.open(path, setOf<OpenOption>(CREATE, WRITE, NOFOLLOW_LINKS),
+        FileChannel.open(path, setOf<OpenOption>(CREATE, READ, WRITE, NOFOLLOW_LINKS),
             PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------"))).use { channel ->
             channel.lock().use {
+                val size = channel.size()
+                if (size > 0) {
+                    channel.position(size - 1)
+                    val lastByte = ByteBuffer.allocate(1)
+                    channel.read(lastByte)
+                    if (lastByte.array()[0] != '\n'.code.toByte()) {
+                        channel.write(ByteBuffer.wrap(byteArrayOf('\n'.code.toByte())))
+                    }
+                }
                 channel.position(channel.size())
                 val buffer = ByteBuffer.wrap(bytes)
                 while (buffer.hasRemaining()) channel.write(buffer)
@@ -143,7 +166,9 @@ private fun appendAccountingLine(configuration: ModelUsageAccountingConfiguratio
 data class ModelUsageTotals(val user: String, val model: String, val day: LocalDate, val requests: Long,
                             val inputTokens: Long, val outputTokens: Long, val reasoningTokens: Long)
 
-data class ModelUsageReadResult(val totals: List<ModelUsageTotals>, val skippedIncompleteFinalLine: Boolean)
+data class ModelUsageReadResult(val totals: List<ModelUsageTotals>, val skippedLines: Int) {
+    val skippedIncompleteFinalLine: Boolean get() = skippedLines > 0
+}
 
 /** Reads complete JSONL records; an incomplete final append is reported without exposing its contents. */
 fun readModelUsageAccounting(path: Path): ModelUsageReadResult {
@@ -151,7 +176,18 @@ fun readModelUsageAccounting(path: Path): ModelUsageReadResult {
     val newline = bytes.lastOrNull() == '\n'.code.toByte()
     val text = bytes.toString(Charsets.UTF_8)
     val lines = text.split('\n').dropLast(1)
-    val records = lines.mapNotNull { line -> runCatching { Json.parseToJsonElement(line).jsonObject }.getOrNull() }
+    var skippedLines = if (bytes.isNotEmpty() && !newline) 1 else 0
+    val records = lines.mapNotNull { line ->
+        val record = runCatching { Json.parseToJsonElement(line).jsonObject }.getOrNull()
+        val valid = record?.let {
+            val user = it["user"] as? JsonPrimitive
+            val model = it["model"] as? JsonPrimitive
+            val time = it["time"] as? JsonPrimitive
+            user?.isString == true && model?.isString == true && time?.isString == true &&
+                runCatching { LocalDate.parse(time.content.substring(0, 10)) }.isSuccess
+        } == true
+        if (valid) record else { skippedLines++; null }
+    }
     val totals = records.groupBy { record ->
         Triple(record.getValue("user").jsonPrimitive.content, record.getValue("model").jsonPrimitive.content,
             LocalDate.parse(record.getValue("time").jsonPrimitive.content.substring(0, 10)))
@@ -161,18 +197,20 @@ fun readModelUsageAccounting(path: Path): ModelUsageReadResult {
             group.sumOf { it["outputTokens"]?.jsonPrimitive?.longOrNull ?: 0L },
             group.sumOf { it["reasoningTokens"]?.jsonPrimitive?.longOrNull ?: 0L })
     }.sortedWith(compareBy({ it.day }, { it.user }, { it.model }))
-    return ModelUsageReadResult(totals, !newline)
+    return ModelUsageReadResult(totals, skippedLines)
 }
 
-fun printModelUsageAccounting(path: Path) {
+fun printModelUsageAccounting(path: Path, output: java.io.PrintStream = System.out, error: java.io.PrintStream = System.err): Int {
     val result = try { readModelUsageAccounting(path) } catch (_: Exception) {
-        System.err.println("usage accounting file unavailable")
-        return
+        error.println("usage accounting file unavailable")
+        return 1
     }
+    if (result.totals.isEmpty()) output.println("no usage recorded")
     result.totals.forEach { row ->
-        println("${row.day} user=${row.user} model=${row.model} requests=${row.requests} input=${row.inputTokens} output=${row.outputTokens} reasoning=${row.reasoningTokens}")
+        output.println("${row.day} user=${row.user} model=${row.model} requests=${row.requests} input=${row.inputTokens} output=${row.outputTokens} reasoning=${row.reasoningTokens}")
     }
-    if (result.skippedIncompleteFinalLine) System.err.println("Skipped incomplete final accounting line")
+    if (result.skippedLines > 0) error.println("Skipped ${result.skippedLines} invalid or incomplete accounting line(s)")
+    return 0
 }
 
 fun defaultModelUsageAccountingPath(): Path {

@@ -54,7 +54,7 @@ fun main(args: Array<String>) {
         "repair" -> runRepair(args.drop(1))
         "repair-history" -> runRecordedRepairHistory(args.drop(1))
         "runs" -> runRunHistory(args.drop(1))
-        "usage" -> runModelUsage(args.drop(1))
+        "usage" -> kotlin.system.exitProcess(runModelUsage(args.drop(1)))
         "explore" -> runExplore(args.drop(1))
         "reconstruct" -> runReconstruct(args.drop(1))
         "gcc-engine-plan" -> runGccEnginePlan(args.drop(1))
@@ -95,17 +95,27 @@ private fun runRecordedRepairHistory(args: List<String>) {
     if (presentation.exitCode != 0) kotlin.system.exitProcess(presentation.exitCode)
 }
 
-private fun runModelUsage(args: List<String>) {
+internal fun runModelUsage(
+    args: List<String>,
+    output: PrintStream = System.out,
+    error: PrintStream = System.err,
+    defaultPath: Path = decompengine.builtin.defaultModelUsageAccountingPath(),
+): Int {
+    val usingDefault = args.isEmpty()
     val path = when {
-        args.isEmpty() -> decompengine.builtin.defaultModelUsageAccountingPath()
+        usingDefault -> defaultPath
         args.size == 2 && args[0] == "--file" -> runCatching { Path.of(args[1]).toAbsolutePath().normalize() }.getOrNull()
         else -> null
     }
     if (path == null) {
-        System.err.println("usage: llm_bin_patch usage [--file <jsonl-file>]")
-        kotlin.system.exitProcess(2)
+        error.println("usage: llm_bin_patch usage [--file <jsonl-file>]")
+        return 2
     }
-    decompengine.builtin.printModelUsageAccounting(path)
+    if (usingDefault && !Files.exists(path, LinkOption.NOFOLLOW_LINKS)) {
+        output.println("no usage recorded")
+        return 0
+    }
+    return decompengine.builtin.printModelUsageAccounting(path, output, error)
 }
 
 private fun runLlvmNativeRuntimeMeasurement(args: List<String>) {
