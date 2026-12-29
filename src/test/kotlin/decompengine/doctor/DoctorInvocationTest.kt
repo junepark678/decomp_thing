@@ -3,7 +3,7 @@ package decompengine.doctor
 import decompengine.acp.AcpPreflightWorkflow
 import decompengine.renderDoctorUsageError
 import decompengine.runDoctorCliAction
-import decompengine.doctorSensitiveValues
+import decompengine.environmentSensitiveValues
 import decompengine.project.ReconstructionProfiles
 import java.nio.file.Path
 import java.io.ByteArrayOutputStream
@@ -31,7 +31,7 @@ class DoctorInvocationTest {
             "API_KEY_FILE" to "synthetic-key-path",
             "BASE_URL" to "https://example.invalid/v1",
         )
-        val sensitive = doctorSensitiveValues(environment)
+        val sensitive = environmentSensitiveValues(environment)
         assertFalse("m" in sensitive || "low" in sensitive || "a" in sensitive || "r" in sensitive || "1" in sensitive)
         assertTrue("synthetic-key-path" in sensitive)
         val diagnostics = DoctorDiagnostics(sensitive)

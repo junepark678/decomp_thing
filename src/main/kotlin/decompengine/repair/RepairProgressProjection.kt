@@ -1,6 +1,7 @@
 package decompengine.repair
 
 import decompengine.agent.*
+import decompengine.environmentSensitiveValues
 import decompengine.jobs.AgentProgressJournal
 import decompengine.jobs.ProgressWarnings
 import java.nio.file.Path
@@ -16,7 +17,7 @@ internal class RepairProgressProjection(
     private var journal: AgentProgressJournal? = null
 
     init {
-        observe { journal = AgentProgressJournal(reportsDirectory, "repair", System.getenv().values) }
+        observe { journal = AgentProgressJournal(reportsDirectory, "repair", environmentSensitiveValues(System.getenv())) }
     }
 
     fun task(id: String, request: AgentExecutionRequest, graph: ModuleRevisionGraph): AgentTaskProgress {
