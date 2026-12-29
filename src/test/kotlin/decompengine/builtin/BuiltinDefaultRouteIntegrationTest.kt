@@ -185,6 +185,12 @@ class BuiltinDefaultRouteIntegrationTest {
         assertEquals(originalHash, sha256(input.readBytes()))
         assertFalse(Files.exists(output.resolve("patched_binary/patched_binary")))
         assertTrue(output.resolve("evidence/patch-agent-execution-assessment.json").readText().contains("rejected"))
+        // The agent finished and its change was approved; the compiler is what turned it down.
+        val summary = output.resolve("summary/SUMMARY.md").readText()
+        assertTrue("- Failure phase and reason: verify: compile patched_asan failed with exit code 1\n" in summary, summary)
+        assertTrue("| patch | PASS |" in summary && "| patched sanitizer build | PASS |" !in summary, summary)
+        assertTrue(Json.parseToJsonElement(output.resolve("evidence/$PATCH_AGENT_EVIDENCE").readText()).jsonObject
+            .getValue("lifecycle").jsonObject.getValue("releaseComplete").jsonPrimitive.content.toBoolean())
         assertClean(output, captured, usagePath, api)
     }
 

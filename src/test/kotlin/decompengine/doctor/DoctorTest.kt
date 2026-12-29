@@ -16,6 +16,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermission
 import kotlin.io.path.createTempDirectory
+import kotlin.io.path.exists
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -395,6 +396,10 @@ class DoctorTest {
             },
             report.checks.toString(),
         )
+        assertFalse(temp.resolve("output").exists(), "refused settings must not create the output directory")
+        assertTrue(report.checks.any { it.name == "output directory" && !it.passed && "agent settings were refused" in it.detail })
+        val existing = doctor.inspect(DoctorOptions(temp))
+        assertTrue(existing.checks.any { it.name == "output directory" && it.passed })
         assertFalse(report.checks.any { it.name.startsWith("LLM") })
     }
 
