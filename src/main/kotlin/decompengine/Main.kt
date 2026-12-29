@@ -54,6 +54,7 @@ fun main(args: Array<String>) {
         "repair" -> runRepair(args.drop(1))
         "repair-history" -> runRecordedRepairHistory(args.drop(1))
         "runs" -> runRunHistory(args.drop(1))
+        "usage" -> runModelUsage(args.drop(1))
         "explore" -> runExplore(args.drop(1))
         "reconstruct" -> runReconstruct(args.drop(1))
         "gcc-engine-plan" -> runGccEnginePlan(args.drop(1))
@@ -92,6 +93,19 @@ private fun runRecordedRepairHistory(args: List<String>) {
         decompengine.repair.readProjectRecordedRepairHistory(options.project), options.selection)
     presentation.lines.forEach(::println)
     if (presentation.exitCode != 0) kotlin.system.exitProcess(presentation.exitCode)
+}
+
+private fun runModelUsage(args: List<String>) {
+    val path = when {
+        args.isEmpty() -> decompengine.builtin.defaultModelUsageAccountingPath()
+        args.size == 2 && args[0] == "--file" -> runCatching { Path.of(args[1]).toAbsolutePath().normalize() }.getOrNull()
+        else -> null
+    }
+    if (path == null) {
+        System.err.println("usage: llm_bin_patch usage [--file <jsonl-file>]")
+        kotlin.system.exitProcess(2)
+    }
+    decompengine.builtin.printModelUsageAccounting(path)
 }
 
 private fun runLlvmNativeRuntimeMeasurement(args: List<String>) {
@@ -995,6 +1009,7 @@ private fun printHelp() {
           llm_bin_patch repair <original-binary> <project-dir> [--reports <directory>] [--max-iterations <count>] [--explore] [--harness acp|legacy-openai]
           llm_bin_patch repair-history <project-dir> [--page N] [--case-page N] [--graph SHA256]
           llm_bin_patch runs list|replay|follow <output-directory> [run-id]
+          llm_bin_patch usage [--file <jsonl-file>]
           llm_bin_patch explore <binary> --reports <directory> [--arg <value>] [--stdin <value>]
           llm_bin_patch reconstruct <binary> --output <directory> [--profile generated-c-make-v1|generated-c-ninja-v1] [--evidence-only] [--max-context-chars <count>] [--harness acp|legacy-openai]
           llm_bin_patch gcc-engine-plan <cc1|lto1> <stripped-binary> --profile <file> --ghidra-archive <file> --output <empty-private-directory> --scratch <provisioned-mount>
