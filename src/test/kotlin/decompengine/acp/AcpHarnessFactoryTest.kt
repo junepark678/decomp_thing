@@ -248,7 +248,7 @@ class AcpHarnessFactoryTest {
                 }
                 assertEquals("MODEL must not contain the API address or key", failure.message)
             }
-            listOf("inference", "inference:8b", "inference/v1-mini2", "local-inference/v1").forEach { model ->
+            listOf("inference", "inference:8b", "inference:1.5b", "inference:70", "inference/v1-mini2", "local-inference/v1").forEach { model ->
                 assertEquals(model, AcpHarnessFactory.fromEnvironment(singleLabel + ("MODEL" to model)).model)
             }
             listOf("fake-key", "x".repeat(4096)).forEach { key ->
