@@ -5,6 +5,7 @@ import com.sun.net.httpserver.HttpServer
 import decompengine.agent.AgentCancellationSource
 import kotlinx.serialization.json.*
 import java.net.InetSocketAddress
+import java.net.ServerSocket
 import java.time.Duration
 import java.time.ZoneOffset
 import java.time.ZonedDateTime
@@ -91,15 +92,15 @@ class OpenAiCompatibleModelProviderTest {
     }
 
     @Test fun `refusals are classified without exposing bodies and are never retried`() {
-        val payload = "{\"error\":{\"code\":\"content_policy_violation\",\"message\":\"$key private prose\"}}"
-        server({ exchange, _ -> exchange.reply(400, payload) }) { provider, count ->
+        server({ exchange, _ -> exchange.replySplit(400,
+            "{\"error\":{\"code\":\"cyber_" to "policy\",\"message\":\"$key private prose\"}}") }) { provider, count ->
             val failure = assertFailsWith<ModelProviderException> { provider.generate(request()) {} }
             assertEquals(ModelFailureKind.REFUSAL, failure.kind)
             assertEquals(400, failure.httpStatus)
             assertFalse(failure.stackTraceToString().contains(key))
             assertEquals(1, count.get())
         }
-        server({ exchange, _ -> exchange.beginSse(); exchange.responseBody.write(events("{\"error\":{\"type\":\"policy_violation\"}}").toByteArray()) }) { provider, count ->
+        server({ exchange, _ -> exchange.beginSse(); exchange.responseBody.write(events("{\"error\":{\"type\":\"cyber_policy\"}}").toByteArray()) }) { provider, count ->
             assertEquals(ModelFailureKind.REFUSAL, assertFailsWith<ModelProviderException> { provider.generate(request()) {} }.kind)
             assertEquals(1, count.get())
         }
@@ -107,6 +108,40 @@ class OpenAiCompatibleModelProviderTest {
             assertEquals(ModelFailureKind.REFUSAL, assertFailsWith<ModelProviderException> { provider.generate(request()) {} }.kind)
             assertEquals(1, count.get())
         }
+    }
+
+    @Test fun `stalled transient error bodies do not wait for the stream idle limit`() {
+        val release = CountDownLatch(1)
+        server({ exchange, count ->
+            if (count == 1) {
+                exchange.responseHeaders.set("Retry-After", "0")
+                exchange.responseHeaders.set("Content-Type", "application/json")
+                exchange.sendResponseHeaders(429, 0)
+                exchange.responseBody.flush()
+                release.await(4, TimeUnit.SECONDS)
+            } else exchange.sse(success())
+        }) { provider, count ->
+            val limits = ModelCallLimits(requestTimeout = Duration.ofSeconds(10), overallTimeout = Duration.ofSeconds(15),
+                streamIdleTimeout = Duration.ofMinutes(10), retryBaseDelay = Duration.ofMillis(1))
+            val started = System.nanoTime()
+            try {
+                assertEquals("hello", provider.generate(request(limits)) {}.text)
+                assertTrue(Duration.ofNanos(System.nanoTime() - started) < Duration.ofSeconds(3))
+                assertEquals(2, count.get())
+            } finally { release.countDown() }
+        }
+    }
+
+    @Test fun `refused connection remains a sanitized transport failure`() {
+        val port = ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress()).use { it.localPort }
+        val provider = OpenAiCompatibleModelProvider(OpenAiCompatibleConfiguration(
+            "http://127.0.0.1:$port/v1", "fixture-model", key, allowLoopbackHttp = true))
+        val failure = assertFailsWith<ModelProviderException> { provider.generate(request()) {} }
+        assertEquals(ModelFailureKind.TRANSPORT, failure.kind)
+        assertNull(failure.cause)
+        assertFalse(failure.message.orEmpty().contains(port.toString()))
+        assertFalse(failure.stackTraceToString().contains(port.toString()))
+        assertFalse(failure.stackTraceToString().contains(key))
     }
 
     @Test fun `caller supplied long limits retain bounded output controls`() = server({ exchange, _ ->
@@ -509,6 +544,12 @@ class OpenAiCompatibleModelProviderTest {
     private fun HttpExchange.beginSse() { responseHeaders.set("Content-Type", "text/event-stream; charset=utf-8"); sendResponseHeaders(200, 0) }
     private fun HttpExchange.sse(body: String) { beginSse(); responseBody.write(body.toByteArray()) }
     private fun HttpExchange.reply(status: Int, body: String) { sendResponseHeaders(status, body.toByteArray().size.toLong()); responseBody.write(body.toByteArray()) }
+    private fun HttpExchange.replySplit(status: Int, parts: Pair<String, String>) {
+        val first = parts.first.toByteArray(); val second = parts.second.toByteArray()
+        sendResponseHeaders(status, (first.size + second.size).toLong())
+        responseBody.write(first); responseBody.flush(); Thread.sleep(50)
+        responseBody.write(second)
+    }
 
     private fun server(handler: (HttpExchange, Int) -> Unit, effort: String? = null, test: (ModelProvider, AtomicInteger) -> Unit) {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 4)

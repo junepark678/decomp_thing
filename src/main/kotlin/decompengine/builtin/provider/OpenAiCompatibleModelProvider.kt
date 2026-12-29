@@ -64,8 +64,10 @@ class OpenAiCompatibleModelProvider(private val configuration: OpenAiCompatibleC
                         .header("Content-Type", "application/json").header("Accept", "text/event-stream")
                         .timeout(minOf(limits.requestTimeout, remaining(deadline)))
                         .POST(HttpRequest.BodyPublishers.ofByteArray(body)).build()
+                    val stream = BoundedBody(limits.maxResponseBytes)
                     val exchange = try { client.sendAsync(wire) { info ->
-                        BoundedBody(if (info.statusCode() == 200) limits.maxResponseBytes else ERROR_CLASSIFICATION_PREFIX_BYTES)
+                        if (info.statusCode() != 200) stream.setLimit(ERROR_CLASSIFICATION_PREFIX_BYTES, truncate = true)
+                        stream
                     } }
                     catch (_: Exception) { fail(ModelFailureKind.TRANSPORT) }
                     try {
@@ -83,8 +85,8 @@ class OpenAiCompatibleModelProvider(private val configuration: OpenAiCompatibleC
                                 else -> ModelFailureKind.TRANSPORT
                             }
                             val transient = status in setOf(408, 429, 500, 502, 503, 504)
-                            val refusal = isPolicyRefusal(readErrorClassificationPrefix(response.body(), request, attemptDeadline))
-                            response.body().close() // Discard the bounded classification prefix immediately.
+                            val refusal = isPolicyRefusal(readErrorClassificationPrefix(stream, request, attemptDeadline))
+                            stream.close() // Discard the bounded classification prefix immediately.
                             if (refusal) throw ModelProviderException(ModelFailureKind.REFUSAL, false, status)
                             if (!transient || attempt > limits.maxRetries) {
                                 throw ModelProviderException(kind, transient, status)
@@ -98,10 +100,10 @@ class OpenAiCompatibleModelProvider(private val configuration: OpenAiCompatibleC
                         }
                         if (response.headers().firstValue("Content-Type").orElse("").substringBefore(';').trim()
                             .lowercase() != "text/event-stream") fail(ModelFailureKind.MALFORMED_RESPONSE)
-                        return decode(response.body(), request, attemptDeadline, body.size, secrets, attempt, onEvent)
+                        return decode(stream, request, attemptDeadline, body.size, secrets, attempt, onEvent)
                     } finally {
-                        // Own the subscriber before headers arrive, including cancellation races.
-                        exchange.getNow(null)?.body()?.close()
+                        // Own and close the subscriber before headers arrive, including cancellation races.
+                        stream.close()
                         if (!exchange.isDone) exchange.cancel(true)
                     }
                 }
@@ -283,23 +285,35 @@ class OpenAiCompatibleModelProvider(private val configuration: OpenAiCompatibleC
 private fun fail(kind: ModelFailureKind): Nothing = throw ModelProviderException(kind)
 
 private const val ERROR_CLASSIFICATION_PREFIX_BYTES = 4096
+private val ERROR_CLASSIFICATION_TIMEOUT = Duration.ofSeconds(2)
 
 /** Only stable machine-readable codes and types are inspected; error prose is never matched or retained. */
 private fun isPolicyRefusal(value: JsonElement?): Boolean {
     val error = value as? JsonObject ?: return false
-    val known = setOf("content_policy_violation", "policy_violation", "content_filter", "refusal", "safety_violation")
+    val known = setOf("content_policy_violation", "policy_violation", "content_filter", "refusal", "safety_violation",
+        "cyber_policy", "cyber_policy_violation")
     return listOf("code", "type").any { field ->
         val token = error[field]?.jsonPrimitive?.contentOrNull?.lowercase() ?: return@any false
         token in known
     }
 }
 
-private fun readErrorClassificationPrefix(body: BoundedBody, request: ModelRequest, deadline: Long): ByteArray =
-    try { body.next(request, deadline, request.limits.streamIdleTimeout) ?: ByteArray(0) }
-    catch (failure: ModelProviderException) {
-        if (failure.kind == ModelFailureKind.CANCELLED) throw failure
-        ByteArray(0)
+private fun readErrorClassificationPrefix(body: BoundedBody, request: ModelRequest, attemptDeadline: Long): ByteArray {
+    val deadline = minOf(attemptDeadline, System.nanoTime() + ERROR_CLASSIFICATION_TIMEOUT.toNanos())
+    val prefix = ByteArrayOutputStream(ERROR_CLASSIFICATION_PREFIX_BYTES)
+    while (prefix.size() < ERROR_CLASSIFICATION_PREFIX_BYTES) {
+        val batch = try {
+            body.next(request, deadline, Duration.ofNanos(maxOf(1, deadline - System.nanoTime())))
+        } catch (failure: ModelProviderException) {
+            if (failure.kind == ModelFailureKind.CANCELLED) throw failure
+            break
+        } ?: break
+        val remaining = ERROR_CLASSIFICATION_PREFIX_BYTES - prefix.size()
+        prefix.write(batch, 0, minOf(batch.size, remaining))
     }
+    if (request.cancellation.isCancellationRequested() || Thread.currentThread().isInterrupted) fail(ModelFailureKind.CANCELLED)
+    return prefix.toByteArray()
+}
 
 private fun isPolicyRefusal(prefix: ByteArray): Boolean = try {
     isPolicyRefusal(parseProviderObject(prefix.decodeToString(), ERROR_CLASSIFICATION_PREFIX_BYTES)["error"])
@@ -356,24 +370,34 @@ private fun retryDelay(
 }
 
 /** One demanded body batch, plus a terminal signal; no unbounded read thread or publisher queue. */
-private class BoundedBody(private val limit: Int) : HttpResponse.BodySubscriber<BoundedBody>, AutoCloseable {
+private class BoundedBody(initialLimit: Int) : HttpResponse.BodySubscriber<BoundedBody>, AutoCloseable {
     private val queue = ArrayBlockingQueue<Any>(2)
     @Volatile private var subscription: Flow.Subscription? = null
     @Volatile private var closed = false
+    @Volatile private var limit = initialLimit
+    @Volatile private var truncateAtLimit = false
     private var total = 0L
     override fun getBody(): CompletionStage<BoundedBody> = CompletableFuture.completedFuture(this)
     override fun onSubscribe(value: Flow.Subscription) {
         subscription = value
         if (closed) value.cancel() else value.request(1)
     }
+    fun setLimit(value: Int, truncate: Boolean) { limit = value; truncateAtLimit = truncate }
     override fun onNext(item: List<ByteBuffer>) {
         val size = item.sumOf { it.remaining().toLong() }
-        total += size
-        if (total > limit) { queue.offer(ModelFailureKind.RESOURCE_EXHAUSTED); close(); return }
-        val bytes = ByteArray(size.toInt())
+        val capacity = (limit - total).coerceAtLeast(0).toInt()
+        if (!truncateAtLimit && size > capacity) { queue.offer(ModelFailureKind.RESOURCE_EXHAUSTED); close(); return }
+        val copySize = minOf(size, capacity.toLong()).toInt()
+        if (copySize == 0) { close(); return }
+        total += copySize
+        val bytes = ByteArray(copySize)
         var offset = 0
-        item.forEach { buffer -> val length = buffer.remaining(); buffer.get(bytes, offset, length); offset += length }
+        item.forEach { buffer ->
+            val length = minOf(buffer.remaining(), copySize - offset)
+            if (length > 0) { buffer.get(bytes, offset, length); offset += length }
+        }
         if (!queue.offer(bytes)) { queue.clear(); queue.offer(ModelFailureKind.RESOURCE_EXHAUSTED); close() }
+        else if (truncateAtLimit && total >= limit) close()
     }
     override fun onError(throwable: Throwable) { queue.offer(ModelFailureKind.TRANSPORT) }
     override fun onComplete() { queue.offer(Unit) }
