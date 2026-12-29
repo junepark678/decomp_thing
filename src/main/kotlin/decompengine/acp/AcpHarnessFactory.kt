@@ -384,10 +384,18 @@ private fun validateBaseUrl(value: String): String {
 
 /** These settings appear in reports and archives, so a value pasted into the wrong one must not get that far. */
 private fun requirePublicSettings(configuration: BuiltinHarnessConfiguration, vararg settings: Pair<String, String?>) {
-    val host = URI(configuration.baseUrl).host
+    val address = URI(configuration.baseUrl)
+    // A host without a dot can also be an ordinary word in a model name, so it counts only with its port or path.
+    val host = Regex.escape(address.host)
+    val path = address.path.orEmpty().trimEnd('/')
+    val spelled = if ('.' in address.host) Regex(host, RegexOption.IGNORE_CASE) else Regex(
+        "(?<![A-Za-z0-9.-])$host(:[0-9]+(?![A-Za-z0-9])${if (path.isEmpty()) "" else "|${Regex.escape(path)}(?![A-Za-z0-9._-])"})",
+        RegexOption.IGNORE_CASE,
+    )
     settings.forEach { (name, value) ->
-        require(value == null || !value.contains(configuration.apiKey) && "://" !in value &&
-            !('.' in host && value.contains(host, ignoreCase = true))) { "$name must not contain the API address or key" }
+        require(value == null || !value.contains(configuration.apiKey) && "://" !in value && !spelled.containsMatchIn(value)) {
+            "$name must not contain the API address or key"
+        }
     }
 }
 

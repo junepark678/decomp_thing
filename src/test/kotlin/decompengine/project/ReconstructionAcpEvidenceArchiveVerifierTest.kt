@@ -64,6 +64,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
+import decompengine.oracle.core.OracleJson
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -339,6 +340,8 @@ class ReconstructionAcpEvidenceArchiveVerifierTest {
                         })))
                     }
                 },
+                // Consistent evidence of a context tool, which the reconstruction agent does not have.
+                Triple("context-tool", "operations its tools do not offer", ::withContextToolCall),
             )
             for ((name, expected, change) in mutations) {
                 val project = temp.resolve(name)
@@ -372,6 +375,34 @@ class ReconstructionAcpEvidenceArchiveVerifierTest {
                 paths.sorted(java.util.Comparator.reverseOrder()).forEach { Files.deleteIfExists(it) }
             }
         }
+    }
+
+    private fun withContextToolCall(root: JsonObject): JsonObject {
+        fun JsonObject.with(name: String, value: JsonElement) = JsonObject(this + (name to value))
+        val calls = JsonPrimitive(2)
+        fun commitment(text: String) = buildJsonObject {
+            put("sha256", sha256(text.toByteArray())); put("encodedBytes", text.length); put("encoding", "utf-8")
+        }
+        val provider = root.getValue("provider").jsonObject
+        val audit = provider.getValue("toolAudit").jsonObject.with("context", JsonArray(listOf(buildJsonObject {
+            put("callIdSha256", sha256("context-call".toByteArray())); put("toolSha256", sha256("list_evidence".toByteArray()))
+            put("resultSha256", "0".repeat(64)); put("failed", false)
+        })))
+        val events = root.getValue("events").jsonObject
+        val records = events.getValue("records").jsonArray.map { it.jsonObject }
+        val template = records.first { it["type"] == JsonPrimitive("tool") }
+            .with("toolCallId", commitment("context-call")).with("title", commitment("list_evidence"))
+        val added = listOf("in-progress", "succeeded").map { template.with("status", JsonPrimitive(it)) }
+        val all = (added + records).mapIndexed { index, event -> event.with("sequence", JsonPrimitive(index)) }
+        val outcome = root.getValue("outcome").jsonObject
+        val result = outcome.getValue("result").jsonObject
+        return root
+            .with("provider", provider.with("toolCalls", calls).with("toolAudit", audit)
+                .with("toolAuditSha256", JsonPrimitive(sha256(OracleJson.canonicalBytes(audit)))))
+            .with("events", events.with("records", JsonArray(all)).with("observedEventCount", JsonPrimitive(all.size))
+                .with("retainedEventCount", JsonPrimitive(all.size)))
+            .with("outcome", outcome.with("result", result.with("usage",
+                result.getValue("usage").jsonObject.with("toolCalls", calls))))
     }
 
     private fun verifyProject(project: Path, profile: ReconstructionProfile): List<VerifiedCandidateAcpContribution> {

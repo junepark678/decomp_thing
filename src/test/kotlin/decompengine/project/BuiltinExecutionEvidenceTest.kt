@@ -27,11 +27,14 @@ import decompengine.builtin.provider.ModelUsage
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlin.test.Test
@@ -168,6 +171,19 @@ class BuiltinExecutionEvidenceTest {
                 listOf(event("call-2", "write_text", "in-progress"), event("call-2", "write_text", "succeeded"))), "other call")
             assertFalse(builtinAuditMatchesToolEvents(audit, 1,
                 listOf(event("call-1", "read_text", "in-progress"), event("call-1", "read_text", "succeeded"))), "a read is not a write")
+            val record = audit.getValue("filesystem").jsonArray.single()
+            val none = JsonArray(emptyList())
+            assertFalse(builtinAuditMatchesToolEvents(JsonObject(audit + ("restoration" to JsonArray(listOf(record)))),
+                1, listOf(started, succeeded)), "restored files have no tool event")
+            assertFalse(builtinAuditCoversChanges(JsonObject(audit +
+                mapOf("filesystem" to none, "restoration" to JsonArray(listOf(record)))), listOf(change)), "restored write")
+            fun context(tool: String) = JsonObject(audit + mapOf("filesystem" to none, "context" to JsonArray(listOf(buildJsonObject {
+                put("callIdSha256", sha256("call-1".toByteArray())); put("toolSha256", sha256(tool.toByteArray()))
+                put("resultSha256", "0".repeat(64)); put("failed", false)
+            }))))
+            assertTrue(builtinAuditMatchesToolEvents(context("read_evidence"), 1,
+                listOf(event("call-1", "read_evidence", "in-progress"), event("call-1", "read_evidence", "succeeded"))))
+            assertFalse(builtinAuditMatchesToolEvents(context("write_text"), 1, listOf(started, succeeded)), "context tools only read")
             assertEquals("builtin", kotlinx.serialization.json.Json.parseToJsonElement(json)
                 .jsonObject.getValue("provider").jsonObject.getValue("id").jsonPrimitive.content)
 

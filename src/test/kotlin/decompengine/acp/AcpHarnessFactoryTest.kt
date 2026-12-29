@@ -240,6 +240,17 @@ class AcpHarnessFactoryTest {
                     ("BASE_URL" to "https://api.example.invalid/v1") + (name to value)) }
                 assertEquals("$name must not contain the API address or key", failure.message)
             }
+            // A host without a dot may be an ordinary word, so only its address form is refused.
+            val singleLabel = environment + ("BASE_URL" to "https://inference:8443/v1")
+            listOf("inference:8443/v1", "Inference:8443", "inference/v1", "openai/inference/v1").forEach { model ->
+                val failure = assertFailsWith<IllegalArgumentException>(model) {
+                    AcpHarnessFactory.fromEnvironment(singleLabel + ("MODEL" to model))
+                }
+                assertEquals("MODEL must not contain the API address or key", failure.message)
+            }
+            listOf("inference", "inference:8b", "inference/v1-mini2", "local-inference/v1").forEach { model ->
+                assertEquals(model, AcpHarnessFactory.fromEnvironment(singleLabel + ("MODEL" to model)).model)
+            }
             listOf("fake-key", "x".repeat(4096)).forEach { key ->
                 keyFile.writeText(key + "\n")
                 makePrivate(keyFile)
