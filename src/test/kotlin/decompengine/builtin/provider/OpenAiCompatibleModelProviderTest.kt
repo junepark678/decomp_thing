@@ -104,6 +104,13 @@ class OpenAiCompatibleModelProviderTest {
             assertEquals(ModelFailureKind.REFUSAL, assertFailsWith<ModelProviderException> { provider.generate(request()) {} }.kind)
             assertEquals(1, count.get())
         }
+        server({ exchange, _ ->
+            val error = buildJsonObject { put("code", "cyber_policy"); put("message", "x".repeat(5 * 1024)) }
+            exchange.reply(429, buildJsonObject { put("error", error) }.toString())
+        }) { provider, count ->
+            assertEquals(ModelFailureKind.REFUSAL, assertFailsWith<ModelProviderException> { provider.generate(request()) {} }.kind)
+            assertEquals(1, count.get())
+        }
         server({ exchange, _ -> exchange.sse(events(chunk(buildJsonObject { put("refusal", "private refusal text") }), "[DONE]")) }) { provider, count ->
             assertEquals(ModelFailureKind.REFUSAL, assertFailsWith<ModelProviderException> { provider.generate(request()) {} }.kind)
             assertEquals(1, count.get())
@@ -143,6 +150,14 @@ class OpenAiCompatibleModelProviderTest {
         assertFalse(failure.stackTraceToString().contains(port.toString()))
         assertFalse(failure.stackTraceToString().contains(key))
     }
+
+    @Test fun `error bodies above the caller response limit use normal status classification`() =
+        server({ exchange, _ -> exchange.reply(400, "{\"error\":{\"code\":\"cyber_policy\"}}" + " ".repeat(100)) }) { provider, count ->
+            val limits = ModelCallLimits(maxResponseBytes = 32, maxEventBytes = 32)
+            assertEquals(ModelFailureKind.INVALID_REQUEST,
+                assertFailsWith<ModelProviderException> { provider.generate(request(limits)) {} }.kind)
+            assertEquals(1, count.get())
+        }
 
     @Test fun `caller supplied long limits retain bounded output controls`() = server({ exchange, _ ->
         val body = Json.parseToJsonElement(exchange.requestBody.readAllBytes().decodeToString()).jsonObject
@@ -418,7 +433,11 @@ class OpenAiCompatibleModelProviderTest {
             val release = CountDownLatch(1)
             server({ exchange, _ -> exchange.beginSse(); exchange.responseBody.flush(); release.await(3, TimeUnit.SECONDS) }) { provider, _ ->
                 try {
+                    val started = System.nanoTime()
                     assertEquals(ModelFailureKind.TIMEOUT, assertFailsWith<ModelProviderException> { provider.generate(request(limits)) {} }.kind)
+                    if (limits.streamIdleTimeout == Duration.ofMillis(100)) {
+                        assertTrue(Duration.ofNanos(System.nanoTime() - started) >= Duration.ofMillis(80))
+                    }
                 } finally { release.countDown() }
             }
         }
@@ -441,18 +460,24 @@ class OpenAiCompatibleModelProviderTest {
     @Test fun `cancellation during a long silent phase ends promptly`() {
         val source = AgentCancellationSource()
         val release = CountDownLatch(1)
-        server({ exchange, _ -> exchange.beginSse(); exchange.responseBody.flush(); release.await(3, TimeUnit.SECONDS) }) { provider, count ->
+        val eventReceived = CountDownLatch(1)
+        server({ exchange, _ ->
+            exchange.beginSse()
+            exchange.responseBody.write(events(text("thinking")).toByteArray()); exchange.responseBody.flush()
+            release.await(3, TimeUnit.SECONDS)
+        }) { provider, count ->
             val worker = Executors.newSingleThreadExecutor()
             try {
                 val future = worker.submit<ModelFailureKind> {
                     try {
                         provider.generate(ModelRequest(request().messages,
-                            limits = ModelCallLimits(streamIdleTimeout = Duration.ofSeconds(10)), cancellation = source.cancellation)) {}
+                            limits = ModelCallLimits(streamIdleTimeout = Duration.ofSeconds(10)), cancellation = source.cancellation)) {
+                            if (it is ModelEvent.TextDelta) eventReceived.countDown()
+                        }
                         null
                     } catch (failure: ModelProviderException) { failure.kind }
                 }
-                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(1)
-                while (count.get() == 0 && System.nanoTime() < deadline) Thread.sleep(5)
+                assertTrue(eventReceived.await(1, TimeUnit.SECONDS))
                 source.cancel()
                 assertEquals(ModelFailureKind.CANCELLED, future.get(1, TimeUnit.SECONDS))
             } finally { release.countDown(); worker.shutdownNow(); assertTrue(worker.awaitTermination(2, TimeUnit.SECONDS)) }

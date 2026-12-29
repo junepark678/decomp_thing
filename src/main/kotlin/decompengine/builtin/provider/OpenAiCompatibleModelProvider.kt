@@ -66,7 +66,9 @@ class OpenAiCompatibleModelProvider(private val configuration: OpenAiCompatibleC
                         .POST(HttpRequest.BodyPublishers.ofByteArray(body)).build()
                     val stream = BoundedBody(limits.maxResponseBytes)
                     val exchange = try { client.sendAsync(wire) { info ->
-                        if (info.statusCode() != 200) stream.setLimit(ERROR_CLASSIFICATION_PREFIX_BYTES, truncate = true)
+                        if (info.statusCode() != 200) {
+                            stream.setLimit(minOf(limits.maxResponseBytes, ERROR_CLASSIFICATION_MAX_BYTES))
+                        }
                         stream
                     } }
                     catch (_: Exception) { fail(ModelFailureKind.TRANSPORT) }
@@ -85,8 +87,8 @@ class OpenAiCompatibleModelProvider(private val configuration: OpenAiCompatibleC
                                 else -> ModelFailureKind.TRANSPORT
                             }
                             val transient = status in setOf(408, 429, 500, 502, 503, 504)
-                            val refusal = isPolicyRefusal(readErrorClassificationPrefix(stream, request, attemptDeadline))
-                            stream.close() // Discard the bounded classification prefix immediately.
+                            val refusal = isPolicyRefusal(readErrorClassificationBody(stream, request, attemptDeadline))
+                            stream.close() // Discard the bounded classification body immediately.
                             if (refusal) throw ModelProviderException(ModelFailureKind.REFUSAL, false, status)
                             if (!transient || attempt > limits.maxRetries) {
                                 throw ModelProviderException(kind, transient, status)
@@ -284,7 +286,7 @@ class OpenAiCompatibleModelProvider(private val configuration: OpenAiCompatibleC
 
 private fun fail(kind: ModelFailureKind): Nothing = throw ModelProviderException(kind)
 
-private const val ERROR_CLASSIFICATION_PREFIX_BYTES = 4096
+private const val ERROR_CLASSIFICATION_MAX_BYTES = 64 * 1024
 private val ERROR_CLASSIFICATION_TIMEOUT = Duration.ofSeconds(2)
 
 /** Only stable machine-readable codes and types are inspected; error prose is never matched or retained. */
@@ -298,25 +300,25 @@ private fun isPolicyRefusal(value: JsonElement?): Boolean {
     }
 }
 
-private fun readErrorClassificationPrefix(body: BoundedBody, request: ModelRequest, attemptDeadline: Long): ByteArray {
+private fun readErrorClassificationBody(body: BoundedBody, request: ModelRequest, attemptDeadline: Long): ByteArray {
     val deadline = minOf(attemptDeadline, System.nanoTime() + ERROR_CLASSIFICATION_TIMEOUT.toNanos())
-    val prefix = ByteArrayOutputStream(ERROR_CLASSIFICATION_PREFIX_BYTES)
-    while (prefix.size() < ERROR_CLASSIFICATION_PREFIX_BYTES) {
-        val batch = try {
-            body.next(request, deadline, Duration.ofNanos(maxOf(1, deadline - System.nanoTime())))
-        } catch (failure: ModelProviderException) {
-            if (failure.kind == ModelFailureKind.CANCELLED) throw failure
-            break
-        } ?: break
-        val remaining = ERROR_CLASSIFICATION_PREFIX_BYTES - prefix.size()
-        prefix.write(batch, 0, minOf(batch.size, remaining))
+    val result = ByteArrayOutputStream()
+    val complete = try {
+        while (true) {
+            val bytes = body.next(request, deadline, Duration.ofNanos(maxOf(1, deadline - System.nanoTime()))) ?: break
+            result.write(bytes)
+        }
+        true
+    } catch (failure: ModelProviderException) {
+        if (failure.kind == ModelFailureKind.CANCELLED) throw failure
+        false
     }
     if (request.cancellation.isCancellationRequested() || Thread.currentThread().isInterrupted) fail(ModelFailureKind.CANCELLED)
-    return prefix.toByteArray()
+    return if (complete) result.toByteArray() else ByteArray(0)
 }
 
-private fun isPolicyRefusal(prefix: ByteArray): Boolean = try {
-    isPolicyRefusal(parseProviderObject(prefix.decodeToString(), ERROR_CLASSIFICATION_PREFIX_BYTES)["error"])
+private fun isPolicyRefusal(body: ByteArray): Boolean = try {
+    isPolicyRefusal(parseProviderObject(body.decodeToString(), ERROR_CLASSIFICATION_MAX_BYTES)["error"])
 } catch (_: Exception) { false }
 private fun remaining(deadline: Long): Duration = Duration.ofNanos(maxOf(1, deadline - System.nanoTime()))
 private fun checkActive(request: ModelRequest, deadline: Long) {
@@ -375,29 +377,21 @@ private class BoundedBody(initialLimit: Int) : HttpResponse.BodySubscriber<Bound
     @Volatile private var subscription: Flow.Subscription? = null
     @Volatile private var closed = false
     @Volatile private var limit = initialLimit
-    @Volatile private var truncateAtLimit = false
     private var total = 0L
     override fun getBody(): CompletionStage<BoundedBody> = CompletableFuture.completedFuture(this)
     override fun onSubscribe(value: Flow.Subscription) {
         subscription = value
         if (closed) value.cancel() else value.request(1)
     }
-    fun setLimit(value: Int, truncate: Boolean) { limit = value; truncateAtLimit = truncate }
+    fun setLimit(value: Int) { limit = value }
     override fun onNext(item: List<ByteBuffer>) {
         val size = item.sumOf { it.remaining().toLong() }
-        val capacity = (limit - total).coerceAtLeast(0).toInt()
-        if (!truncateAtLimit && size > capacity) { queue.offer(ModelFailureKind.RESOURCE_EXHAUSTED); close(); return }
-        val copySize = minOf(size, capacity.toLong()).toInt()
-        if (copySize == 0) { close(); return }
-        total += copySize
-        val bytes = ByteArray(copySize)
+        total += size
+        if (total > limit) { queue.offer(ModelFailureKind.RESOURCE_EXHAUSTED); close(); return }
+        val bytes = ByteArray(size.toInt())
         var offset = 0
-        item.forEach { buffer ->
-            val length = minOf(buffer.remaining(), copySize - offset)
-            if (length > 0) { buffer.get(bytes, offset, length); offset += length }
-        }
+        item.forEach { buffer -> val length = buffer.remaining(); buffer.get(bytes, offset, length); offset += length }
         if (!queue.offer(bytes)) { queue.clear(); queue.offer(ModelFailureKind.RESOURCE_EXHAUSTED); close() }
-        else if (truncateAtLimit && total >= limit) close()
     }
     override fun onError(throwable: Throwable) { queue.offer(ModelFailureKind.TRANSPORT) }
     override fun onComplete() { queue.offer(Unit) }
