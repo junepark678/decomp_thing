@@ -57,6 +57,21 @@ class MvpPatchCorpusRunSummaryTest {
         assertEquals("failed", broken.first)
     }
 
+    @Test
+    fun `an original that never ran is no evidence and a release finding outranks the instrumented run`() {
+        for (code in listOf(124, 126, 127, 137)) {
+            val unobserved = classify("unobserved-$code", scripted(), case = MvpVulnerabilityCase.OUT_OF_BOUNDS_READ, originalExit = code)
+            assertEquals("failed", unobserved.first)
+            assertEquals("inspect", unobserved.second.getValue("failurePhase").jsonPrimitive.content)
+            assertEquals("[]", unobserved.second.getValue("checks").toString())
+        }
+        val release = classify("release", scripted(shell, literal), case = MvpVulnerabilityCase.COMMAND_INJECTION)
+        assertEquals("failed", release.first)
+        assertEquals("verify", release.second.getValue("failurePhase").jsonPrimitive.content)
+        assertEquals("seen", release.second.getValue("weaknessBefore").jsonPrimitive.content)
+        assertEquals("seen", release.second.getValue("weaknessAfter").jsonPrimitive.content)
+    }
+
     private fun scripted(vararg sources: String): CapturedRepairAgentHarness {
         val replies = ArrayDeque(sources.toList())
         var target = "decompiled.c"
@@ -78,7 +93,8 @@ class MvpPatchCorpusRunSummaryTest {
     }
 
     private fun classify(name: String, harness: CapturedRepairAgentHarness, reproduceExit: Int = 1, verifyExit: Int = 0,
-        patchedFinding: Boolean = false): Pair<String, kotlinx.serialization.json.JsonObject> {
+        patchedFinding: Boolean = false, case: MvpVulnerabilityCase = MvpVulnerabilityCase.OUT_OF_BOUNDS_WRITE,
+        originalExit: Int = 0): Pair<String, kotlinx.serialization.json.JsonObject> {
         val root = createTempDirectory(Path.of("build/test-tmp").createDirectories(), "corpus-$name-")
         try {
             val source = root.resolve("input.c").also { it.writeText(repaired) }
@@ -88,10 +104,14 @@ class MvpPatchCorpusRunSummaryTest {
             val result = runCatching {
                 MvpPatchWorkflow(harness, emptyMap(), { true },
                     decompiler = BinaryDecompiler { _, _, _, raw -> raw.writeText("int main(void) { /* ghidra */ }\n") },
-                    binaryExecution = BinaryExecutionBoundary { executable, _, _ ->
-                        val name = executable.fileName.toString()
-                        val (code, text) = when {
-                            name == "input" -> 0 to "[03] Alexandria Stone\n"
+                    binaryExecution = scriptedBoundary { name, arguments ->
+                        when {
+                            name == "input" -> originalExit to "[03] Alexandria Stone\n"
+                            case == MvpVulnerabilityCase.COMMAND_INJECTION -> 0 to when {
+                                arguments == listOf("hello") -> "hello\n"
+                                name == "patched_asan" -> case.safeStdout
+                                else -> "hello\nCVUL_CANARY"
+                            }
                             name == "reconstructed_asan" && reproduceExit == 0 -> 0 to "[03] Alexandria Stone\n"
                             name == "reconstructed_asan" && reproduceExit != 1 -> reproduceExit to "timeout\n"
                             name == "reconstructed_asan" -> 1 to "ERROR: AddressSanitizer: stack-buffer-overflow WRITE of size 1\n#0 main decompiled.c:4:1\n"
@@ -99,17 +119,27 @@ class MvpPatchCorpusRunSummaryTest {
                             name == "patched_asan" && patchedFinding -> 1 to "ERROR: AddressSanitizer: stack-buffer-overflow WRITE of size 1\n#0 main decompiled.c:4:1\n"
                             else -> 0 to "[03] Alexandria Stone\n"
                         }
-                        BinaryExecutionResult(code, text, "", BinaryIsolation("scripted", true, true))
-                    }, publicationMode = MvpPublicationMode.TEST_ONLY_NON_RELEASE).run(MvpPatchOptions(input, output))
+                    }, publicationMode = MvpPublicationMode.TEST_ONLY_NON_RELEASE)
+                    .run(MvpPatchOptions(input, output, vulnerabilityCase = case))
             }
             val evidence = output.resolve("summary/result.json").readText()
             val classification = run(listOf("python3", "-I", "-c",
-                "import importlib.util,json,sys\ns=importlib.util.spec_from_file_location('r',sys.argv[1]);m=importlib.util.module_from_spec(s);s.loader.exec_module(m);print(json.dumps(m.result_evidence(__import__('pathlib').Path(sys.argv[2]),'01',sys.argv[3],0 if sys.argv[4]=='ok' else 1)))",
-                "scripts/run-c-vul-patch-corpus.py", output.resolve("summary/result.json").toString(), sha(input), if (result.isSuccess) "ok" else "fail"))
+                "import importlib.util,json,sys\ns=importlib.util.spec_from_file_location('r',sys.argv[1]);m=importlib.util.module_from_spec(s);s.loader.exec_module(m);print(json.dumps(m.result_evidence(__import__('pathlib').Path(sys.argv[2]),sys.argv[5],sys.argv[3],0 if sys.argv[4]=='ok' else 1)))",
+                "scripts/run-c-vul-patch-corpus.py", output.resolve("summary/result.json").toString(), sha(input), if (result.isSuccess) "ok" else "fail", case.id))
             val status = Json.parseToJsonElement(classification).jsonObject.getValue("status").jsonPrimitive.content
             return status to Json.parseToJsonElement(evidence).jsonObject
         } finally {
             Files.walk(root).use { it.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists) }
+        }
+    }
+
+    /** Answers for each built program without running it. */
+    private fun scriptedBoundary(answer: (String, List<String>) -> Pair<Int, String>) = object : BinaryExecutionBoundary {
+        override fun execute(executable: Path, workingDirectory: Path, environment: Map<String, String>) =
+            execute(executable, workingDirectory, environment, emptyList())
+        override fun execute(executable: Path, workingDirectory: Path, environment: Map<String, String>, arguments: List<String>): BinaryExecutionResult {
+            val (code, text) = answer(executable.fileName.toString(), arguments)
+            return BinaryExecutionResult(code, text, "", BinaryIsolation("scripted", true, true))
         }
     }
 
@@ -128,6 +158,23 @@ class MvpPatchCorpusRunSummaryTest {
             const char *message = "[03] Alexandria Stone";
             puts(message);
             return message[0] == '\0';
+        }
+    """.trimIndent() + "\n"
+    private val shell = """
+        #include <stdio.h>
+        #include <stdlib.h>
+        int main(int argc, char **argv) {
+            char command[128];
+            if (argc < 2) return 1;
+            snprintf(command, sizeof command, "echo %s", argv[1]);
+            return system(command);
+        }
+    """.trimIndent() + "\n"
+    private val literal = """
+        #include <stdio.h>
+        int main(int argc, char **argv) {
+            const char *text = argc > 1 ? argv[1] : "";
+            return puts(text) < 0;
         }
     """.trimIndent() + "\n"
     private val vulnerable = """

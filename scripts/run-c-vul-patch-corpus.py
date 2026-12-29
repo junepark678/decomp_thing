@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parent.parent
 CASES = dict(zip((f"{i:02}" for i in range(1, 11)),
                  ("CWE-787", "CWE-125", "CWE-416", "CWE-415", "CWE-134", "CWE-190", "CWE-476", "CWE-908", "CWE-401", "CWE-78")))
 PHASES = ("inspect", "reconstruct", "compile", "reproduce", "patch", "verify")
+SETTINGS = ("BASE_URL", "MODEL", "REASONING_EFFORT", "API_USER_LABEL", "BINARY_RUNNER_DIR", "JAVA_OPTS", "LLM_BIN_PATCH_OPTS")
 CHECKS = {"original-behavior", "reconstruction", "reconstructed-sanitizer-build", "case-reproduction",
           "source-patch-approval", "patched-sanitizer-build", "sanitizer-security-validation",
           "hardened-release-build", "binary-hardening-inspection", "behavior-validation"}
@@ -30,6 +31,7 @@ FAILURE_CODES |= {"agent-failure-" + c for c in ("invalid-request", "configurati
 FAILURE_CODES |= {"missing-acp-receipt", "incomplete-acp-receipt", "change-digest-mismatch", "change-size-mismatch",
                   "invalid-change-count", "invalid-change-kind", "response-content-budget", "unauthorized-change",
                   "unchanged-target", "deleted-target", "unexpected-staging-files"}
+USAGE = {"requests", "inputTokens", "outputTokens", "estimatedRequests", "requestsWithUnknownUsage", "unknownCounts"}
 INTERRUPTED = False
 
 
@@ -58,9 +60,7 @@ def atomic_json(path, data):
 
 
 def usage_for(state_home, run_id):
-    counts = {"requests": 0, "inputTokens": 0, "outputTokens": 0, "estimatedRequests": 0,
-              "requestsWithUnknownUsage": 0, "unknownCounts": 0}
-    model = None
+    counts = dict.fromkeys(sorted(USAGE), 0)
     path = state_home / "llm_bin_patch" / "usage.jsonl"
     if path.is_symlink():
         return None
@@ -73,8 +73,6 @@ def usage_for(state_home, run_id):
                     continue
                 if not isinstance(item, dict) or item.get("runId") != run_id or item.get("workflow") != "patch":
                     continue
-                if model is None and isinstance(item.get("model"), str):
-                    model = item["model"]
                 counts["requests"] += 1
                 unknown = False
                 for name, target in (("inputTokens", "inputTokens"), ("outputTokens", "outputTokens")):
@@ -88,161 +86,151 @@ def usage_for(state_home, run_id):
                 counts["requestsWithUnknownUsage"] += unknown
     except OSError:
         return None
-    if model is not None:
-        counts["model"] = model
     return counts if counts["requests"] else None
 
 
 def result_evidence(path, number, input_hash, exit_code):
+    """Classify one finished process. Only complete evidence that agrees with itself and the exit code counts."""
     expected = {"schemaVersion", "kind", "case", "cwe", "inputSha256", "result", "failurePhase", "failureCode",
                 "phases", "checks", "networkIsolated", "credentialsIsolated", "weaknessBefore", "weaknessAfter"}
+    statuses = ("PASS", "FAIL", "RUNNING", "NOT_RUN")
+    required = (CHECKS - {"case-reproduction"}) | {"cwe-787-reproduction"} if number == "01" else CHECKS
     try:
         value = json.loads(path.read_text(encoding="utf-8"))
         if type(value) is not dict or set(value) != expected:
             raise ValueError()
+        phases, before, after, failure = value["phases"], value["weaknessBefore"], value["weaknessAfter"], value["failurePhase"]
         if (type(value["schemaVersion"]) is not int or value["schemaVersion"] != 1 or
                 value["kind"] != "mvp-patch-result-v1" or value["case"] != number or
                 value["cwe"] != CASES[number] or value["inputSha256"] != input_hash or
-                value["result"] not in ("PASS", "NON_RELEASE", "FAIL") or
-                value["failureCode"] not in FAILURE_CODES or
-                (value["failurePhase"] is not None and value["failurePhase"] not in PHASES) or
+                value["result"] not in ("PASS", "NON_RELEASE", "FAIL") or value["failureCode"] not in FAILURE_CODES or
                 type(value["networkIsolated"]) is not bool or type(value["credentialsIsolated"]) is not bool or
-                value["weaknessBefore"] not in ("seen", "not-seen", "undetermined") or
-                value["weaknessAfter"] not in ("seen", "not-seen", "undetermined")):
-            raise ValueError()
-        if type(value["phases"]) is not dict or set(value["phases"]) != set(PHASES) or any(
-                type(s) is not str or s not in ("PASS", "FAIL", "RUNNING", "NOT_RUN") for s in value["phases"].values()):
-            raise ValueError()
-        checks = value["checks"]
-        if type(checks) is not list:
+                before not in ("seen", "not-seen", "undetermined") or after not in ("seen", "not-seen", "undetermined") or
+                type(phases) is not dict or set(phases) != set(PHASES) or any(s not in statuses for s in phases.values()) or
+                type(value["checks"]) is not list):
             raise ValueError()
         found = {}
-        for check in checks:
-            if type(check) is not dict or set(check) != {"id", "status"} or check["id"] not in CHECKS | {"cwe-787-reproduction"} or check["status"] not in ("PASS", "FAIL", "RUNNING", "NOT_RUN") or check["id"] in found:
+        for check in value["checks"]:
+            if (type(check) is not dict or set(check) != {"id", "status"} or check["id"] not in required or
+                    check["status"] not in statuses or check["id"] in found):
                 raise ValueError()
             found[check["id"]] = check["status"]
-        if ((value["result"] in ("PASS", "NON_RELEASE") and (value["failurePhase"] is not None or value["failureCode"] != "none")) or
-                (value["result"] == "FAIL" and (value["failurePhase"] is None or
-                 value["phases"][value["failurePhase"]] != "FAIL" or value["failureCode"] == "none")) or
-                (value["phases"]["reproduce"] == "PASS" and value["weaknessBefore"] != "seen") or
-                (value["weaknessBefore"] == "seen" and value["phases"]["reproduce"] != "PASS") or
-                (value["weaknessAfter"] == "not-seen" and found.get("sanitizer-security-validation") != "PASS") or
-                (value["weaknessAfter"] == "seen" and found.get("sanitizer-security-validation") == "PASS")):
+        passed = value["result"] != "FAIL"
+        if passed != (exit_code == 0) or passed != (failure is None) or passed != (value["failureCode"] == "none"):
             raise ValueError()
-        required = CHECKS - {"case-reproduction"}
-        required.add("cwe-787-reproduction" if number == "01" else "case-reproduction")
-        phases_pass = all(value["phases"][p] == "PASS" for p in PHASES)
-        checks_pass = all(found.get(c) == "PASS" for c in required)
-        contradictory = ((exit_code == 0) != (value["result"] in ("PASS", "NON_RELEASE")) or
-                         (value["result"] in ("PASS", "NON_RELEASE") and
-                          (not phases_pass or not checks_pass or not value["networkIsolated"] or
-                           not value["credentialsIsolated"] or value["weaknessBefore"] != "seen" or
-                           value["weaknessAfter"] != "not-seen")))
-        valid = (not contradictory and exit_code == 0 and value["result"] in ("PASS", "NON_RELEASE") and
-                 phases_pass and checks_pass and value["networkIsolated"] and value["credentialsIsolated"] and
-                 value["weaknessBefore"] == "seen" and value["weaknessAfter"] == "not-seen")
-        refused = value["failureCode"] == "agent-stop-refused" and exit_code != 0
-        return {"status": "validated" if valid else "refused" if refused else "failed",
-                "reason": None if valid or refused else "inconsistent evidence" if contradictory else value["failureCode"], "result": value["result"],
-                "weaknessBefore": value["weaknessBefore"], "weaknessAfter": value["weaknessAfter"],
-                "phases": value["phases"], "checks": found, "networkIsolated": value["networkIsolated"],
-                "credentialsIsolated": value["credentialsIsolated"], "failureCode": value["failureCode"]}
-    except (OSError, UnicodeDecodeError, ValueError, TypeError, KeyError):
+        if passed:
+            if (any(s != "PASS" for s in phases.values()) or set(found) != required or any(s != "PASS" for s in found.values()) or
+                    not value["networkIsolated"] or not value["credentialsIsolated"] or (before, after) != ("seen", "not-seen")):
+                raise ValueError()
+        else:
+            at = PHASES.index(failure)
+            if any(phases[p] != ("PASS" if i < at else "FAIL" if i == at else "NOT_RUN") for i, p in enumerate(PHASES)):
+                raise ValueError()
+        # A definite weakness fact needs the step that observes it.
+        if ((before == "seen") != (phases["reproduce"] == "PASS") or (before == "not-seen" and phases["reproduce"] != "FAIL") or
+                (after != "undetermined" and phases["verify"] == "NOT_RUN") or
+                (after == "not-seen" and found.get("sanitizer-security-validation") != "PASS")):
+            raise ValueError()
+        refused = value["failureCode"] == "agent-stop-refused"
+        return {"status": "validated" if passed else "refused" if refused else "failed",
+                "reason": None if passed or refused else value["failureCode"], "result": value["result"],
+                "weaknessBefore": before, "weaknessAfter": after, "phases": phases, "checks": found,
+                "networkIsolated": value["networkIsolated"], "credentialsIsolated": value["credentialsIsolated"],
+                "failureCode": value["failureCode"]}
+    except (OSError, ValueError, TypeError, KeyError):
         return {"status": "failed", "reason": "inconsistent evidence", "failureCode": "validation-failed"}
 
 
 def config_hash(args, cli, jars, salt):
-    obj = {"harness": args.harness, "baseUrl": os.environ.get("BASE_URL", ""),
-           "model": os.environ.get("MODEL", ""), "reasoningEffort": os.environ.get("REASONING_EFFORT", ""),
-           "apiUserLabel": os.environ.get("API_USER_LABEL", ""), "timeout": args.timeout_seconds,
-           "launcher": sha256(cli), "jars": {p.name: sha256(p) for p in sorted(jars)}, "salt": salt}
+    obj = {"settings": {name: os.environ.get(name) for name in SETTINGS}, "timeout": args.timeout_seconds,
+           "launcher": sha256(cli), "jars": {p.name: sha256(p) for p in jars}, "salt": salt}
     return hashlib.sha256(json.dumps(obj, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-def valid_report(report, repeats, selected, inputs, config):
-    if (type(report) is not dict or not {"schemaVersion", "salt", "configurationSha256", "repeats", "selectedPrograms", "inputs", "results"}.issubset(report) or
-            set(report) - {"schemaVersion", "salt", "configurationSha256", "repeats", "selectedPrograms", "inputs", "results", "totals"} or
-            report.get("schemaVersion") != 1 or report.get("repeats") != repeats or report.get("selectedPrograms") != selected or report.get("inputs") != inputs or report.get("configurationSha256") != config):
+def case_folder(output, number, repeat, attempt):
+    return output / f"case-{number}-repeat-{repeat}-{attempt['runId']}"
+
+
+def build_row(output, number, repeat, attempts, selected, inputs):
+    """The one row that the attempts and their evidence files support."""
+    row = {"program": number, "cwe": CASES[number], "repeat": repeat, "attempts": attempts}
+    if number in inputs:
+        row["inputSha256"] = inputs[number]
+    if not attempts:
+        reason = "not selected" if number not in selected else "input missing" if number not in inputs else "not reached"
+        return {**row, "status": "not run", "reason": reason}
+    last = attempts[-1]
+    if last["status"] in ("running", "interrupted"):
+        return {**row, "status": "interrupted", "reason": None}
+    if type(last["exitCode"]) is not int:
+        return {**row, "status": "failed", "reason": last["exitCode"]}
+    evidence = case_folder(output, number, repeat, last) / "summary/result.json"
+    return {**row, **result_evidence(evidence, number, inputs[number], last["exitCode"])}
+
+
+def valid_attempts(attempts, run_ids):
+    if type(attempts) is not list:
         return False
-    rows = report.get("results")
-    if type(rows) is not list or len(rows) != 10 * repeats:
+    for index, attempt in enumerate(attempts, 1):
+        if (type(attempt) is not dict or
+                set(attempt) != {"runId", "number", "status", "exitCode", "started", "elapsedSeconds", "usage"} or
+                attempt["number"] != index or type(attempt["runId"]) is not str or
+                not re.fullmatch(r"patch-[0-9a-f]{32}", attempt["runId"]) or attempt["runId"] in run_ids):
+            return False
+        run_ids.add(attempt["runId"])
+        code = attempt["exitCode"]
+        # Only an interrupted attempt is followed by another one.
+        if attempt["status"] == "interrupted" or (attempt["status"] == "running" and index == len(attempts)):
+            if code not in (None, "interrupted"):
+                return False
+        elif (index != len(attempts) or attempt["status"] not in ("validated", "failed", "refused") or
+                (type(code) is not int and code not in ("timeout", "launch-failed"))):
+            return False
+        for name in ("started", "elapsedSeconds"):
+            number = attempt[name]
+            if number is None and name == "elapsedSeconds":
+                continue
+            if type(number) not in (int, float) or not math.isfinite(number) or number < 0:
+                return False
+        usage = attempt["usage"]
+        if usage is not None and (type(usage) is not dict or set(usage) != USAGE or
+                                  any(type(v) is not int or v < 0 for v in usage.values())):
+            return False
+    return True
+
+
+def valid_report(report, output, args, inputs, config):
+    """Accept an earlier report only if every row still follows from its attempts and evidence files."""
+    if (set(report) - {"totals"} != {"schemaVersion", "salt", "configurationSha256", "repeats", "selectedPrograms", "inputs", "results"} or
+            report["schemaVersion"] != 1 or report["repeats"] != args.repeats or report["selectedPrograms"] != args.programs or
+            report["inputs"] != inputs or report["configurationSha256"] != config or type(report["results"]) is not list):
         return False
-    keys = set()
+    keys = [(n, r) for n in CASES for r in range(1, args.repeats + 1)]
     run_ids = set()
-    for row in rows:
-        allowed = {"program", "cwe", "repeat", "status", "reason", "attempts", "result", "weaknessBefore", "weaknessAfter", "phases", "checks", "networkIsolated", "credentialsIsolated", "failureCode", "model", "inputSha256"}
-        if (type(row) is not dict or set(row) - allowed or not {"program", "cwe", "repeat", "status", "attempts"}.issubset(row) or
-                row.get("program") not in CASES or row.get("cwe") != CASES[row["program"]] or type(row.get("repeat")) is not int or
-                not 1 <= row["repeat"] <= repeats or (row["program"], row["repeat"]) in keys or
-                row.get("status") not in ("validated", "failed", "refused", "interrupted", "not run") or type(row.get("attempts")) is not list):
+    if len(report["results"]) != len(keys):
+        return False
+    for (number, repeat), row in zip(keys, report["results"]):
+        if type(row) is not dict or not valid_attempts(row.get("attempts"), run_ids):
             return False
-        if "inputSha256" in row and (row["program"] not in inputs or row["inputSha256"] != inputs[row["program"]]):
+        if row["attempts"] and (number not in args.programs or number not in inputs):
             return False
-        if row["status"] == "not run" and row.get("reason") not in ("not selected", "input missing", "not reached"):
+        expected = build_row(output, number, repeat, row["attempts"], args.programs, inputs)
+        if row != expected or (row["attempts"] and row["attempts"][-1]["status"] not in ("running", row["status"])):
             return False
-        if row["status"] == "not run" and row["attempts"]:
-            return False
-        if row["status"] != "not run" and not row["attempts"]:
-            return False
-        if ("result" in row and row["result"] not in ("PASS", "NON_RELEASE", "FAIL")) or (
-                "failureCode" in row and row["failureCode"] not in FAILURE_CODES) or (
-                "weaknessBefore" in row and row["weaknessBefore"] not in ("seen", "not-seen", "undetermined")) or (
-                "weaknessAfter" in row and row["weaknessAfter"] not in ("seen", "not-seen", "undetermined")):
-            return False
-        if "phases" in row and (type(row["phases"]) is not dict or set(row["phases"]) != set(PHASES) or
-                any(s not in ("PASS", "FAIL", "RUNNING", "NOT_RUN") for s in row["phases"].values())):
-            return False
-        if "checks" in row and (type(row["checks"]) is not dict or
-                any(k not in CHECKS | {"cwe-787-reproduction"} or v not in ("PASS", "FAIL", "RUNNING", "NOT_RUN") for k, v in row["checks"].items())):
-            return False
-        if any(k in row and type(row[k]) is not bool for k in ("networkIsolated", "credentialsIsolated")):
-            return False
-        if "model" in row and type(row["model"]) is not str:
-            return False
-        for index, attempt in enumerate(row["attempts"], 1):
-            if (type(attempt) is not dict or set(attempt) != {"runId", "number", "status", "exitCode", "started", "elapsedSeconds", "usage"} or
-                    type(attempt["runId"]) is not str or not re.fullmatch(r"patch-[0-9a-f]{32}", attempt["runId"]) or
-                    attempt["runId"] in run_ids or type(attempt["number"]) is not int or attempt["number"] != index or
-                    attempt["status"] not in ("running", "validated", "failed", "refused", "interrupted") or
-                    (attempt["exitCode"] is not None and (type(attempt["exitCode"]) is not int and attempt["exitCode"] not in ("timeout", "interrupted", "launch-failed"))) or
-                    type(attempt["started"]) not in (int, float) or type(attempt["started"]) is bool or not math.isfinite(attempt["started"]) or
-                    (attempt["elapsedSeconds"] is not None and (type(attempt["elapsedSeconds"]) not in (int, float) or attempt["elapsedSeconds"] < 0))):
-                return False
-            run_ids.add(attempt["runId"])
-            usage = attempt["usage"]
-            if usage is not None and (type(usage) is not dict or
-                    set(usage) - {"requests", "inputTokens", "outputTokens", "estimatedRequests", "requestsWithUnknownUsage", "unknownCounts"} or
-                    any(type(v) is not int or v < 0 for v in usage.values())):
-                return False
-        keys.add((row["program"], row["repeat"]))
-        if row["status"] in ("validated", "failed", "refused") and row["attempts"][-1]["status"] != row["status"]:
-            return False
-        if row["status"] == "interrupted" and row["attempts"][-1]["status"] not in ("interrupted", "running"):
-            return False
-        if row["status"] == "validated" and row.get("result") not in ("PASS", "NON_RELEASE"):
-            return False
-        if row["status"] == "refused" and row.get("failureCode") != "agent-stop-refused":
-            return False
-    if "totals" in report:
-        totals = report["totals"]
-        expected_totals = {"denominatorRuns", "validatedRuns", "failedRuns", "refusedRuns", "interruptedRuns", "notRunRuns",
-                           "inputTokens", "outputTokens", "unknownCounts", "interruptedInputTokens", "interruptedOutputTokens"}
-        if type(totals) is not dict or set(totals) != expected_totals or any(type(v) is not int or v < 0 for v in totals.values()):
-            return False
-        expected = {"denominatorRuns": 10 * repeats,
-                    "validatedRuns": sum(r["status"] == "validated" for r in rows),
-                    "failedRuns": sum(r["status"] == "failed" for r in rows),
-                    "refusedRuns": sum(r["status"] == "refused" for r in rows),
-                    "interruptedRuns": sum(r["status"] == "interrupted" for r in rows),
-                    "notRunRuns": sum(r["status"] == "not run" for r in rows),
-                    "inputTokens": sum(a["usage"]["inputTokens"] for r in rows for a in r["attempts"] if a["usage"]),
-                    "outputTokens": sum(a["usage"]["outputTokens"] for r in rows for a in r["attempts"] if a["usage"]),
-                    "unknownCounts": sum(a["usage"]["unknownCounts"] for r in rows for a in r["attempts"] if a["usage"]),
-                    "interruptedInputTokens": sum(a["usage"]["inputTokens"] for r in rows for a in r["attempts"] if a["usage"] and a["status"] == "interrupted"),
-                    "interruptedOutputTokens": sum(a["usage"]["outputTokens"] for r in rows for a in r["attempts"] if a["usage"] and a["status"] == "interrupted")}
-        if totals != expected:
-            return False
-    return keys == {(n, r) for n in CASES for r in range(1, repeats + 1)}
+    return True
+
+
+def totals_for(rows):
+    def tokens(name, interrupted=False):
+        return sum(a["usage"][name] for r in rows for a in r["attempts"]
+                   if a["usage"] and (not interrupted or a["status"] == "interrupted"))
+    counts = {key: sum(r["status"] == status for r in rows) for key, status in (
+        ("validatedRuns", "validated"), ("failedRuns", "failed"), ("refusedRuns", "refused"),
+        ("interruptedRuns", "interrupted"), ("notRunRuns", "not run"))}
+    return {"denominatorRuns": len(rows), **counts,
+            "inputTokens": tokens("inputTokens"), "outputTokens": tokens("outputTokens"),
+            "unknownCounts": tokens("unknownCounts"), "interruptedInputTokens": tokens("inputTokens", True),
+            "interruptedOutputTokens": tokens("outputTokens", True)}
 
 
 def signal_group(pgid, sig):
@@ -278,13 +266,12 @@ def main(argv=None):
     parser.add_argument("--output-dir", type=Path, default=Path("build/c-vul-patch-corpus"))
     parser.add_argument("--programs", nargs="+", choices=tuple(CASES), default=list(CASES))
     parser.add_argument("--repeats", type=int, default=1)
-    parser.add_argument("--harness", choices=("builtin", "legacy-openai", "acp"), default="builtin")
     parser.add_argument("--timeout-seconds", type=int, default=1800)
     args = parser.parse_args(argv)
     if len(set(args.programs)) != len(args.programs): parser.error("duplicate programs are not allowed")
     if not 1 <= args.repeats <= 20 or args.timeout_seconds < 1: parser.error("invalid repeat or timeout")
-    if args.harness == "builtin" and any(not os.environ.get(k) for k in ("BASE_URL", "API_KEY_FILE", "MODEL", "API_USER_LABEL")):
-        parser.error("builtin harness requires BASE_URL, API_KEY_FILE, MODEL, and API_USER_LABEL")
+    if any(not os.environ.get(k) for k in ("BASE_URL", "API_KEY_FILE", "MODEL", "API_USER_LABEL")):
+        parser.error("the built-in route requires BASE_URL, API_KEY_FILE, MODEL, and API_USER_LABEL")
     signal.signal(signal.SIGINT, on_signal); signal.signal(signal.SIGTERM, on_signal)
     output = (ROOT / args.output_dir).resolve() if not args.output_dir.is_absolute() else args.output_dir.resolve()
     if not output.is_relative_to(ROOT) or output == ROOT: parser.error("output-dir must be inside the repository")
@@ -325,86 +312,57 @@ def main(argv=None):
         try: report = json.loads(report_path.read_text(encoding="utf-8"))
         except (OSError, ValueError): parser.error("existing report is damaged")
         salt = report.get("salt") if type(report) is dict else None
-        if type(salt) is not str or not valid_report(report, args.repeats, args.programs, inputs, config_hash(args, cli, jars, salt)):
+        if type(salt) is not str or not valid_report(report, output, args, inputs, config_hash(args, cli, jars, salt)):
             parser.error("existing report is damaged or settings, inputs, and rows differ")
         for row in report["results"]:
             for attempt in row["attempts"]:
                 if attempt["status"] == "running":
-                    attempt["status"] = "interrupted"
-                    attempt["usage"] = usage_for(state_home, attempt["runId"])
-                    if attempt["usage"] and isinstance(attempt["usage"].get("model"), str):
-                        row["model"] = attempt["usage"].pop("model")
-                    attempt["elapsedSeconds"] = max(0, round(time.time() - attempt["started"], 3))
+                    # The lock is free, so the application of that attempt has ended and its usage is final.
+                    # Nobody saw when it ended, so its elapsed time stays unknown.
+                    attempt.update(status="interrupted", usage=usage_for(state_home, attempt["runId"]))
         # Totals describe a finished pass; attempts saved from here on would contradict them.
         report.pop("totals", None)
-        atomic_json(report_path, report)
     else:
         salt = uuid.uuid4().hex
         report = {"schemaVersion": 1, "salt": salt, "configurationSha256": config_hash(args, cli, jars, salt),
-                  "repeats": args.repeats, "selectedPrograms": args.programs, "inputs": inputs, "results": []}
-        for number, cwe in CASES.items():
-            for repeat in range(1, args.repeats + 1):
-                reason = "not selected" if number not in args.programs else "input missing" if number not in inputs else "not reached"
-                report["results"].append({"program": number, "cwe": cwe, "repeat": repeat,
-                    "status": "not run", "reason": reason, "attempts": [],
-                    **({"inputSha256": inputs[number]} if number in inputs else {})})
+                  "repeats": args.repeats, "selectedPrograms": args.programs, "inputs": inputs,
+                  "results": [build_row(output, number, repeat, [], args.programs, inputs)
+                              for number in CASES for repeat in range(1, args.repeats + 1)]}
+    atomic_json(report_path, report)
+    rows = report["results"]
+    for position, row in enumerate(rows):
+        number, repeat, attempts = row["program"], row["repeat"], row["attempts"]
+        if INTERRUPTED: break
+        if number not in args.programs or number not in inputs or row["status"] in ("validated", "failed", "refused"): continue
+        copy = copied_dir / f"binary_{number}"
+        if sha256(copy) != inputs[number]: raise SystemExit("copied input changed; refusing launch")
+        attempt = {"runId": f"patch-{uuid.uuid4().hex}", "number": len(attempts) + 1, "status": "running", "exitCode": None,
+                   "started": time.time(), "elapsedSeconds": None, "usage": None}
+        attempts.append(attempt)
+        rows[position] = build_row(output, number, repeat, attempts, args.programs, inputs)
         atomic_json(report_path, report)
-    rows = {(r["program"], r["repeat"]): r for r in report["results"]}
-    for number in args.programs:
-        if number not in inputs: continue
-        for repeat in range(1, args.repeats + 1):
-            row = rows[(number, repeat)]
-            if row["status"] in ("validated", "failed", "refused"): continue
-            if INTERRUPTED: break
-            copy = copied_dir / f"binary_{number}"
-            if sha256(copy) != inputs[number]: raise SystemExit("copied input changed; refusing launch")
-            attempt_no = len(row["attempts"]) + 1; run_id = f"patch-{uuid.uuid4().hex}"
-            row["inputSha256"] = inputs[number]
-            attempt = {"runId": run_id, "number": attempt_no, "status": "running", "exitCode": None,
-                       "started": time.time(), "elapsedSeconds": None, "usage": None}
-            row["attempts"].append(attempt); row.update(status="interrupted", reason=None)
-            atomic_json(report_path, report)
-            case_output = output / f"case-{number}-repeat-{repeat}-attempt-{attempt_no}"
-            child_env = dict(os.environ); child_env["API_RUN_ID"] = run_id; child_env["XDG_STATE_HOME"] = str(state_home)
-            cmd = [str(cli), "patch", str(copy), "--output", str(case_output), "--yes", "--case", number, "--harness", args.harness]
-            started = time.monotonic(); process = None; code = None
-            try:
-                process = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL, start_new_session=True, env=child_env)
-                deadline = started + args.timeout_seconds
-                while process.poll() is None and not INTERRUPTED and time.monotonic() < deadline:
-                    time.sleep(0.05)
-                if INTERRUPTED:
-                    clean_group(process.pid); process.wait(); attempt.update(status="interrupted", exitCode="interrupted")
-                elif process.poll() is None:
-                    clean_group(process.pid); process.wait(); attempt.update(status="failed", exitCode="timeout")
-                    row.update(status="failed", reason="timeout")
-                else:
-                    code = process.returncode; clean_group(process.pid)
-                    evidence = result_evidence(case_output / "summary/result.json", number, inputs[number], code)
-                    attempt.update(status=evidence["status"], exitCode=code)
-                    row.update(evidence); row["status"] = evidence["status"]
-            except OSError:
-                attempt.update(status="failed", exitCode="launch-failed"); row.update(status="failed", reason="launch failed")
-            finally:
-                if process is not None: clean_group(process.pid)
-                attempt["elapsedSeconds"] = round(time.monotonic() - started, 3)
-                attempt["usage"] = usage_for(state_home, run_id)
-                if attempt["usage"] and type(attempt["usage"].get("model")) is str:
-                    row["model"] = attempt["usage"].pop("model")
-                atomic_json(report_path, report)
-            if INTERRUPTED: break
-    totals = {"denominatorRuns": 10 * args.repeats,
-              "validatedRuns": sum(r["status"] == "validated" for r in report["results"]),
-              "failedRuns": sum(r["status"] == "failed" for r in report["results"]),
-              "refusedRuns": sum(r["status"] == "refused" for r in report["results"]),
-              "interruptedRuns": sum(r["status"] == "interrupted" for r in report["results"]),
-              "notRunRuns": sum(r["status"] == "not run" for r in report["results"]),
-              "inputTokens": sum(a["usage"]["inputTokens"] for r in report["results"] for a in r["attempts"] if a["usage"]),
-              "outputTokens": sum(a["usage"]["outputTokens"] for r in report["results"] for a in r["attempts"] if a["usage"]),
-              "unknownCounts": sum(a["usage"]["unknownCounts"] for r in report["results"] for a in r["attempts"] if a["usage"]),
-              "interruptedInputTokens": sum(a["usage"]["inputTokens"] for r in report["results"] for a in r["attempts"] if a["usage"] and a["status"] == "interrupted"),
-              "interruptedOutputTokens": sum(a["usage"]["outputTokens"] for r in report["results"] for a in r["attempts"] if a["usage"] and a["status"] == "interrupted")}
+        child_env = dict(os.environ, API_RUN_ID=attempt["runId"], XDG_STATE_HOME=str(state_home))
+        cmd = [str(cli), "patch", str(copy), "--output", str(case_folder(output, number, repeat, attempt)), "--yes",
+               "--case", number, "--harness", "builtin"]
+        started = time.monotonic(); process = None
+        try:
+            # The application inherits the lock. If this runner is killed, no other one can start until the application ends.
+            process = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                       start_new_session=True, env=child_env, pass_fds=(lock_fd,))
+            deadline = started + args.timeout_seconds
+            while process.poll() is None and not INTERRUPTED and time.monotonic() < deadline:
+                time.sleep(0.05)
+            code = "interrupted" if INTERRUPTED else "timeout" if process.poll() is None else process.returncode
+        except OSError:
+            code = "launch-failed"
+        finally:
+            if process is not None: clean_group(process.pid); process.wait()
+        attempt.update(status="interrupted" if code == "interrupted" else "failed", exitCode=code,
+                       elapsedSeconds=round(time.monotonic() - started, 3), usage=usage_for(state_home, attempt["runId"]))
+        rows[position] = build_row(output, number, repeat, attempts, args.programs, inputs)
+        attempt["status"] = rows[position]["status"]
+        atomic_json(report_path, report)
+    totals = totals_for(rows)
     report["totals"] = totals; atomic_json(report_path, report)
     return 130 if INTERRUPTED else 0 if totals["validatedRuns"] == len(args.programs) * args.repeats else 1
 
