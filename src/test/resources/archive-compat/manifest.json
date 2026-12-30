@@ -15,6 +15,13 @@
       "madeBy": "ArchivalPackager.create after ModuleRevisionGraphTest.releaseRepairFixture completed one accepted ACP repair using its scripted receipt producer."
     },
     {
+      "path": "acp-permission-audit-receipt.json",
+      "sha256": "26e9dc142820a3259af90ba24f80aa8ca30344fa64cbdb956733bfb47de321de",
+      "sizeBytes": 9361,
+      "generatedAtCommit": "3b08a663d84908e0945625414b78ab2bc7344b30",
+      "madeBy": "AcpExecutionReceiptDocument.captureOrNull, the production ACP receipt writer of that commit, on the fixed inputs of AcpPermissionAuditReceiptFixture: one release-complete receipt with a permission audit record for every PermissionOptionKind of ACP SDK 0.30.1 and one record without a selection."
+    },
+    {
       "path": "legacy-mvp/summary/SUMMARY.md",
       "sha256": "d002baa24c561e1b17e57412d2d1ed85b65f921d4b839ed5cb8344e8f3234a9f",
       "sizeBytes": 5300,

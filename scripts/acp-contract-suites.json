@@ -1,6 +1,12 @@
 {
   "schemaVersion": 2,
   "suites": {
+    "decompengine.acp.AcpBrokerCarrierTypesTest": [
+      "captured filesystem session returns those values with the broker's content and capability()",
+      "filesystem capability and responses carry exactly the fields the tools read()",
+      "terminal request and response values carry exactly the fields the tools read()",
+      "tool-call binding values carry the tool-call id and terminal ids the terminal broker reads()"
+    ],
     "decompengine.acp.AcpCapturedRepairFilesystemTest": [
       "a refused oversized write leaves the session usable for a smaller write()",
       "captured callbacks read current bytes and publish only the final bounded replacement()",
@@ -48,6 +54,15 @@
       "spare capacity is reserved before the first observer can block()",
       "unverified cleanup reserves its slot and prevents reuse of its workspace()",
       "workspace and global queues reject overload without growing()"
+    ],
+    "decompengine.acp.AcpExpectedErrorContractTest": [
+      "broker refusal reaches blocking and dispatched callers with its safe message and an audit record()",
+      "coroutine cancellation stays a CancellationException and is never reported as a refusal()",
+      "expected refusal is a checked exception with its message and no cause()",
+      "refusal crossing a dispatcher boundary arrives as its recovery copy when assertions are on()",
+      "refusal leaves a blocking coroutine as the thrown instance()",
+      "requested agent cancellation is an audited refusal and not a coroutine cancellation()",
+      "stack-trace recovery copy keeps type and message and holds the original as suppressed()"
     ],
     "decompengine.acp.AcpFilesystemBrokerTest": [
       "a fifo substituted at final read open is rejected without opening the fifo()",
@@ -137,6 +152,7 @@
     ],
     "decompengine.acp.AcpTerminalBrokerTest": [
       "capability is the immutable intersection of workflow policy and verified boundary()",
+      "coroutine cancellation of a wait is a cancellation and not a refusal and leaves the terminal releasable()",
       "exact argv cwd and environment mismatches fail before launch without secret disclosure()",
       "invocation deadline that expires after creation ends a terminal long before its own time limit()",
       "kill is idempotent while release and cross-session ids are strict()",

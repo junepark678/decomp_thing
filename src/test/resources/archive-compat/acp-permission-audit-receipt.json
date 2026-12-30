@@ -1,0 +1,112 @@
+{
+  "schemaVersion": 2,
+  "kind": "decomp-engine.trace-repair-acp-execution-receipt",
+  "attemptId": "attempt-permission-options",
+  "request": {
+    "contractVersion": 1,
+    "requestSha256": "30743d5557de5864912b13a889544e648e57e13b52fb041e333d1afcf9f7a696",
+    "accessPolicySha256": "50534bc49d7256718258bf3aa9acf4333a40cff8fa176ef5f519bfe04b52e2b3",
+    "objective": {"sha256":"e8d37f459054f7a090ed330a6cd8920bd617dd02a0695ec153347f4ec1126463","encodedBytes":35,"encoding":"utf-8"},
+    "promptSha256": "544565e0f7e7c66adf5f70bb1f81ae9ec5eff8aff1591e67e0ad45386a6987ff",
+    "wirePromptSha256": "2222222222222222222222222222222222222222222222222222222222222222",
+    "workspaceRootIds": {"observedCount":1,"retainedCount":1,"complete":true,"aggregateSha256":"cb1ff9054ba88e2d245bde09eab2f21bb2a1bb04d51d6df94be83a1f3292ccee","records":[{"sha256":"244210e48437b6556980a70249a99369934a352429034cef9d7bd253b3bf2c01","encodedBytes":7,"encoding":"utf-8"}]},
+    "contextInputIds": {"observedCount":0,"retainedCount":0,"complete":true,"aggregateSha256":"f052d58065937e8a5fe2ca75bd8e1d08bd4e924b750b48e6d7404bf7bd115e00","records":[]},
+    "filesystemCapabilityEnabled": false,
+    "terminalCapabilityEnabled": false,
+    "maximumTurns": 64,
+    "maximumToolCalls": 256,
+    "maximumOutputBytes": 8388608,
+    "wallClockTimeoutNanos": "1200000000000",
+    "idleTimeoutNanos": "120000000000",
+    "maximumInputTokens": null,
+    "maximumOutputTokens": null
+  },
+  "provider": {
+    "id": "acp",
+    "evidenceSchemaVersion": 2
+  },
+  "lifecycle": {
+    "phaseReached": "final-workspace-snapshot",
+    "cleanupDisposition": "verified",
+    "filesystemAuditComplete": true,
+    "terminalAuditComplete": true,
+    "permissionAuditComplete": true,
+    "releaseComplete": true
+  },
+  "factoryProvenance": {
+    "descriptor": "agent-harness-v1:acp:contract-1:acp-1:sdk-0.30.1:implementation-permission-fixture-acp:configuration-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:supported",
+    "harness": "acp",
+    "implementationId": "permission-fixture-acp",
+    "agentExecutionContractVersion": 1,
+    "configurationSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "deprecated": false
+  },
+  "protocol": {
+    "name": "acp",
+    "version": 1,
+    "sdkVersion": "0.30.1",
+    "clientImplementation": {"name":"decomp_engine","version":"0.1.0"}
+  },
+  "agent": {
+    "configuredImplementationId": "permission-fixture-acp",
+    "negotiatedImplementation": {"name":{"sha256":"8d89aa2ced9a135e6aebbe7b3baa7c22ebf43fe47f7e3ee4e45965f4c8502ee8","encodedBytes":24,"encoding":"utf-8"},"version":{"sha256":"6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b","encodedBytes":1,"encoding":"utf-8"},"title":null},
+    "negotiatedCapabilities": {"loadSession":false,"promptImage":false,"promptAudio":false,"promptEmbeddedContext":false,"mcpHttp":false,"mcpSse":false,"sessionAdditionalDirectories":false}
+  },
+  "session": {
+    "harnessId": {"sha256":"efd85cffe044f8b375ae7b904e55998796119f31f55a5eff980b5f472d0c4fdc","encodedBytes":22,"encoding":"utf-8"},
+    "sessionId": {"sha256":"4dcd0d6e816963f1c5cc86ce210c4c1bba151f26f917671867a71756751c9351","encodedBytes":26,"encoding":"utf-8"},
+    "resumeReference": null
+  },
+  "events": {
+    "maximumRetainedEvents": 8192,
+    "observedEventCount": 0,
+    "retainedEventCount": 0,
+    "complete": true,
+    "truncationReason": null,
+    "records": [
+    ]
+  },
+  "outcome": {
+    "type": "returned",
+    "result": {"stopReason":"completed","summary":{"sha256":"e2e6c562733c5ab2cad9948adf8a13ad3de89f83daed40adfdf808a05ef055c7","encodedBytes":27,"encoding":"utf-8"},"changes":{"observedCount":0,"retainedCount":0,"complete":true,"aggregateSha256":"f052d58065937e8a5fe2ca75bd8e1d08bd4e924b750b48e6d7404bf7bd115e00","records":[]},"usage":null},
+    "failure": null
+  },
+  "policyAudits": {
+    "filesystem": {"maximumRetainedRecords":4096,"recordCount":0,"aggregateSha256":"f052d58065937e8a5fe2ca75bd8e1d08bd4e924b750b48e6d7404bf7bd115e00","records":[]},
+    "terminal": {"maximumRetainedRecords":4096,"recordCount":0,"aggregateSha256":"f052d58065937e8a5fe2ca75bd8e1d08bd4e924b750b48e6d7404bf7bd115e00","records":[]},
+    "permission": {"maximumRetainedRecords":4096,"recordCount":5,"aggregateSha256":"ec80a9f35cf9bcd27b48e28be3fb6958a546dc2359819275970d105261a39b25","records":[{"sequence":0,"sessionId":{"sha256":"4dcd0d6e816963f1c5cc86ce210c4c1bba151f26f917671867a71756751c9351","encodedBytes":26,"encoding":"utf-8"},"toolCallIdSha256":{"sha256":"f88d86934451026ab4d5a785a1de5b95f635082c03d1d0488f4d0e1a23ad508d","encodedBytes":64,"encoding":"utf-8"},"offeredOptionCount":4,"selectedOptionIdSha256":{"sha256":"25951e3a1b962ba8531c73631066b691c4d2541d76aebdab60d8d70f4f765ecb","encodedBytes":64,"encoding":"utf-8"},"selectedKind":"allow-once","outcome":"allowed","reason":"selected","authorityExpanded":false},{"sequence":1,"sessionId":{"sha256":"4dcd0d6e816963f1c5cc86ce210c4c1bba151f26f917671867a71756751c9351","encodedBytes":26,"encoding":"utf-8"},"toolCallIdSha256":{"sha256":"570c903f480e26811f70041fa1c894938ae8eb77d3c97aa3304b3bdf802f4a2f","encodedBytes":64,"encoding":"utf-8"},"offeredOptionCount":4,"selectedOptionIdSha256":{"sha256":"5dada39915da2a9f67d94e3652eed05dfad2d8897ca68297a0faf879039824b6","encodedBytes":64,"encoding":"utf-8"},"selectedKind":"allow-always","outcome":"allowed","reason":"selected","authorityExpanded":false},{"sequence":2,"sessionId":{"sha256":"4dcd0d6e816963f1c5cc86ce210c4c1bba151f26f917671867a71756751c9351","encodedBytes":26,"encoding":"utf-8"},"toolCallIdSha256":{"sha256":"64376e3ba72bf56e8a39926cf4eadb9f50bc56ea0652cd01c2dc27f5fdc1e876","encodedBytes":64,"encoding":"utf-8"},"offeredOptionCount":4,"selectedOptionIdSha256":{"sha256":"b8deacf01fc5253c2db59e4ac52e8ac443e26a6aba31de726534eac16399c201","encodedBytes":64,"encoding":"utf-8"},"selectedKind":"reject-once","outcome":"denied","reason":"selected","authorityExpanded":false},{"sequence":3,"sessionId":{"sha256":"4dcd0d6e816963f1c5cc86ce210c4c1bba151f26f917671867a71756751c9351","encodedBytes":26,"encoding":"utf-8"},"toolCallIdSha256":{"sha256":"31908372ff3dc806ed9e24eb6a183facd48c77d998638dee8dab36694837a18a","encodedBytes":64,"encoding":"utf-8"},"offeredOptionCount":4,"selectedOptionIdSha256":{"sha256":"bd11dd80ba352705a439f35204433f0fc45ff6752a22c09a51f8303db7da74f5","encodedBytes":64,"encoding":"utf-8"},"selectedKind":"reject-always","outcome":"denied","reason":"selected","authorityExpanded":false},{"sequence":4,"sessionId":{"sha256":"4dcd0d6e816963f1c5cc86ce210c4c1bba151f26f917671867a71756751c9351","encodedBytes":26,"encoding":"utf-8"},"toolCallIdSha256":{"sha256":"fbc7a201eecea39389a5092c3f659da51de98bf0a445c3ce1ce2b1ed90882569","encodedBytes":64,"encoding":"utf-8"},"offeredOptionCount":0,"selectedOptionIdSha256":null,"selectedKind":null,"outcome":"denied","reason":"default-deny","authorityExpanded":false}]}
+  },
+  "process": {"exitCode":0,"stderr":{"sha256":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","encodedBytes":0,"encoding":"utf-8"},"stderrTruncated":false,"producedOutputBytes":0,"producedOutputLimitBytes":1024,"outputLimitExceeded":false,"forcedTermination":false,"rootTerminationRequested":false,"remainingProcessCount":0,"containment":{"sha256":"be5bb03bf08f6ee5e9a3df9c68b34b250b710470c3a9f64155750a61245f240d","encodedBytes":16,"encoding":"utf-8"},"networkIsolated":true,"sandboxCleanupVerified":true},
+  "sandbox": {
+    "evidenceSha256": "4d22e9f2350732f9a1d6ef1dcdcf2a89e09508b1c7c17d907e19a755ea222759",
+    "detailsRetained": false,
+    "provider": {"sha256":"bd80ce656de696309d81d65bbfd64722c1fd07f58f4b2f89254db5de55d9f98e","encodedBytes":19,"encoding":"utf-8"},
+    "providerVersion": {"sha256":"6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b","encodedBytes":1,"encoding":"utf-8"},
+    "providerExecutableSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "providerExecutableMode": 365,
+    "resourceLimiterSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "scopeSupervisorSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "scopeInspectorSha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+    "environmentFdOpenerSha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+    "policySha256": "1111111111111111111111111111111111111111111111111111111111111111",
+    "networkIsolated": true,
+    "outerAgentContained": true,
+    "nestedUserNamespacesDisabled": true,
+    "newSession": true,
+    "dieWithParent": true,
+    "cgroupV2PidsLimited": true,
+    "cgroupV2MemoryLimited": true,
+    "cgroupV2CpuLimited": true,
+    "outerAgentLimits": {"maximumProcesses":32,"maximumOpenFiles":256,"maximumFileBytes":67108864,"maximumAddressSpaceBytes":2147483648,"maximumCpuSeconds":120},
+    "runtimeClosureLimits": {"maximumEntries":100000,"maximumUserOwnedFileBytes":2147483648,"maximumDepth":64},
+    "securityExecutableCount": 0,
+    "authorityCount": 0,
+    "launchCount": 0,
+    "runtimeMountCount": 0,
+    "terminalAuditCount": 0,
+    "maximumRecordedLaunches": 1024,
+    "maximumRecordedRuntimeMounts": 16384,
+    "maximumCanonicalMetadataBytes": 67108864,
+    "outerProcessOutput": {"maximumBytes":1024,"observedBytes":0,"limitExceeded":false}
+  }
+}

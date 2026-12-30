@@ -20,6 +20,7 @@ import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import java.security.MessageDigest
 import java.time.Duration
+import java.util.concurrent.CancellationException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -34,6 +35,8 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 
 @ExtendWith(AcpHostMountChurnRestartReport::class)
@@ -242,6 +245,50 @@ class AcpTerminalBrokerTest {
             assertEquals(records.single { it.reason == AcpTerminalAuditReason.CREATED }.terminalIdSha256, observed.terminalIdSha256)
         }
         assertEquals(AcpTerminalAuditOutcome.DENIED, records.last().outcome)
+        }
+    }
+
+    @Test
+    fun `coroutine cancellation of a wait is a cancellation and not a refusal and leaves the terminal releasable`() {
+        runBlocking {
+        // Long enough that only the kill below can end the fixture process.
+        val fixture = terminalFixture(mode = "escape", durationMillis = 20_000)
+        val audit = AcpTerminalAuditRecorder()
+        try {
+            broker(fixture, audit).use { broker ->
+                broker.bindSession(SESSION)
+                val terminalId = broker.create(
+                    SESSION,
+                    fixture.command,
+                    fixture.args,
+                    fixture.root.path.toString(),
+                    emptyList(),
+                    null,
+                ).terminalId
+                broker.observeToolCall(SESSION, terminalUpdate("tool-1", terminalId))
+
+                // Undispatched: the wait runs on this thread up to its one suspension point, so it is
+                // already polling the terminal when the caller cancels it.
+                val waiting = async(start = CoroutineStart.UNDISPATCHED) { broker.waitForExit(SESSION, terminalId) }
+                waiting.cancel(CancellationException("caller stopped"))
+                // Cancelling the caller does not stop the terminal: the wait ends when the terminal does.
+                broker.kill(SESSION, terminalId)
+                val failure = assertFailsWith<Throwable> { waiting.await() }
+
+                assertTrue(failure is CancellationException, failure.toString())
+                assertFalse(failure is AcpExpectedError)
+                assertEquals("caller stopped", failure.message)
+                // The cancelled wait refused nothing: the same session still owns and can release the terminal.
+                broker.release(SESSION, terminalId)
+                assertFailsWith<AcpExpectedError> { broker.output(SESSION, terminalId) }
+            }
+        } finally {
+            fixture.boundary.close()
+        }
+        val reasons = audit.snapshot().map { it.reason }
+        assertTrue(AcpTerminalAuditReason.RELEASED in reasons, reasons.toString())
+        // The wait never returned an exit to its cancelled caller, so it recorded no observation.
+        assertFalse(AcpTerminalAuditReason.EXIT_OBSERVED in reasons, reasons.toString())
         }
     }
 
