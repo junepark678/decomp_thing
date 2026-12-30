@@ -1,6 +1,5 @@
 package decompengine.acp
 
-import com.agentclientprotocol.protocol.AcpExpectedError
 import decompengine.agent.AgentAccessPolicy
 import decompengine.agent.AgentExecutionRequest
 import decompengine.agent.AgentOperation

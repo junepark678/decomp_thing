@@ -1,10 +1,10 @@
 package decompengine.builtin
 
-import com.agentclientprotocol.model.FileSystemCapability
-import com.agentclientprotocol.model.ReadTextFileResponse
-import com.agentclientprotocol.model.WriteTextFileResponse
-import com.agentclientprotocol.protocol.AcpExpectedError
+import decompengine.acp.AcpExpectedError
 import decompengine.acp.AcpFilesystemSession
+import decompengine.acp.FileSystemCapability
+import decompengine.acp.ReadTextFileResponse
+import decompengine.acp.WriteTextFileResponse
 import decompengine.agent.AgentAccessPolicy
 import decompengine.agent.AgentExecutionRequest
 import decompengine.agent.AgentOperation
@@ -25,8 +25,8 @@ import kotlin.test.assertTrue
 
 /**
  * Pins which broker outcomes the built-in file tools turn into a failed tool result. Written
- * against the ACP SDK's types before that dependency was removed (#2189); only the imports above
- * name where the types live.
+ * against the ACP SDK's types before that dependency was removed (#2189); only the imports named
+ * where the types lived, so the same assertions now hold for the local types.
  */
 class BuiltinToolRefusalMappingTest {
     private val root = AgentWorkspaceRoot("project", Path.of("/workspace/project"))

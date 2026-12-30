@@ -1,6 +1,5 @@
 package decompengine.builtin
 
-import com.agentclientprotocol.protocol.AcpExpectedError
 import decompengine.acp.*
 import decompengine.acp.AcpHarnessProvenance
 import decompengine.agent.*

@@ -1,13 +1,6 @@
 package decompengine.acp
 
 import org.junit.jupiter.api.extension.ExtendWith
-import com.agentclientprotocol.model.EnvVariable
-import com.agentclientprotocol.model.SessionUpdate
-import com.agentclientprotocol.model.ToolCallContent
-import com.agentclientprotocol.model.ToolCallId
-import com.agentclientprotocol.model.ToolCallStatus
-import com.agentclientprotocol.model.ToolKind
-import com.agentclientprotocol.protocol.AcpExpectedError
 import decompengine.agent.AgentAccessPolicy
 import decompengine.agent.AgentCancellation
 import decompengine.agent.AgentCancellationSource
@@ -275,8 +268,8 @@ class AcpTerminalBrokerTest {
                 broker.kill(SESSION, terminalId)
                 val failure = assertFailsWith<Throwable> { waiting.await() }
 
-                assertTrue(failure is CancellationException, failure.toString())
                 assertFalse(failure is AcpExpectedError)
+                assertTrue(failure is CancellationException, failure.toString())
                 assertEquals("caller stopped", failure.message)
                 // The cancelled wait refused nothing: the same session still owns and can release the terminal.
                 broker.release(SESSION, terminalId)

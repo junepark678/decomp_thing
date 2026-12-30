@@ -33,7 +33,6 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlin.io.path.createTempDirectory
 import kotlin.io.path.writeText
 import kotlinx.coroutines.runBlocking
-import com.agentclientprotocol.protocol.AcpExpectedError
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith

@@ -1,6 +1,5 @@
 package decompengine.acp
 
-import com.agentclientprotocol.protocol.AcpExpectedError
 import decompengine.agent.AgentAccessPolicy
 import decompengine.agent.AgentCancellation
 import decompengine.agent.AgentExecutionRequest
@@ -28,8 +27,8 @@ import kotlin.test.assertTrue
 
 /**
  * Pins how the brokers' expected refusal travels to a caller. Written against the ACP SDK's own
- * type before that dependency was removed (#2189); only the import above names where the type
- * lives, so the same assertions hold for whatever type the brokers throw.
+ * type before that dependency was removed (#2189); only an import named where the type lived, so
+ * the same assertions now hold for the local type the brokers throw.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class AcpExpectedErrorContractTest {
@@ -152,8 +151,8 @@ class AcpExpectedErrorContractTest {
                 }
             }
         }
-        assertTrue(afterAllowedRead is CancellationException, afterAllowedRead.toString())
         assertFalse(afterAllowedRead is AcpExpectedError)
+        assertTrue(afterAllowedRead is CancellationException, afterAllowedRead.toString())
         assertEquals("caller stopped", afterAllowedRead.message)
 
         // A CancellationException thrown where a broker runs passes every handler written for a refusal.

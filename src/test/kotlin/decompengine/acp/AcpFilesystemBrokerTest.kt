@@ -1,7 +1,6 @@
 package decompengine.acp
 
 import decompengine.testing.ChildJvm
-import com.agentclientprotocol.protocol.AcpExpectedError
 import decompengine.agent.AgentAccessPolicy
 import decompengine.agent.AgentCancellation
 import decompengine.agent.AgentCancellationSource

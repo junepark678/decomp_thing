@@ -1,20 +1,5 @@
 package decompengine.acp
 
-import com.agentclientprotocol.model.CreateTerminalResponse
-import com.agentclientprotocol.model.EnvVariable
-import com.agentclientprotocol.model.FileSystemCapability
-import com.agentclientprotocol.model.KillTerminalCommandResponse
-import com.agentclientprotocol.model.ReadTextFileResponse
-import com.agentclientprotocol.model.ReleaseTerminalResponse
-import com.agentclientprotocol.model.SessionUpdate
-import com.agentclientprotocol.model.TerminalExitStatus
-import com.agentclientprotocol.model.TerminalOutputResponse
-import com.agentclientprotocol.model.ToolCallContent
-import com.agentclientprotocol.model.ToolCallId
-import com.agentclientprotocol.model.ToolCallStatus
-import com.agentclientprotocol.model.ToolKind
-import com.agentclientprotocol.model.WaitForTerminalExitResponse
-import com.agentclientprotocol.model.WriteTextFileResponse
 import decompengine.agent.AgentAccessPolicy
 import decompengine.agent.AgentExecutionRequest
 import decompengine.agent.AgentOperation
@@ -32,7 +17,7 @@ import kotlin.test.assertNull
 /**
  * Pins the fields and defaults of the values the brokers take and return and the built-in tools
  * read. Written against the ACP SDK's model before that dependency was removed (#2189); only the
- * imports above name where the types live.
+ * imports named where the types lived, so the same assertions now hold for the local types.
  */
 class AcpBrokerCarrierTypesTest {
     @Test

@@ -1,6 +1,5 @@
 package decompengine.builtin
 
-import com.agentclientprotocol.model.*
 import decompengine.acp.*
 import decompengine.agent.*
 import decompengine.builtin.provider.*
