@@ -330,20 +330,30 @@ class AcpSandboxReadOnlyMount private constructor(
     init {
         requireAbsoluteNormalized("sandbox mount source", source)
         requireAbsoluteNormalized("sandbox mount destination", destination)
-        require(source != Path.of("/")) { "the host root may never be a sandbox mount source" }
-        require(destination != Path.of("/")) { "the host root may never be mounted into an ACP sandbox" }
-        require(SENSITIVE_SOURCE_ROOTS.none { source == it || source.startsWith(it) }) {
-            "sandbox runtime mounts may not expose host configuration, secret, or kernel trees: $source"
-        }
-        require(source.none { component ->
-            val value = component.toString()
-            value in SENSITIVE_DIRECTORY_NAMES || SENSITIVE_PATH_COMPONENT.containsMatchIn(value)
-        }) { "sandbox runtime mount source looks like a configuration or credential path: $source" }
-        require(allowInternalDestination || RESERVED_DESTINATIONS.none { reserved ->
-            destination == reserved || destination.startsWith(reserved) || reserved.startsWith(destination)
-        }) {
-            "sandbox runtime mounts may not replace private proc, dev, tmp, or helper paths: $destination"
-        }
+        // The conditions and message texts are unchanged. The typed refusal only keeps the fixed rule apart from
+        // the refused path, so a caller that must not repeat its input can report the rule alone.
+        requireMount(source != Path.of("/"), "the host root may never be a sandbox mount source")
+        requireMount(destination != Path.of("/"), "the host root may never be mounted into an ACP sandbox")
+        requireMount(
+            SENSITIVE_SOURCE_ROOTS.none { source == it || source.startsWith(it) },
+            "sandbox runtime mounts may not expose host configuration, secret, or kernel trees",
+            source,
+        )
+        requireMount(
+            source.none { component ->
+                val value = component.toString()
+                value in SENSITIVE_DIRECTORY_NAMES || SENSITIVE_PATH_COMPONENT.containsMatchIn(value)
+            },
+            "sandbox runtime mount source looks like a configuration or credential path",
+            source,
+        )
+        requireMount(
+            allowInternalDestination || RESERVED_DESTINATIONS.none { reserved ->
+                destination == reserved || destination.startsWith(reserved) || reserved.startsWith(destination)
+            },
+            "sandbox runtime mounts may not replace private proc, dev, tmp, or helper paths",
+            destination,
+        )
         expectedManifestSha256?.let { validateSha256("runtime manifest", it) }
     }
 
@@ -376,6 +386,22 @@ class AcpSandboxReadOnlyMount private constructor(
         private val SENSITIVE_DIRECTORY_NAMES = setOf(".ssh", ".aws", ".gnupg", ".kube", ".docker")
     }
 
+}
+
+/**
+ * A runtime mount refused by a fixed rule. [rule] never contains the refused path; the message does when the
+ * rule concerns one path, exactly as it did before this type existed.
+ */
+internal class AcpSandboxMountRefusal private constructor(
+    val rule: String,
+    message: String,
+) : IllegalArgumentException(message) {
+    constructor(rule: String) : this(rule, rule)
+    constructor(rule: String, path: Path) : this(rule, "$rule: $path")
+}
+
+private fun requireMount(admitted: Boolean, rule: String, path: Path? = null) {
+    if (!admitted) throw if (path == null) AcpSandboxMountRefusal(rule) else AcpSandboxMountRefusal(rule, path)
 }
 
 data class AcpSandboxResourceLimits(

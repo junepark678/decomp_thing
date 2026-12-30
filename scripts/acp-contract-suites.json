@@ -11,7 +11,7 @@
     "decompengine.acp.AcpHostMountChurnRestartReportTest": 2,
     "decompengine.acp.AcpLiveContractHostTest": 4,
     "decompengine.acp.AcpRuntimeManifestConsistencyTest": 3,
-    "decompengine.acp.AcpSandboxDocumentContractTest": 14,
+    "decompengine.acp.AcpSandboxDocumentContractTest": 15,
     "decompengine.acp.AcpSandboxPolicyTest": 4,
     "decompengine.acp.AcpTerminalBrokerTest": 7,
     "decompengine.acp.AcpTerminalFailureContextTest": 9,

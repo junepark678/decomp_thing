@@ -466,6 +466,58 @@ class AcpSandboxDocumentContractTest {
         }
     }
 
+    @Test
+    fun `refused mounts and paths never repeat document content anywhere in the exception chain`() {
+        val canary = "PRIVATE-DOCUMENT-CANARY"
+        fun mount(source: String, destination: String) =
+            """[{"source": "$source", "destination": "$destination", "expectedManifestSha256": "${"5".repeat(64)}"}]"""
+        // Each pair is a document and the fixed refusal it must produce. The canary sits in the refused value.
+        val cases = listOf(
+            withMounts(launcher = mount("/etc/$canary/lib", "/runtime/lib")) to
+                "ACP launcher runtime mount 0: sandbox runtime mounts may not expose host configuration, secret, or kernel trees",
+            withMounts(agent = mount("/sys/$canary", "/runtime/lib")) to
+                "ACP agent runtime mount 0: sandbox runtime mounts may not expose host configuration, secret, or kernel trees",
+            withMounts(launcher = mount("/opt/$canary/.ssh/lib", "/runtime/lib")) to
+                "ACP launcher runtime mount 0: sandbox runtime mount source looks like a configuration or credential path",
+            withMounts(agent = mount("/opt/$canary/api-key.d", "/runtime/lib")) to
+                "ACP agent runtime mount 0: sandbox runtime mount source looks like a configuration or credential path",
+            withMounts(launcher = mount("/opt/runtime/lib", "/proc/$canary")) to
+                "ACP launcher runtime mount 0: sandbox runtime mounts may not replace private proc, dev, tmp, or helper paths",
+            withMounts(agent = mount("/opt/runtime/lib", "/tmp/$canary")) to
+                "ACP agent runtime mount 0: sandbox runtime mounts may not replace private proc, dev, tmp, or helper paths",
+            withMounts(launcher = mount("/opt/runtime/lib", "/")) to
+                "ACP launcher runtime mount 0: the host root may never be mounted into an ACP sandbox",
+            // An escaped NUL is valid JSON and reaches path construction, whose own failure names the whole path.
+            withAgent("""{"executable": "/opt/$canary\u0000/agent"}""") to
+                "ACP agent configuration.executable is not a valid path",
+            withMounts(launcher = mount("/opt/$canary\\u0000/lib", "/runtime/lib")) to
+                "ACP launcher runtime mount 0.source is not a valid path",
+            withMounts(agent = mount("/opt/runtime/lib", "/runtime/$canary\\u0000")) to
+                "ACP agent runtime mount 0.destination is not a valid path",
+            documentText().replace("\"/usr/bin/prlimit\"", "\"/usr/bin/$canary\\u0000\"") to
+                "ACP sandbox configuration.resourceLimiterExecutable is not a valid path",
+        )
+        cases.forEachIndexed { index, (text, expected) ->
+            assertTrue(index == 6 || text.contains(canary), "case $index does not carry the canary")
+            val failure = rejected(text)
+            assertEquals(expected, failure.message, "case $index")
+            assertNull(failure.cause, "case $index")
+            // Message, rendering and stack of the failure and of everything attached to it.
+            val seen = java.util.IdentityHashMap<Throwable, Boolean>()
+            val pending = ArrayDeque<Throwable>(listOf(failure))
+            while (pending.isNotEmpty()) {
+                val current = pending.removeFirst()
+                if (seen.put(current, true) != null) continue
+                assertFalse(current.message.orEmpty().contains(canary), "case $index message")
+                assertFalse(current.toString().contains(canary), "case $index rendering")
+                assertFalse(current.stackTraceToString().contains(canary), "case $index stack")
+                current.cause?.let(pending::addLast)
+                current.suppressed.forEach(pending::addLast)
+            }
+            assertEquals(1, seen.size, "case $index: nothing may be attached to a refusal")
+        }
+    }
+
     private fun rejected(text: String): IllegalArgumentException = assertFailsWith<IllegalArgumentException> {
         AcpHarnessProvisioning.parseSandboxConfiguration(text.toByteArray(StandardCharsets.UTF_8))
     }

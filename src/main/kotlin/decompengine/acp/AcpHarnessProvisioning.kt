@@ -139,14 +139,18 @@ internal object AcpHarnessProvisioning {
     ): List<AcpSandboxReadOnlyMount> = values.mapIndexed { index, value ->
         val mount = value.requireObject("ACP $group runtime mount $index")
         mount.requireExactKeys(MOUNT_KEYS, "ACP $group runtime mount $index")
-        AcpSandboxReadOnlyMount(
-            source = mount.requiredPath("source", "ACP $group runtime mount $index"),
-            destination = mount.requiredPath("destination", "ACP $group runtime mount $index"),
-            expectedManifestSha256 = mount.requiredSha256(
-                "expectedManifestSha256",
-                "ACP $group runtime mount $index",
-            ),
-        )
+        val source = mount.requiredPath("source", "ACP $group runtime mount $index")
+        val destination = mount.requiredPath("destination", "ACP $group runtime mount $index")
+        val expectedManifestSha256 = mount.requiredSha256("expectedManifestSha256", "ACP $group runtime mount $index")
+        // The mount policy decides exactly as before. Its own message names the refused path, which is document
+        // content here, so this boundary reports the entry and the fixed rule only and attaches nothing.
+        try {
+            AcpSandboxReadOnlyMount(source, destination, expectedManifestSha256)
+        } catch (refusal: AcpSandboxMountRefusal) {
+            throw IllegalArgumentException("ACP $group runtime mount $index: ${refusal.rule}")
+        } catch (_: IllegalArgumentException) {
+            throw IllegalArgumentException("ACP $group runtime mount $index is not an admissible sandbox mount")
+        }
     }
 }
 
@@ -430,8 +434,9 @@ private fun ProvisioningJsonObject.requiredPath(name: String, label: String): Pa
     val text = requiredString(name, MAXIMUM_SANDBOX_PATH_BYTES.toInt(), label)
     val path = try {
         Path.of(text)
-    } catch (failure: InvalidPathException) {
-        throw IllegalArgumentException("$label.$name is not a valid path", failure)
+    } catch (_: InvalidPathException) {
+        // The platform failure repeats the whole input, so it is not kept as a cause.
+        throw IllegalArgumentException("$label.$name is not a valid path")
     }
     require(path.isAbsolute && path == path.normalize()) { "$label.$name must be an absolute normalized path" }
     return path
