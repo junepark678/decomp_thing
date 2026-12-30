@@ -1,48 +1,18 @@
 package decompengine.project
 
-import decompengine.acp.ACP_KOTLIN_SDK_VERSION
-import decompengine.acp.ACP_STABLE_PROTOCOL_VERSION
-import decompengine.acp.AcpExecutionEvidenceSnapshot
-import decompengine.acp.AcpExecutionCleanupDisposition
-import decompengine.acp.AcpExecutionEvidenceCompleteness
-import decompengine.acp.AcpExecutionLifecyclePhase
 import decompengine.acp.AcpHarnessProvenance
-import decompengine.acp.AcpInvocationEvidenceSnapshot
-import decompengine.acp.AcpNegotiatedAgentEvidence
-import decompengine.acp.AcpNegotiatedCapabilitiesEvidence
-import decompengine.acp.AcpProcessDiagnostics
-import decompengine.acp.AcpProducedOutputEvidence
-import decompengine.acp.AcpRuntimeClosureLimits
-import decompengine.acp.AcpSandboxEvidence
-import decompengine.acp.AcpSandboxResourceLimits
 import decompengine.agent.AgentAccessPolicy
 import decompengine.agent.AgentOperation
 import decompengine.agent.AgentPathRule
 import decompengine.agent.AgentExecutionEvent
+import decompengine.agent.AgentExecutionReceipt
 import decompengine.agent.AgentExecutionRequest
 import decompengine.agent.AgentExecutionRequestBinding
-import decompengine.agent.AgentExecutionOutcome
-import decompengine.agent.AgentExecutionReceipt
-import decompengine.agent.AgentExecutionResult
 import decompengine.agent.AgentFileChange
-import decompengine.agent.AgentFileChangeEvent
 import decompengine.agent.AgentFileChangeKind
 import decompengine.agent.AgentHarness
-import decompengine.agent.AgentMessageEvent
-import decompengine.agent.AgentMessageRole
-import decompengine.agent.AgentSessionReference
-import decompengine.agent.AgentStopReason
-import decompengine.agent.AgentUsage
 import decompengine.agent.AgentWorkspacePath
-import decompengine.agent.renderAgentPrompt
-import decompengine.builtin.BuiltinLoopLimits
-import decompengine.builtin.BuiltinProductionHarness
-import decompengine.builtin.provider.ModelEvent
-import decompengine.builtin.provider.ModelFinishReason
-import decompengine.builtin.provider.ModelProvider
-import decompengine.builtin.provider.ModelResponse
-import decompengine.builtin.provider.ModelToolCall
-import decompengine.builtin.provider.ModelUsage
+import decompengine.agent.AgentWorkspaceRoot
 import decompengine.oracle.behavior.LlvmBehaviorCandidateAcpLineageIndexV2Exception
 import decompengine.oracle.behavior.LlvmBehaviorCandidateAcpLineageIndexV2Publisher
 import java.nio.file.Files
@@ -50,7 +20,6 @@ import java.nio.file.attribute.PosixFilePermissions
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
-import java.time.Duration
 import kotlin.io.path.createDirectories
 import kotlin.io.path.createTempDirectory
 import kotlin.io.path.deleteExisting
@@ -63,6 +32,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 import decompengine.oracle.core.OracleJson
 import kotlinx.serialization.json.Json
@@ -88,7 +58,7 @@ class ReconstructionAcpEvidenceArchiveVerifierTest {
             val profile = ReconstructionProfile(base.schemaVersion, base.id, base.layout,
                 base.budgets.copy(reconstructionMaximumContextCharacters = 600_000), base.adapterConfiguration)
             val project = temp.resolve("project")
-            val harness = ArchiveEvidenceHarness(accepted = true)
+            val (harness, provenance) = builtinHarness()
             val observation = attributedObservation(stdoutHex = "78".repeat(16_384), cases = 17)
             assertTrue(observation.toByteArray().size > MAXIMUM_RETAINED_MODULE_OBSERVATION_BYTES)
             val manifest = SourceTreeGenerator.generate(
@@ -97,7 +67,7 @@ class ReconstructionAcpEvidenceArchiveVerifierTest {
                 projectDir = project,
                 hostSafetyLimits = ReconstructionHostSafetyLimits(profile.budgets),
                 reconstructor = BoundedLlmModuleReconstructor(harness, maximumContextCharacters = 600_000,
-                    harnessProvenanceDescriptor = harness.factoryProvenance.stableDescriptor),
+                    harnessProvenanceDescriptor = provenance.stableDescriptor),
                 observedBehavior = observation,
                 profile = profile,
             )
@@ -250,58 +220,6 @@ class ReconstructionAcpEvidenceArchiveVerifierTest {
     }
 
     @Test
-    fun `fresh mismatched wire prompt retains receipt and rolls back candidate to unresolved source`() {
-        val scratch = Path.of("build/test-tmp").toAbsolutePath().normalize()
-        Files.createDirectories(scratch)
-        val temp = Files.createTempDirectory(scratch, "v4-fresh-wire-mismatch-")
-        try {
-            for (profile in ReconstructionProfiles.builtIn) {
-                val project = temp.resolve(profile.id)
-                val mismatchedWire = "0".repeat(64)
-                val harness = ArchiveEvidenceHarness(accepted = true, wirePromptOverride = mismatchedWire)
-                val model = RecoveredProgramModel(inputSha256 = "a".repeat(64), functions = listOf(
-                    RecoveredFunction("fn_0000000000401000", "parse_input", 0x401000UL, "int parse_input(void)")))
-                val manifest = SourceTreeGenerator.generate(model, project, profile = profile,
-                    reconstructor = BoundedLlmModuleReconstructor(harness,
-                        harnessProvenanceDescriptor = harness.factoryProvenance.stableDescriptor))
-                assertEquals(listOf("fn_0000000000401000"), manifest.unresolvedImplementationIds)
-                val source = manifest.files.single { it.path == SOURCE_PATH }
-                assertEquals(false, source.acceptedImplementation)
-                assertTrue(source.generator.startsWith("unresolved:agent:"))
-                val plan = DeterministicModulePlanner(layout = profile.layout).plan(model)
-                val fallbackRequest = ProfileModulePromptInputs(model, plan, profile).request("parse", project, null)
-                val fallbackSource = ReconstructionAdapters.resolve(profile).defaultReconstructor()
-                    .reconstruct(fallbackRequest).source.trimEnd() + "\n"
-                assertEquals(fallbackSource, project.resolve(SOURCE_PATH).readText())
-                assertFalse("return 17;" in project.resolve(SOURCE_PATH).readText())
-                val checkpoint = Json.parseToJsonElement(project.resolve(CHECKPOINT_PATH).readText()).jsonObject
-                assertEquals(JsonPrimitive(false), checkpoint.getValue("accepted"))
-                assertEquals(JsonPrimitive("exception-fallback"), checkpoint.getValue("workflowOrigin"))
-                assertEquals(JsonNull, checkpoint.getValue("compilation"))
-                assertEquals(JsonPrimitive("returned-completed"), checkpoint.getValue("executionTerminalOutcome"))
-                assertTrue(project.resolve(EVIDENCE_PATH).exists())
-                val receipt = Json.parseToJsonElement(project.resolve(EVIDENCE_PATH).readText()).jsonObject
-                val request = receipt.getValue("request").jsonObject
-                assertEquals(JsonPrimitive(mismatchedWire), request.getValue("wirePromptSha256"))
-                assertEquals(checkpoint.getValue("promptSha256"), request.getValue("promptSha256"))
-                assertTrue(request.getValue("promptSha256") != request.getValue("wirePromptSha256"))
-                assertEquals(JsonPrimitive(sha256(project.resolve(EVIDENCE_PATH).readBytes())),
-                    checkpoint.getValue("executionEvidenceSha256"))
-                val failure = assertFailsWith<IllegalArgumentException> {
-                    ReconstructionAcpEvidenceArchiveVerifier.verify(project,
-                        manifest.files.associate { it.path to sha256(project.resolve(it.path).readBytes()) },
-                        manifest.files.associate { it.path to Files.size(project.resolve(it.path)) }, manifest, profile)
-                }
-                assertTrue(failure.message.orEmpty().contains("not accepted"), failure.message)
-            }
-        } finally {
-            Files.walk(temp).use { paths ->
-                paths.sorted(java.util.Comparator.reverseOrder()).forEach { Files.deleteIfExists(it) }
-            }
-        }
-    }
-
-    @Test
     fun `built-in archive binds its receipt to the reconstruction request accounting and audited tools`() {
         val scratch = Path.of("build/test-tmp").toAbsolutePath().normalize()
         Files.createDirectories(scratch)
@@ -414,27 +332,12 @@ class ReconstructionAcpEvidenceArchiveVerifierTest {
 
     /** The production built-in harness with a scripted model: one write of the module, then a normal stop. */
     private fun createBuiltinProject(project: Path, profile: ReconstructionProfile): Path {
-        val provenance = AcpHarnessProvenance(
-            harness = "builtin", implementationId = "builtin-loop-v1", agentExecutionContractVersion = 1,
-            acpProtocolVersion = null, acpSdkVersion = null, configurationSha256 = "b".repeat(64),
-            deprecated = false, model = "fixture-model",
-        )
-        var calls = 0
-        val provider = ModelProvider { _, emit ->
-            val response = if (++calls == 1) ModelResponse("", listOf(ModelToolCall("call-1", "write_text", buildJsonObject {
-                put("root", "project"); put("path", SOURCE_PATH)
-                put("content", "#include \"modules/parse.h\"\n/* fn_0000000000401000 */\nint parse_input(void) { return 17; }\n")
-            })), ModelFinishReason.TOOL_CALLS, ModelUsage(10, 5, false), 1)
-            else ModelResponse("complete", emptyList(), ModelFinishReason.STOP, ModelUsage(10, 5, false), 1)
-            response.toolCalls.forEach { emit(ModelEvent.ToolCall(it)) }
-            if (response.text.isNotEmpty()) emit(ModelEvent.TextDelta(response.text))
-            emit(ModelEvent.Usage(response.usage))
-            emit(ModelEvent.Finished(response.finishReason))
-            response
-        }
-        return createAgentProject(project, profile,
-            BuiltinProductionHarness.create(provider, BuiltinLoopLimits(), listOf("fixture-secret"), provenance), provenance)
+        val (harness, provenance) = builtinHarness()
+        return createAgentProject(project, profile, harness, provenance)
     }
+
+    private fun builtinHarness(returnValue: Int = 17): Pair<AgentHarness, AcpHarnessProvenance> =
+        ScriptedBuiltinReconstruction.harness(ScriptedBuiltinReconstruction.source(returnValue))
 
     @Test
     fun `v4 archive rejects a different wire prompt after every receipt commitment is rebound`() {
@@ -444,12 +347,14 @@ class ReconstructionAcpEvidenceArchiveVerifierTest {
         try {
             for (profile in ReconstructionProfiles.builtIn) {
                 val project = temp.resolve(profile.id)
-                val harness = ArchiveEvidenceHarness(accepted = true)
-                createAgentProject(project, accepted = true, profile = profile, harness = harness)
+                createAgentProject(project, accepted = true, profile = profile)
                 val receipt = Json.parseToJsonElement(project.resolve(EVIDENCE_PATH).readText()).jsonObject
                 val originalRequest = receipt.getValue("request").jsonObject
-                val actualWireSha256 = sha256(renderAgentPrompt(
-                    harness.executedRequest.objective, harness.executedRequest.contextInputs).toByteArray())
+                // The frozen receipt's wire digest is the digest of the prompt replayed from the project.
+                val model = ProgramModelJson.read(project.resolve("reports/program_model.json").readText())
+                val plan = ModulePlanJson.readCanonical(project.resolve("reports/module_plan.json").readBytes(), 4 * 1024 * 1024)
+                val actualWireSha256 = sha256(modulePromptEvidence(
+                    ProfileModulePromptInputs(model, plan, profile).request("parse", project, null)).text.toByteArray())
                 assertEquals(JsonPrimitive(actualWireSha256), originalRequest.getValue("wirePromptSha256"))
                 assertEquals(originalRequest.getValue("promptSha256"), originalRequest.getValue("wirePromptSha256"))
                 val originalSource = project.resolve(SOURCE_PATH).readBytes()
@@ -483,15 +388,10 @@ class ReconstructionAcpEvidenceArchiveVerifierTest {
         try {
             for (profile in ReconstructionProfiles.builtIn) {
                 val profileRoot = temp.resolve(profile.id)
-                val harness = ArchiveEvidenceHarness(accepted = true)
-                val baseline = createAgentProject(profileRoot.resolve("baseline"), accepted = true,
-                    profile = profile, harness = harness)
-                val originalRequest = harness.executedRequest
-                val originalPolicy = AgentExecutionRequestBinding.capture(originalRequest).accessPolicySha256
+                val baseline = createAgentProject(profileRoot.resolve("baseline"), accepted = true, profile = profile)
+                val originalPolicy = Json.parseToJsonElement(baseline.resolve(EVIDENCE_PATH).readText()).jsonObject
+                    .getValue("request").jsonObject.getValue("accessPolicySha256").jsonPrimitive.content
                 val originalSource = baseline.resolve(SOURCE_PATH).readBytes()
-                assertEquals(setOf(AgentOperation.WRITE_FILE, AgentOperation.CREATE_FILE),
-                    originalRequest.accessPolicy.allowedOperations)
-                assertEquals(1, originalRequest.accessPolicy.pathRules.size)
                 val baselineManifest = SourceTreeManifestReader.read(baseline, profile)
                 assertEquals(1, ReconstructionAcpEvidenceArchiveVerifier.verify(baseline,
                     baselineManifest.files.associate { it.path to sha256(baseline.resolve(it.path).readBytes()) },
@@ -501,14 +401,12 @@ class ReconstructionAcpEvidenceArchiveVerifierTest {
                 for ((name, path) in listOf("header-read" to "include/modules/parse.h", "prior-source-read" to SOURCE_PATH)) {
                     val project = profileRoot.resolve(name)
                     copyTree(baseline, project)
+                    // Only the policy digest is replayed by the reader; the rest of the request is a stand-in.
                     val broaderRequest = AgentExecutionRequest(
-                        objective = originalRequest.objective,
-                        workspaceRoots = originalRequest.workspaceRoots,
-                        contextInputs = originalRequest.contextInputs,
-                        accessPolicy = AgentAccessPolicy(originalRequest.accessPolicy.pathRules + AgentPathRule(
-                            AgentWorkspacePath("project", path), setOf(AgentOperation.READ_FILE))),
-                        limits = originalRequest.limits,
-                        sessionContinuation = originalRequest.sessionContinuation,
+                        objective = "frozen module reconstruction request",
+                        workspaceRoots = listOf(AgentWorkspaceRoot("project", project)),
+                        accessPolicy = AgentAccessPolicy(listOf(OWNED_SOURCE_WRITE_RULE, AgentPathRule(
+                            AgentWorkspacePath("project", path), setOf(AgentOperation.READ_FILE)))),
                     )
                     val broaderBinding = AgentExecutionRequestBinding.capture(broaderRequest)
                     assertTrue(broaderBinding.accessPolicySha256 != originalPolicy)
@@ -548,21 +446,17 @@ class ReconstructionAcpEvidenceArchiveVerifierTest {
         try {
             for (profile in ReconstructionProfiles.builtIn) {
                 val project = temp.resolve(profile.id)
-                val harness = ArchiveEvidenceHarness(accepted = true)
-                createAgentProject(project, accepted = true, profile = profile, harness = harness)
+                createAgentProject(project, accepted = true, profile = profile)
 
-                val currentRequest = harness.executedRequest
+                // The historical request granted the same owned-source write without a mutation
+                // authority. Only its policy digest is replayed by the reader.
                 val legacyRequest = AgentExecutionRequest(
-                    objective = currentRequest.objective,
-                    workspaceRoots = currentRequest.workspaceRoots,
-                    contextInputs = currentRequest.contextInputs,
+                    objective = "frozen module reconstruction request",
+                    workspaceRoots = listOf(AgentWorkspaceRoot("project", project)),
                     accessPolicy = AgentAccessPolicy(
-                        currentRequest.accessPolicy.pathRules,
-                        currentRequest.accessPolicy.allowedOperations,
+                        listOf(OWNED_SOURCE_WRITE_RULE),
+                        OWNED_SOURCE_WRITE_RULE.operations,
                     ),
-                    limits = currentRequest.limits,
-                    cancellation = currentRequest.cancellation,
-                    sessionContinuation = currentRequest.sessionContinuation,
                 )
                 val legacyBinding = AgentExecutionRequestBinding.capture(legacyRequest)
                 rewriteEvidenceAndBindings(project) { text ->
@@ -693,12 +587,12 @@ class ReconstructionAcpEvidenceArchiveVerifierTest {
     }
 
     @Test
-    fun `rejected ACP revision retains its receipt and restores accepted release evidence`() {
+    fun `rejected built-in revision of a frozen ACP project retains its receipt and restores accepted release evidence`() {
         val temp = createTempDirectory("acp-rejected-revision-")
         val project = createAgentProject(temp.resolve("project"), accepted = true)
         val preservedPaths = listOf(SOURCE_PATH, CHECKPOINT_PATH, EVIDENCE_PATH)
         val before = preservedPaths.associateWith { project.resolve(it).readText() }
-        val harness = ArchiveEvidenceHarness(accepted = false)
+        val (harness, provenance) = builtinHarness(returnValue = 0)
         val model = RecoveredProgramModel(
             inputSha256 = "a".repeat(64),
             functions = listOf(RecoveredFunction("fn_0000000000401000", "parse_input", 0x401000UL, "int parse_input(void)")),
@@ -707,7 +601,7 @@ class ReconstructionAcpEvidenceArchiveVerifierTest {
         assertFailsWith<ModuleReconstructionRevisionRejectedException> {
             SourceTreeGenerator.generate(
                 model, project,
-                reconstructor = BoundedLlmModuleReconstructor(harness, harnessProvenanceDescriptor = harness.factoryProvenance.stableDescriptor),
+                reconstructor = BoundedLlmModuleReconstructor(harness, harnessProvenanceDescriptor = provenance.stableDescriptor),
                 observedBehavior = "new module evidence",
             )
         }
@@ -716,13 +610,65 @@ class ReconstructionAcpEvidenceArchiveVerifierTest {
         val attemptReceipt = project.resolve("reports/modules/parse.attempt.execution.json")
         assertTrue(attemptReceipt.exists())
         assertTrue(project.resolve("reports/modules/parse.attempt.json").readText().contains("parse.attempt.execution.json"))
-        SourceTreeGenerator.generate(
-            model, project,
-            reconstructor = BoundedLlmModuleReconstructor(harness, harnessProvenanceDescriptor = harness.factoryProvenance.stableDescriptor),
-        )
-        assertFalse(attemptReceipt.exists())
+        // The rejected attempt's receipt is the built-in route's; the accepted module keeps its ACP receipt.
+        assertTrue("\"id\":\"builtin\"" in attemptReceipt.readText())
+        assertEquals(1, verifyProject(project, GeneratedCMakeReconstructionProfile.descriptor).size)
         MakeProjectBuilder.build(project)
         ArchivalPackager.create(project, temp.resolve("preserved.zip"))
+    }
+
+    @Test
+    fun `successful reuse after a rejected built-in revision removes both attempt files and keeps the accepted revision`() {
+        val temp = createTempDirectory("builtin-rejected-then-reused-")
+        val profile = GeneratedCMakeReconstructionProfile.descriptor
+        val project = createBuiltinProject(temp.resolve("project"), profile)
+        val preservedPaths = listOf(SOURCE_PATH, CHECKPOINT_PATH, EVIDENCE_PATH)
+        val accepted = preservedPaths.associateWith { project.resolve(it).readText() }
+        assertTrue("\"accepted\": true" in accepted.getValue(CHECKPOINT_PATH))
+        assertTrue("\"releaseComplete\":true" in accepted.getValue(EVIDENCE_PATH))
+        val model = RecoveredProgramModel(
+            inputSha256 = "a".repeat(64),
+            functions = listOf(RecoveredFunction("fn_0000000000401000", "parse_input", 0x401000UL, "int parse_input(void)")),
+        )
+        val attempt = project.resolve("reports/modules/parse.attempt.json")
+        val attemptReceipt = project.resolve("reports/modules/parse.attempt.execution.json")
+
+        // New evidence dispatches a revision; its source is rejected, so the accepted revision is restored.
+        val (rejectedHarness, rejectedProvenance) = builtinHarness(returnValue = 0)
+        assertFailsWith<ModuleReconstructionRevisionRejectedException> {
+            SourceTreeGenerator.generate(
+                model, project,
+                reconstructor = BoundedLlmModuleReconstructor(
+                    rejectedHarness, harnessProvenanceDescriptor = rejectedProvenance.stableDescriptor,
+                ),
+                observedBehavior = "new module evidence",
+            )
+        }
+        preservedPaths.forEach { assertEquals(accepted.getValue(it), project.resolve(it).readText(), it) }
+        assertTrue(attempt.exists())
+        assertTrue(attemptReceipt.exists())
+        assertNotEquals(accepted.getValue(EVIDENCE_PATH), attemptReceipt.readText())
+
+        // The original evidence matches the accepted checkpoint again: it is reused without a new invocation.
+        val (scripted, provenance) = builtinHarness()
+        val reuseHarness = object : AgentHarness by scripted {
+            override fun executeReceipt(
+                request: AgentExecutionRequest,
+                onEvent: (AgentExecutionEvent) -> Unit,
+            ): AgentExecutionReceipt = error("a reused checkpoint must not dispatch")
+        }
+        val manifest = SourceTreeGenerator.generate(
+            model, project,
+            reconstructor = BoundedLlmModuleReconstructor(
+                reuseHarness, harnessProvenanceDescriptor = provenance.stableDescriptor,
+            ),
+        )
+
+        assertTrue(manifest.unresolvedImplementationIds.isEmpty())
+        assertFalse(attempt.exists())
+        assertFalse(attemptReceipt.exists())
+        preservedPaths.forEach { assertEquals(accepted.getValue(it), project.resolve(it).readText(), it) }
+        assertEquals(1, verifyProject(project, profile).size)
     }
 
     @Test
@@ -1004,24 +950,8 @@ class ReconstructionAcpEvidenceArchiveVerifierTest {
         try {
             for (withAccepted in listOf(false, true)) {
                 val project = temp.resolve(if (withAccepted) "mixed" else "all-fallback")
-                val harness = ArchiveEvidenceHarness(accepted = true)
-                val oversizedEvidence = "/* ${"context".repeat(2_000)} */"
-                val manifest = SourceTreeGenerator.generate(
-                    RecoveredProgramModel(
-                        inputSha256 = "a".repeat(64),
-                        functions = listOf(
-                            RecoveredFunction("fn_0000000000401000", "parse_input", 0x401000UL,
-                                "int parse_input(void)", if (withAccepted) null else oversizedEvidence),
-                            RecoveredFunction("fn_beta", "beta_read", 0x402000UL,
-                                "int beta_read(void)", oversizedEvidence),
-                        ),
-                    ),
-                    project,
-                    reconstructor = BoundedLlmModuleReconstructor(
-                        harness, maximumContextCharacters = 4_096,
-                        harnessProvenanceDescriptor = harness.factoryProvenance.stableDescriptor,
-                    ),
-                )
+                FrozenAcpProjectTrees.extract(if (withAccepted) "fallback-mixed" else "fallback-all", project)
+                val manifest = SourceTreeManifestReader.read(project, GeneratedCMakeReconstructionProfile.descriptor)
                 assertEquals(withAccepted, manifest.files.single { it.path == SOURCE_PATH }.acceptedImplementation)
                 assertTrue("fn_beta" in manifest.unresolvedImplementationIds)
                 val baselineAudit = ArchivalProjectAuditor.audit(project)
@@ -1101,12 +1031,19 @@ class ReconstructionAcpEvidenceArchiveVerifierTest {
                 emptyList(), "", 0, stdoutHex, "")
         }).toString()
 
+    /**
+     * The project the workflow wrote for the synthetic program while it recorded ACP evidence,
+     * taken from the frozen tree and then built the way the workflow's output always was.
+     */
     private fun createAgentProject(
         project: Path,
         accepted: Boolean,
         profile: ReconstructionProfile = GeneratedCMakeReconstructionProfile.descriptor,
-        harness: ArchiveEvidenceHarness = ArchiveEvidenceHarness(accepted),
-    ): Path = createAgentProject(project, profile, harness, harness.factoryProvenance)
+    ): Path {
+        FrozenAcpProjectTrees.extract((if (accepted) "accepted-" else "rejected-") + profile.id, project)
+        assertEquals(0, ReconstructionAdapters.resolve(profile).build(project, profile).returnCode)
+        return project
+    }
 
     private fun createAgentProject(
         project: Path,
@@ -1231,156 +1168,15 @@ class ReconstructionAcpEvidenceArchiveVerifierTest {
         }
     }
 
-    private class ArchiveEvidenceHarness(
-        private val accepted: Boolean,
-        private val wirePromptOverride: String? = null,
-    ) : AgentHarness {
-        private var evidence: AcpExecutionEvidenceSnapshot? = null
-        private lateinit var requestBinding: AgentExecutionRequestBinding
-        lateinit var executedRequest: AgentExecutionRequest
-            private set
-        val factoryProvenance = AcpHarnessProvenance(
-            harness = "acp",
-            implementationId = IMPLEMENTATION_ID,
-            agentExecutionContractVersion = 1,
-            acpProtocolVersion = ACP_STABLE_PROTOCOL_VERSION,
-            acpSdkVersion = ACP_KOTLIN_SDK_VERSION,
-            configurationSha256 = "b".repeat(64),
-            deprecated = false,
-        )
-
-        override fun implementationIdentifier(): String = IMPLEMENTATION_ID
-
-        override fun execute(
-            request: AgentExecutionRequest,
-            onEvent: (AgentExecutionEvent) -> Unit,
-        ): AgentExecutionResult {
-            executedRequest = request
-            requestBinding = AgentExecutionRequestBinding.capture(request)
-            val target = request.accessPolicy.pathRules.single { rule ->
-                decompengine.agent.AgentOperation.WRITE_FILE in rule.operations
-            }.path
-            val returnValue = if (accepted) 17 else 0
-            val source = """
-                #include "modules/parse.h"
-                /* fn_0000000000401000 */
-                int parse_input(void) { return $returnValue; }
-            """.trimIndent() + "\n"
-            val targetFile = target.resolve(request.workspaceRoots)
-            val before = targetFile.takeIf { it.exists() }?.readBytes()
-            targetFile.writeText(source)
-            val bytes = source.toByteArray()
-            val change = AgentFileChange(
-                target,
-                if (before == null) AgentFileChangeKind.CREATED else AgentFileChangeKind.MODIFIED,
-                beforeSha256 = before?.let(::sha256),
-                afterSha256 = sha256(bytes),
-                sizeBytes = bytes.size.toLong(),
-            )
-            onEvent(AgentMessageEvent(0, "message", AgentMessageRole.ASSISTANT, "working", true))
-            onEvent(decompengine.agent.AgentContextUsageEvent(1, 1024, 8192, 0.125, "USD"))
-            onEvent(AgentFileChangeEvent(2, change))
-            evidence = snapshot()
-            return AgentExecutionResult(
-                AgentStopReason.COMPLETED,
-                "complete",
-                listOf(change),
-                AgentSessionReference(IMPLEMENTATION_ID, "session"),
-                AgentUsage(10, 20, 3, 0, Duration.ofMillis(100)),
-            )
-        }
-
-        override fun executeReceipt(
-            request: AgentExecutionRequest,
-            onEvent: (AgentExecutionEvent) -> Unit,
-        ): AgentExecutionReceipt {
-            val result = execute(request, onEvent)
-            val complete = requireNotNull(evidence)
-            return AgentExecutionReceipt(
-                requestBinding,
-                AgentExecutionOutcome.Returned(result),
-                AcpInvocationEvidenceSnapshot(
-                    factoryProvenance = complete.factoryProvenance,
-                    phaseReached = AcpExecutionLifecyclePhase.FINAL_WORKSPACE_SNAPSHOT,
-                    cleanupDisposition = AcpExecutionCleanupDisposition.VERIFIED,
-                    negotiatedAgent = complete.negotiatedAgent,
-                    wirePromptSha256 = complete.wirePromptSha256,
-                    diagnostics = complete.diagnostics,
-                    filesystemAudit = complete.filesystemAudit,
-                    terminalAudit = complete.terminalAudit,
-                    permissionAudit = complete.permissionAudit,
-                    sandboxEvidence = complete.sandboxEvidence,
-                    completeness = AcpExecutionEvidenceCompleteness(true, true, true),
-                    completeExecutionEvidence = complete,
-                ),
-            )
-        }
-
-        private fun snapshot(): AcpExecutionEvidenceSnapshot = AcpExecutionEvidenceSnapshot(
-            factoryProvenance = factoryProvenance,
-            negotiatedAgent = AcpNegotiatedAgentEvidence(
-                ACP_STABLE_PROTOCOL_VERSION,
-                "archive-test-agent",
-                "1",
-                null,
-                AcpNegotiatedCapabilitiesEvidence(false, false, false, false, false, false, false),
-            ),
-            wirePromptSha256 = wirePromptOverride ?:
-                sha256(renderAgentPrompt(executedRequest.objective, executedRequest.contextInputs).toByteArray()),
-            diagnostics = AcpProcessDiagnostics(
-                pid = 123,
-                exitCode = 0,
-                stderr = "",
-                stderrTruncated = false,
-                producedOutputBytes = 0,
-                producedOutputLimitBytes = 1_024,
-                outputLimitExceeded = false,
-                forcedTermination = false,
-                rootTerminationRequested = false,
-                remainingProcessIds = emptyList(),
-                containment = "linux-bubblewrap",
-                networkIsolated = true,
-                sandboxCleanupVerified = true,
-            ),
-            filesystemAudit = emptyList(),
-            terminalAudit = emptyList(),
-            permissionAudit = emptyList(),
-            sandboxEvidence = AcpSandboxEvidence(
-                provider = "sandbox-evidence-v1",
-                providerVersion = "1",
-                providerExecutableSha256 = "d".repeat(64),
-                providerExecutableMode = 365,
-                resourceLimiterSha256 = "e".repeat(64),
-                scopeSupervisorSha256 = "f".repeat(64),
-                scopeInspectorSha256 = "1".repeat(64),
-                environmentFdOpenerSha256 = "2".repeat(64),
-                securityExecutables = emptyList(),
-                outerAgentLimits = AcpSandboxResourceLimits(),
-                runtimeClosureLimits = AcpRuntimeClosureLimits(),
-                cgroupV2PidsLimited = true,
-                cgroupV2MemoryLimited = true,
-                cgroupV2CpuLimited = true,
-                networkIsolated = true,
-                outerAgentContained = true,
-                nestedUserNamespacesDisabled = true,
-                newSession = true,
-                dieWithParent = true,
-                policySha256 = "3".repeat(64),
-                terminalLimits = null,
-                launches = emptyList(),
-                authorities = emptyList(),
-                terminalAudit = emptyList(),
-                outerProcessOutput = AcpProducedOutputEvidence(1_024, 0, false),
-            ),
-        )
-    }
-
     private companion object {
-        const val IMPLEMENTATION_ID = "archive-test-acp"
         const val SOURCE_PATH = "src/modules/parse.c"
         const val CHECKPOINT_PATH = "reports/modules/parse.json"
         const val EVIDENCE_PATH = "reports/agent-executions/parse.json"
         const val EVIDENCE_KIND = "decomp-engine.reconstruction-acp-execution-receipt"
+        val OWNED_SOURCE_WRITE_RULE = AgentPathRule(
+            AgentWorkspacePath("project", SOURCE_PATH),
+            setOf(AgentOperation.WRITE_FILE, AgentOperation.CREATE_FILE),
+        )
 
         fun sha256(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256")
             .digest(bytes)

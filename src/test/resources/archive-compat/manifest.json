@@ -8,11 +8,88 @@
       "madeBy": "ArchivalPackager.create after ReconstructionAcpEvidenceArchiveVerifierTest ran its scripted ArchiveEvidenceHarness on the synthetic parse_input program."
     },
     {
+      "path": "acp-reconstruction-trees/accepted-generated-c-make-v1.zip",
+      "sha256": "b1a11aeaeeee7891a9aa549391dceb98223a765f059901b50ee979dd20df29fb",
+      "sizeBytes": 11017,
+      "generatedAtCommit": "e2ae38c2f3ac72620537c79855e0995b62b9a8d2",
+      "madeBy": "SourceTreeGenerator.generate with BoundedLlmModuleReconstructor and the production ACP receipt writer of that commit, run by ReconstructionAcpEvidenceArchiveVerifierTest and its scripted ArchiveEvidenceHarness: accepted module, release-complete receipt, generated-c-make-v1 profile. The project tree as generated, before any build, with each file mode kept in its zip entry comment."
+    },
+    {
+      "path": "acp-reconstruction-trees/accepted-generated-c-ninja-v1.zip",
+      "sha256": "ca1ca4c0d5ec06f8d815965ec0bf8d543e87232f0bfd38ddc1ac7db416a2fa98",
+      "sizeBytes": 10976,
+      "generatedAtCommit": "e2ae38c2f3ac72620537c79855e0995b62b9a8d2",
+      "madeBy": "SourceTreeGenerator.generate with BoundedLlmModuleReconstructor and the production ACP receipt writer of that commit, run by ReconstructionAcpEvidenceArchiveVerifierTest and its scripted ArchiveEvidenceHarness: accepted module, release-complete receipt, generated-c-ninja-v1 profile. The project tree as generated, before any build, with each file mode kept in its zip entry comment."
+    },
+    {
+      "path": "acp-reconstruction-trees/evidence-first.zip",
+      "sha256": "c68bcb117469540e6d3d1e90ecf9bbb8d4f79ec3618d2b9808b974b2bf297f57",
+      "sizeBytes": 11890,
+      "generatedAtCommit": "b7db4eddcb8dd73c271bf5e9be44c76532d51bec",
+      "madeBy": "SourceTreeGenerator.generate with BoundedLlmModuleReconstructor and the production ACP receipt writer of that commit, run by AgentExecutionEvidenceTest and its scripted EvidenceHarness (message, tool and permission events, one terminal and one permission audit record): the first accepted project. The project tree as generated, before any build, with each file mode kept in its zip entry comment."
+    },
+    {
+      "path": "acp-reconstruction-trees/evidence-other.zip",
+      "sha256": "e0e65c2c9ddcda5e06abc70ee6e593355bb5690f17be29bfaf665a355a3d8fe6",
+      "sizeBytes": 11891,
+      "generatedAtCommit": "b7db4eddcb8dd73c271bf5e9be44c76532d51bec",
+      "madeBy": "SourceTreeGenerator.generate with BoundedLlmModuleReconstructor and the production ACP receipt writer of that commit, run by AgentExecutionEvidenceTest and its scripted EvidenceHarness (message, tool and permission events, one terminal and one permission audit record): the second, with a different session, message and tool title accepted project. The project tree as generated, before any build, with each file mode kept in its zip entry comment."
+    },
+    {
+      "path": "acp-reconstruction-trees/fallback-all.zip",
+      "sha256": "88c55b0cd6e6ce693a215da5fa7d78e3ad617a2aa02fa348e8cd7dd76d382c5b",
+      "sizeBytes": 10691,
+      "generatedAtCommit": "e2ae38c2f3ac72620537c79855e0995b62b9a8d2",
+      "madeBy": "SourceTreeGenerator.generate with BoundedLlmModuleReconstructor and the production ACP receipt writer of that commit, run by ReconstructionAcpEvidenceArchiveVerifierTest and its scripted ArchiveEvidenceHarness: two modules over a 4,096-character context budget, both fell back before dispatch. The project tree as generated, before any build, with each file mode kept in its zip entry comment."
+    },
+    {
+      "path": "acp-reconstruction-trees/fallback-mixed.zip",
+      "sha256": "b552f08e0044b4b5601f1e089b1deec63561d73a231366e640bf83336f7ca0e1",
+      "sizeBytes": 13720,
+      "generatedAtCommit": "e2ae38c2f3ac72620537c79855e0995b62b9a8d2",
+      "madeBy": "SourceTreeGenerator.generate with BoundedLlmModuleReconstructor and the production ACP receipt writer of that commit, run by ReconstructionAcpEvidenceArchiveVerifierTest and its scripted ArchiveEvidenceHarness: one accepted module and one over a 4,096-character context budget that fell back before dispatch. The project tree as generated, before any build, with each file mode kept in its zip entry comment."
+    },
+    {
+      "path": "acp-reconstruction-trees/four-way-first.zip",
+      "sha256": "0ea1c02806578b72934d8f15a5f68b5789798a16e90c67f0da237108a2a2300f",
+      "sizeBytes": 11140,
+      "generatedAtCommit": "e2ae38c2f3ac72620537c79855e0995b62b9a8d2",
+      "madeBy": "SourceTreeGenerator.generate with BoundedLlmModuleReconstructor and the production ACP receipt writer of that commit, run by LlvmBehaviorCandidateFourWayBindingV2VerifierTest: accepted module for the input digest of \"input-first\", scripted FourWayEvidenceHarness. The project tree as generated, before any build, with each file mode kept in its zip entry comment."
+    },
+    {
+      "path": "acp-reconstruction-trees/four-way-second.zip",
+      "sha256": "ecf83bdd10d9a6bb7e91cc333a9cb8f0bafec9ee4a1c43d77e0610224a848e30",
+      "sizeBytes": 11133,
+      "generatedAtCommit": "e2ae38c2f3ac72620537c79855e0995b62b9a8d2",
+      "madeBy": "SourceTreeGenerator.generate with BoundedLlmModuleReconstructor and the production ACP receipt writer of that commit, run by LlvmBehaviorCandidateFourWayBindingV2VerifierTest: accepted module for the input digest of \"input-second\", scripted FourWayEvidenceHarness. The project tree as generated, before any build, with each file mode kept in its zip entry comment."
+    },
+    {
+      "path": "acp-reconstruction-trees/rejected-generated-c-make-v1.zip",
+      "sha256": "9f682e85362969c5d135efba75e56b2253281a891132bc0558f0844ce8af9a76",
+      "sizeBytes": 10956,
+      "generatedAtCommit": "e2ae38c2f3ac72620537c79855e0995b62b9a8d2",
+      "madeBy": "SourceTreeGenerator.generate with BoundedLlmModuleReconstructor and the production ACP receipt writer of that commit, run by ReconstructionAcpEvidenceArchiveVerifierTest and its scripted ArchiveEvidenceHarness: completed invocation whose candidate was not accepted, generated-c-make-v1 profile. The project tree as generated, before any build, with each file mode kept in its zip entry comment."
+    },
+    {
+      "path": "acp-reconstruction-trees/rejected-generated-c-ninja-v1.zip",
+      "sha256": "89306f542d2e616b6aa15f8124c60d01a6868a47e9254a82823af54e5eaaf74f",
+      "sizeBytes": 10923,
+      "generatedAtCommit": "e2ae38c2f3ac72620537c79855e0995b62b9a8d2",
+      "madeBy": "SourceTreeGenerator.generate with BoundedLlmModuleReconstructor and the production ACP receipt writer of that commit, run by ReconstructionAcpEvidenceArchiveVerifierTest and its scripted ArchiveEvidenceHarness: completed invocation whose candidate was not accepted, generated-c-ninja-v1 profile. The project tree as generated, before any build, with each file mode kept in its zip entry comment."
+    },
+    {
       "path": "acp-repair-source-tree.zip",
       "sha256": "e76492217ddcd0e180b260c6caf6d6b68babfafafe605e98d3b46cba0f04a374",
       "sizeBytes": 109845,
       "generatedAtCommit": "78553189c363bbad8c143f1edf9684cf3d30325f",
       "madeBy": "ArchivalPackager.create after ModuleRevisionGraphTest.releaseRepairFixture completed one accepted ACP repair using its scripted receipt producer."
+    },
+    {
+      "path": "acp-permission-audit-receipt.json",
+      "sha256": "26e9dc142820a3259af90ba24f80aa8ca30344fa64cbdb956733bfb47de321de",
+      "sizeBytes": 9361,
+      "generatedAtCommit": "3b08a663d84908e0945625414b78ab2bc7344b30",
+      "madeBy": "AcpExecutionReceiptDocument.captureOrNull, the production ACP receipt writer of that commit, on the fixed inputs of AcpPermissionAuditReceiptFixture: one release-complete receipt with a permission audit record for every PermissionOptionKind of ACP SDK 0.30.1 and one record without a selection."
     },
     {
       "path": "legacy-mvp/summary/SUMMARY.md",

@@ -1,9 +1,5 @@
 package decompengine.acp
 
-import com.agentclientprotocol.model.FileSystemCapability
-import com.agentclientprotocol.model.ReadTextFileResponse
-import com.agentclientprotocol.model.WriteTextFileResponse
-import com.agentclientprotocol.protocol.AcpExpectedError
 import decompengine.agent.AgentExecutionException
 import decompengine.agent.AgentExecutionRequest
 import decompengine.agent.AgentFailure

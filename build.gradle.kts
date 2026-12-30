@@ -2297,7 +2297,6 @@ v3BoundaryPublicationIsolated.configure { shouldRunAfter(v3BoundaryFinalStagingI
 v3BoundaryCensusIsolated.configure { shouldRunAfter(v3BoundaryPublicationIsolated) }
 
 dependencies {
-    implementation("com.agentclientprotocol:acp:0.30.1")
     implementation("com.fasterxml.jackson.core:jackson-core:2.21.5")
     implementation("io.github.optimumcode:json-schema-validator:0.5.5")
     implementation("net.java.dev.jna:jna:5.19.1")
@@ -2309,6 +2308,7 @@ dependencies {
     implementation("org.xerial:sqlite-jdbc:3.53.2.1")
     implementation("org.tukaani:xz:1.12")
     runtimeOnly("org.slf4j:slf4j-nop:2.0.16")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.9.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
     testImplementation(kotlin("test"))
     implementation("org.apache.commons:commons-compress:1.28.0")

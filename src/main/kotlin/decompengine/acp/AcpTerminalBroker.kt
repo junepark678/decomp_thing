@@ -1,15 +1,5 @@
 package decompengine.acp
 
-import com.agentclientprotocol.model.CreateTerminalResponse
-import com.agentclientprotocol.model.EnvVariable
-import com.agentclientprotocol.model.KillTerminalCommandResponse
-import com.agentclientprotocol.model.ReleaseTerminalResponse
-import com.agentclientprotocol.model.SessionUpdate
-import com.agentclientprotocol.model.TerminalExitStatus
-import com.agentclientprotocol.model.TerminalOutputResponse
-import com.agentclientprotocol.model.ToolCallContent
-import com.agentclientprotocol.model.WaitForTerminalExitResponse
-import com.agentclientprotocol.protocol.AcpExpectedError
 import decompengine.agent.AgentCancellation
 import decompengine.agent.AgentExecutionRequest
 import decompengine.agent.AgentOperation

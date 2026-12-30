@@ -232,3 +232,9 @@ locking. Each scratch checkout and its Gradle home were beneath `build/`.
 | `verify-signatures` split by CDATA, a character reference or an entity, padded, empty or wrapped in CDATA | `check` failed on each |
 | Strict `test --tests decompengine.builtin.BuiltinJournalTest` from an empty Gradle home | Passed: 11 tests, no skips |
 | A dropped or substituted `.asc`, or an extra one, in a repository whose own manifest was rewritten to match | `validate-repository` failed |
+
+The counts above predate #2189, which removed the Agent Client Protocol library and declared
+`kotlinx-coroutines-core` 1.9.0 directly. That `update` only removed entries: the library's 4 modules
+and the 10 modules of kotlin-logging, atomicfu, kotlinx-collections-immutable and kotlinx-io that only
+it used. No version changed. `check` in another empty Gradle home then passed with 185 pinned
+artifacts, 8 of them supplemental, and 184 exact trusted-key rules.

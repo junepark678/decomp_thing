@@ -838,6 +838,11 @@ object SourceTreeGenerator {
                 } catch (failure: ModuleReconstructionEvidencePersistenceException) {
                     restoreAcceptedRevision()
                     throw failure
+                } catch (failure: UnsupportedProviderEvidenceException) {
+                    // No receipt exists for this invocation, so it must not end as an unresolved
+                    // fallback with a checkpoint: restore and stop.
+                    restoreAcceptedRevision()
+                    throw failure
                 } catch (failure: Exception) {
                     if (failure is InterruptedException || Thread.currentThread().isInterrupted) throw failure
                     if (unresolvedOutput) throw failure

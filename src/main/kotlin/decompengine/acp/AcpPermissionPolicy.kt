@@ -1,9 +1,9 @@
 package decompengine.acp
 
-import com.agentclientprotocol.model.PermissionOptionKind
-
+/** Outcome spellings the readers of old ACP receipts accept in a permission audit record. */
 enum class AcpPermissionAuditOutcome { ALLOWED, DENIED, CANCELLED, FAILED }
 
+/** Reason spellings the readers of old ACP receipts accept in a permission audit record. */
 enum class AcpPermissionAuditReason {
     SELECTED,
     DEFAULT_DENY,
@@ -14,16 +14,3 @@ enum class AcpPermissionAuditReason {
     INVALID_DECIDER_SELECTION,
     DECIDER_FAILED,
 }
-
-/** No title, raw input/output, option label, or option id is retained. */
-data class AcpPermissionAuditRecord(
-    val sequence: Long,
-    val sessionId: String,
-    val toolCallIdSha256: String,
-    val offeredOptionCount: Int,
-    val selectedOptionIdSha256: String?,
-    val selectedKind: PermissionOptionKind?,
-    val outcome: AcpPermissionAuditOutcome,
-    val reason: AcpPermissionAuditReason,
-    val authorityExpanded: Boolean,
-)

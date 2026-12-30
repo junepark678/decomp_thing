@@ -1,6 +1,6 @@
 # Module reconstruction acceptance
 
-The configured ACP harness receives the deterministic module target, recovered
+The built-in harness receives the deterministic module target, recovered
 evidence for its owned entities, the supplied observed behavior, required module
 interfaces, and explicit build and acceptance instructions. The implementation
 target must match the profile's editable `module-implementation` declaration.
@@ -8,9 +8,16 @@ Selected interfaces are inline prompt snapshots; the one implementation is
 writable and no project files are readable by the provider. The workflow
 retains the invocation receipt before interpreting the agent's result.
 
+The receipt is the built-in harness's own. Projects made with the former ACP
+harness keep their ACP receipts; the readers and the archive verifier still
+accept them, but no workflow writes one any more. An invocation that returns
+provider evidence of any other kind stops the generation request with an
+internal error: the workflow restores the source and writes no checkpoint and
+no receipt for it.
+
 A successful agent turn is a candidate revision. Acceptance requires exact
-agreement between its source bytes and reported change, complete ACP release
-evidence, attributable definitions for every owned entity, no generic placeholder
+agreement between its source bytes and reported change, a release-complete
+execution receipt, attributable definitions for every owned entity, no generic placeholder
 definitions or undefined decompiler types, and the generated-C compiler gate.
 The compiler uses the profile's driver and flags, including mandatory `-Werror`,
 and compiles the module to `/dev/null`. Its execution uses the profile's time and
@@ -35,8 +42,9 @@ does not by itself establish production release eligibility; #64 tracks the
 qualified contained compiler and complete input/output artifact closure.
 
 If a retry fails validation or is cancelled, the workflow restores the preceding
-accepted source and ACP receipt and keeps its checkpoint. A rejected attempt is
-recorded under `reports/modules/<module>.attempt.json`; a returned ACP receipt is
+accepted source and its execution receipt and keeps its checkpoint. That receipt is
+an ACP receipt when the accepted revision comes from an older project. A rejected attempt is
+recorded under `reports/modules/<module>.attempt.json`; the receipt its invocation returned is
 retained beside it as `<module>.attempt.execution.json`. A rejection aborts the
 generation request, preserving the accepted revision rather than publishing an
 invalid replacement. A successful retry or reuse removes these temporary attempt

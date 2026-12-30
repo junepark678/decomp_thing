@@ -1,6 +1,5 @@
 package decompengine.project
 
-import com.agentclientprotocol.model.PermissionOptionKind
 import decompengine.acp.ACP_CLIENT_IMPLEMENTATION_NAME
 import decompengine.acp.ACP_CLIENT_IMPLEMENTATION_VERSION
 import decompengine.acp.ACP_KOTLIN_SDK_VERSION
@@ -1945,7 +1944,9 @@ internal object ReconstructionAcpEvidenceArchiveVerifier {
         AcpPermissionAuditOutcome.entries.mapTo(linkedSetOf()) { it.wireName() }
     private val PERMISSION_AUDIT_REASONS =
         AcpPermissionAuditReason.entries.mapTo(linkedSetOf()) { it.wireName() }
-    private val PERMISSION_OPTION_KINDS = PermissionOptionKind.entries.mapTo(linkedSetOf()) { it.wireName() }
+    // Frozen: these four spellings are the only option kinds an ACP receipt ever recorded. No
+    // production code writes one any more, so the set can never grow.
+    private val PERMISSION_OPTION_KINDS = setOf("allow-once", "allow-always", "reject-once", "reject-always")
 
     private val CHECKPOINT_V3_FIELDS = setOf(
         "schemaVersion", "fingerprint", "sourceSha256", "generator", "reconstructorIdentity",

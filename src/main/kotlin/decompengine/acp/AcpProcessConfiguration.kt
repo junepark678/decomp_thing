@@ -1,13 +1,16 @@
 package decompengine.acp
 
-/** The exact Maven Central release used for stable ACP v1 bindings and JSON-RPC plumbing. */
+/**
+ * The ACP library release the former client was built on. The library is no longer a dependency;
+ * retained receipts and harness descriptors record this version, and their readers compare with it.
+ */
 const val ACP_KOTLIN_SDK_VERSION: String = "0.30.1"
 
-/** Client identity sent during initialize and retained verbatim in archival execution evidence. */
+/** Client identity the former client sent during initialize; retained receipts hold it verbatim. */
 const val ACP_CLIENT_IMPLEMENTATION_NAME: String = "decomp_engine"
 const val ACP_CLIENT_IMPLEMENTATION_VERSION: String = "0.1.0"
 
-/** ACP v2 is a draft and is deliberately not included in this client's supported-version set. */
+/** The only protocol version retained receipts and harness descriptors may name. */
 const val ACP_STABLE_PROTOCOL_VERSION: Int = 1
 
 enum class AcpEnvironmentProvenance {
@@ -24,20 +27,3 @@ data class AcpEnvironmentValue(
         require('\u0000' !in value) { "ACP environment values must not contain NUL" }
     }
 }
-
-data class AcpProcessDiagnostics(
-    val pid: Long,
-    val exitCode: Int?,
-    val stderr: String,
-    val stderrTruncated: Boolean,
-    /** Saturating count of bytes consumed from the agent's stdout and stderr pipes. */
-    val producedOutputBytes: Long,
-    val producedOutputLimitBytes: Long,
-    val outputLimitExceeded: Boolean,
-    val forcedTermination: Boolean,
-    val rootTerminationRequested: Boolean,
-    val remainingProcessIds: List<Long>,
-    val containment: String,
-    val networkIsolated: Boolean,
-    val sandboxCleanupVerified: Boolean,
-)

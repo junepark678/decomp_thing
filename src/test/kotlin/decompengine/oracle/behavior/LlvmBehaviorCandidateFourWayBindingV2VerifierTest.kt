@@ -1,44 +1,10 @@
 package decompengine.oracle.behavior
 
-import decompengine.acp.ACP_KOTLIN_SDK_VERSION
-import decompengine.acp.ACP_STABLE_PROTOCOL_VERSION
-import decompengine.acp.AcpExecutionCleanupDisposition
-import decompengine.acp.AcpExecutionEvidenceCompleteness
-import decompengine.acp.AcpExecutionEvidenceSnapshot
-import decompengine.acp.AcpExecutionLifecyclePhase
-import decompengine.acp.AcpHarnessProvenance
-import decompengine.acp.AcpInvocationEvidenceSnapshot
-import decompengine.acp.AcpNegotiatedAgentEvidence
-import decompengine.acp.AcpNegotiatedCapabilitiesEvidence
-import decompengine.acp.AcpProcessDiagnostics
-import decompengine.acp.AcpProducedOutputEvidence
-import decompengine.acp.AcpRuntimeClosureLimits
-import decompengine.acp.AcpSandboxEvidence
-import decompengine.acp.AcpSandboxResourceLimits
-import decompengine.agent.AgentExecutionEvent
-import decompengine.agent.AgentExecutionOutcome
-import decompengine.agent.AgentExecutionReceipt
-import decompengine.agent.AgentExecutionRequest
-import decompengine.agent.AgentExecutionRequestBinding
-import decompengine.agent.AgentExecutionResult
-import decompengine.agent.AgentFileChange
-import decompengine.agent.AgentFileChangeEvent
-import decompengine.agent.AgentFileChangeKind
-import decompengine.agent.AgentHarness
-import decompengine.agent.AgentMessageEvent
-import decompengine.agent.AgentMessageRole
-import decompengine.agent.AgentSessionReference
-import decompengine.agent.AgentStopReason
-import decompengine.agent.AgentUsage
 import decompengine.oracle.core.OracleJson
 import decompengine.oracle.core.OracleSchemas
 import decompengine.oracle.core.StrictJsonLimits
 import decompengine.project.ArchivalPackager
-import decompengine.project.BoundedLlmModuleReconstructor
 import decompengine.project.MakeProjectBuilder
-import decompengine.project.RecoveredFunction
-import decompengine.project.RecoveredProgramModel
-import decompengine.project.SourceTreeGenerator
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Modifier
 import java.nio.file.Files
@@ -46,10 +12,8 @@ import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermission
 import java.nio.file.attribute.PosixFilePermissions
 import java.security.MessageDigest
-import java.time.Duration
 import kotlin.io.path.createDirectories
 import kotlin.io.path.createTempDirectory
-import kotlin.io.path.writeText
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -391,24 +355,10 @@ class LlvmBehaviorCandidateFourWayBindingV2VerifierTest {
 
     private fun createFixture(root: Path, id: String, elfPath: String): FourWayFixture {
         val project = root.resolve("project-$id")
-        val harness = FourWayEvidenceHarness(id)
-        SourceTreeGenerator.generate(
-            RecoveredProgramModel(
-                inputSha256 = sha256("input-$id".toByteArray()),
-                functions = listOf(
-                    RecoveredFunction(
-                        "fn_0000000000401000",
-                        "parse_input",
-                        0x401000UL,
-                        "int parse_input(void)",
-                    ),
-                ),
-            ),
+        // Two accepted ACP projects for different inputs are frozen; no workflow can write one any more.
+        decompengine.project.FrozenAcpProjectTrees.extract(
+            if (id in setOf("second", "parent-race")) "four-way-second" else "four-way-first",
             project,
-            reconstructor = BoundedLlmModuleReconstructor(
-                harness,
-                harnessProvenanceDescriptor = harness.factoryProvenance.stableDescriptor,
-            ),
         )
         assertEquals(0, MakeProjectBuilder.build(project).returnCode)
         val archive = ArchivalPackager.create(project, root.resolve("candidate-$id.zip")).archivePath
@@ -644,142 +594,6 @@ class LlvmBehaviorCandidateFourWayBindingV2VerifierTest {
     }
 
     private fun obj(vararg values: Pair<String, JsonElement>): JsonObject = JsonObject(linkedMapOf(*values))
-
-    private class FourWayEvidenceHarness(id: String) : AgentHarness {
-        private val implementationId = "four-way-test-acp-$id"
-        private var evidence: AcpExecutionEvidenceSnapshot? = null
-        private lateinit var requestBinding: AgentExecutionRequestBinding
-        val factoryProvenance = AcpHarnessProvenance(
-            harness = "acp",
-            implementationId = implementationId,
-            agentExecutionContractVersion = 1,
-            acpProtocolVersion = ACP_STABLE_PROTOCOL_VERSION,
-            acpSdkVersion = ACP_KOTLIN_SDK_VERSION,
-            configurationSha256 = sha256("configuration-$id".toByteArray()),
-            deprecated = false,
-        )
-
-        override fun implementationIdentifier(): String = implementationId
-
-        override fun execute(
-            request: AgentExecutionRequest,
-            onEvent: (AgentExecutionEvent) -> Unit,
-        ): AgentExecutionResult {
-            requestBinding = AgentExecutionRequestBinding.capture(request)
-            val target = request.accessPolicy.pathRules.single { rule ->
-                decompengine.agent.AgentOperation.WRITE_FILE in rule.operations
-            }.path
-            val source = """
-                #include "modules/parse.h"
-                /* fn_0000000000401000 */
-                int parse_input(void) { return 17; }
-            """.trimIndent() + "\n"
-            target.resolve(request.workspaceRoots).writeText(source)
-            val bytes = source.toByteArray()
-            val change = AgentFileChange(
-                target,
-                AgentFileChangeKind.CREATED,
-                beforeSha256 = null,
-                afterSha256 = sha256(bytes),
-                sizeBytes = bytes.size.toLong(),
-            )
-            onEvent(AgentMessageEvent(0, "message", AgentMessageRole.ASSISTANT, "working", true))
-            onEvent(AgentFileChangeEvent(1, change))
-            evidence = snapshot(request)
-            return AgentExecutionResult(
-                AgentStopReason.COMPLETED,
-                "complete",
-                listOf(change),
-                AgentSessionReference(implementationId, "session-$implementationId"),
-                AgentUsage(10, 20, 3, 0, Duration.ofMillis(100)),
-            )
-        }
-
-        override fun executeReceipt(
-            request: AgentExecutionRequest,
-            onEvent: (AgentExecutionEvent) -> Unit,
-        ): AgentExecutionReceipt {
-            val result = execute(request, onEvent)
-            val complete = requireNotNull(evidence)
-            return AgentExecutionReceipt(
-                requestBinding,
-                AgentExecutionOutcome.Returned(result),
-                AcpInvocationEvidenceSnapshot(
-                    factoryProvenance = complete.factoryProvenance,
-                    phaseReached = AcpExecutionLifecyclePhase.FINAL_WORKSPACE_SNAPSHOT,
-                    cleanupDisposition = AcpExecutionCleanupDisposition.VERIFIED,
-                    negotiatedAgent = complete.negotiatedAgent,
-                    wirePromptSha256 = complete.wirePromptSha256,
-                    diagnostics = complete.diagnostics,
-                    filesystemAudit = complete.filesystemAudit,
-                    terminalAudit = complete.terminalAudit,
-                    permissionAudit = complete.permissionAudit,
-                    sandboxEvidence = complete.sandboxEvidence,
-                    completeness = AcpExecutionEvidenceCompleteness(true, true, true),
-                    completeExecutionEvidence = complete,
-                ),
-            )
-        }
-
-        private fun snapshot(request: AgentExecutionRequest): AcpExecutionEvidenceSnapshot = AcpExecutionEvidenceSnapshot(
-            factoryProvenance = factoryProvenance,
-            negotiatedAgent = AcpNegotiatedAgentEvidence(
-                ACP_STABLE_PROTOCOL_VERSION,
-                "four-way-test-agent",
-                "1",
-                null,
-                AcpNegotiatedCapabilitiesEvidence(false, false, false, false, false, false, false),
-            ),
-            wirePromptSha256 = sha256(
-                decompengine.agent.renderAgentPrompt(request.objective, request.contextInputs).toByteArray(),
-            ),
-            diagnostics = AcpProcessDiagnostics(
-                pid = 123,
-                exitCode = 0,
-                stderr = "",
-                stderrTruncated = false,
-                producedOutputBytes = 0,
-                producedOutputLimitBytes = 1_024,
-                outputLimitExceeded = false,
-                forcedTermination = false,
-                rootTerminationRequested = false,
-                remainingProcessIds = emptyList(),
-                containment = "linux-bubblewrap",
-                networkIsolated = true,
-                sandboxCleanupVerified = true,
-            ),
-            filesystemAudit = emptyList(),
-            terminalAudit = emptyList(),
-            permissionAudit = emptyList(),
-            sandboxEvidence = AcpSandboxEvidence(
-                provider = "sandbox-evidence-v1",
-                providerVersion = "1",
-                providerExecutableSha256 = "d".repeat(64),
-                providerExecutableMode = 365,
-                resourceLimiterSha256 = "e".repeat(64),
-                scopeSupervisorSha256 = "f".repeat(64),
-                scopeInspectorSha256 = "1".repeat(64),
-                environmentFdOpenerSha256 = "2".repeat(64),
-                securityExecutables = emptyList(),
-                outerAgentLimits = AcpSandboxResourceLimits(),
-                runtimeClosureLimits = AcpRuntimeClosureLimits(),
-                cgroupV2PidsLimited = true,
-                cgroupV2MemoryLimited = true,
-                cgroupV2CpuLimited = true,
-                networkIsolated = true,
-                outerAgentContained = true,
-                nestedUserNamespacesDisabled = true,
-                newSession = true,
-                dieWithParent = true,
-                policySha256 = "3".repeat(64),
-                terminalLimits = null,
-                launches = emptyList(),
-                authorities = emptyList(),
-                terminalAudit = emptyList(),
-                outerProcessOutput = AcpProducedOutputEvidence(1_024, 0, false),
-            ),
-        )
-    }
 
     private data class FourWayFixture(
         val archive: Path,

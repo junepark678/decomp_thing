@@ -45,6 +45,7 @@ import decompengine.builtin.BuiltinCapturedExecutionEvidence
 import decompengine.builtin.BuiltinLoopEvidence
 import decompengine.builtin.BuiltinStop
 import decompengine.project.AcpExecutionReceiptDocument
+import decompengine.project.acpExecutionReceiptDocumentOrNull
 import decompengine.project.BoundedAgentExecutionEventRecorder
 import decompengine.project.RecoveredFunction
 import decompengine.project.RecoveredProgramModel
@@ -7163,7 +7164,7 @@ class ModuleRevisionGraphTest {
             ),
         )
         return requireNotNull(
-            AcpExecutionReceiptDocument.captureOrNull(
+            acpExecutionReceiptDocumentOrNull(
                 request,
                 sha256("bounded failure".toByteArray()),
                 receipt,
@@ -7295,7 +7296,7 @@ class ModuleRevisionGraphTest {
             ),
         )
         return requireNotNull(
-            AcpExecutionReceiptDocument.captureOrNull(
+            acpExecutionReceiptDocumentOrNull(
                 request,
                 sha256("bounded failure".toByteArray()),
                 receipt,

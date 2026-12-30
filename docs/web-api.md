@@ -2328,7 +2328,8 @@ or no matching revision). A task digest can narrow the page filter instead.
 Provider reasoning (`agent_thought_chunk`, role `thought`) is private. The journal records only
 its position, role, completion and `textOmitted: true`; it never buffers, stores, measures or
 commits to its text. Public projection also withholds `contentSha256`/`chunkCharacters` from
-older thought records. The ACP client never requests reasoning and no workflow depends on it.
+older thought records. The built-in harness reports no reasoning text and no workflow depends on it.
+Journals from runs of the former ACP client are projected under the same rule.
 
 ## Shared redaction, audit and support export
 
