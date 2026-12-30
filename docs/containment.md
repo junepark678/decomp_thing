@@ -804,5 +804,9 @@ can be checked against receipts with chosen contents.
 The Agent Client Protocol library is no longer a dependency. The brokers and the built-in tools exchange small value
 types that `decompengine.acp` declares itself, with the same names and fields as before
 (`ReadTextFileResponse`, `CreateTerminalResponse`, `AcpExpectedError` and the like). `AcpExpectedError` is still the
-checked refusal a broker throws, and a coroutine cancellation is still never turned into one. The coroutine library
-the brokers use is now declared directly, in the version that was locked before.
+checked refusal a broker throws. Tests pin three places where a coroutine cancellation stays a cancellation and does
+not become a refusal: a terminal wait that is cancelled, a captured file read whose caller was cancelled, and a
+cancellation that a broker call raises inside a built-in file tool. This does not hold everywhere. A cancellation
+that arrives while a terminal is being created is recorded as `LAUNCH_FAILED` and reported as a refusal, as it was
+before this change. The coroutine library the brokers use is now declared directly, in the version that was locked
+before.

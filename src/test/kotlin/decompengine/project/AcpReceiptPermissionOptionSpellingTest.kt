@@ -50,10 +50,10 @@ class AcpReceiptPermissionOptionSpellingTest {
     }
 
     @Test
-    fun `accepted spellings are exactly the option kinds of the ACP SDK in receipt spelling`() {
-        val sdkKinds = PermissionOptionKind.entries.map { it.name.lowercase().replace('_', '-') }
+    fun `accepted spellings are exactly the option kinds the kept ACP receipt writer can record`() {
+        val writerKinds = PermissionOptionKind.entries.map { it.name.lowercase().replace('_', '-') }
 
-        assertEquals(ACCEPTED, sdkKinds)
+        assertEquals(ACCEPTED, writerKinds)
     }
 
     @Test
