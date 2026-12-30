@@ -515,24 +515,46 @@ class AgentExecutionEvidenceTest {
     @Test
     fun `malformed peer text persists as an injective partial v2 commitment`() {
         val temp = createTempDirectory("acp-malformed-receipt-")
-        val project = temp.resolve("project")
         val malformed = "peer-\uD800-text"
-        val harness = BuiltinOutcomeHarness(malformed)
 
-        val manifest = SourceTreeGenerator.generate(
-            evidenceModel(),
-            project,
-            reconstructor = BoundedLlmModuleReconstructor(
-                harness,
-                harnessProvenanceDescriptor = harness.factoryProvenance.stableDescriptor,
-            ),
-        )
+        // A complete built-in invocation whose assistant message carries the given text. Apart
+        // from that text the two runs are the same, so the text alone decides the outcome.
+        fun generate(name: String, messageText: String): Pair<Path, SourceTreeManifest> {
+            val project = temp.resolve(name)
+            val (scripted, provenance) = ScriptedBuiltinReconstruction.harness()
+            var messages = 0
+            val harness = object : AgentHarness by scripted {
+                override fun executeReceipt(
+                    request: AgentExecutionRequest,
+                    onEvent: (AgentExecutionEvent) -> Unit,
+                ): AgentExecutionReceipt = scripted.executeReceipt(request) { event ->
+                    onEvent(if (event is AgentMessageEvent) event.copy(textDelta = messageText).also { messages++ } else event)
+                }
+            }
+            val manifest = SourceTreeGenerator.generate(
+                evidenceModel(),
+                project,
+                reconstructor = BoundedLlmModuleReconstructor(harness, harnessProvenanceDescriptor = provenance.stableDescriptor),
+            )
+            assertTrue(messages > 0, "$name: the scripted invocation reported no assistant message")
+            return project to manifest
+        }
 
+        val (validProject, validManifest) = generate("valid", "peer-text")
+        val validReceipt = validProject.resolve("reports/agent-executions/parse.json").readText()
+        assertTrue(validReceipt.contains("\"releaseComplete\":true"))
+        assertFalse(validReceipt.contains("\"encoding\":\"jvm-utf16be\""))
+        assertTrue(validManifest.unresolvedImplementationIds.isEmpty())
+        assertTrue(validProject.resolve("reports/modules/parse.json").readText().contains("\"accepted\": true"))
+        verifyReconstructionReceipts(validProject)
+
+        val (project, manifest) = generate("malformed", malformed)
         val text = project.resolve("reports/agent-executions/parse.json").readText()
         assertTrue(text.contains("\"encoding\":\"jvm-utf16be\""))
         assertTrue(text.contains("\"releaseComplete\":false"))
         assertFalse(text.contains(malformed))
         assertTrue("fn_0000000000401000" in manifest.unresolvedImplementationIds)
+        assertTrue(project.resolve("reports/modules/parse.json").readText().contains("\"accepted\": false"))
         assertFailsWith<Exception> {
             ArchivalPackager.create(project, temp.resolve("malformed.zip"))
         }
@@ -666,6 +688,19 @@ class AgentExecutionEvidenceTest {
         fun digest(value: String): String = java.security.MessageDigest.getInstance("SHA-256")
             .digest(value.toByteArray())
             .joinToString("") { "%02x".format(it) }
+    }
+
+    /** The reader of reconstruction receipts, on the project as the archive gate calls it. */
+    private fun verifyReconstructionReceipts(project: Path) {
+        val profile = GeneratedCMakeReconstructionProfile.descriptor
+        val manifest = SourceTreeManifestReader.read(project, profile)
+        ReconstructionAcpEvidenceArchiveVerifier.verify(
+            project,
+            manifest.files.associate { it.path to sha256(project.resolve(it.path).readBytes()) },
+            manifest.files.associate { it.path to Files.size(project.resolve(it.path)) },
+            manifest,
+            profile,
+        )
     }
 
     private fun evidenceModel(): RecoveredProgramModel = RecoveredProgramModel(

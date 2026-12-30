@@ -163,6 +163,8 @@ internal class AcpExecutionReceiptDocument private constructor(
                     loop.stop in setOf(BuiltinStop.COMPLETED, BuiltinStop.VALIDATION_REQUIRED) &&
                     loop.cleanupComplete && loop.modelCalls > 0 &&
                     loop.toolCalls > 0 && events.complete && events.observedEventCount == events.events.size.toLong() &&
+                    // The reader accepts only UTF-8 text commitments in a release-complete receipt.
+                    events.events.all(ArchivedAgentEvent::receiptTextUtf8) &&
                     eventChanges == returned.changes && candidates == returned.changes && toolAudit != null &&
                     loop.modelCalls <= request.limits.maxTurns && returned.usage?.let { usage ->
                         usage.inputTokens == loop.inputTokens && usage.outputTokens == loop.outputTokens &&
