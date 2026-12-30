@@ -795,5 +795,14 @@ authentication and configuration inventories, and the provider broker with its T
 [the agent execution contract](agent-execution-contract.md).
 
 Receipts, archives and repair histories that earlier runs wrote stay readable. Their readers and verifiers are
-unchanged. The writer for that receipt format also stays in the program, because the reconstruction, repair and patch
-workflows call it for any harness that returns evidence of that kind.
+unchanged, and frozen copies under `src/test/resources/archive-compat/` keep them tested. The writer for that receipt
+format left the program with the client. The reconstruction, repair and patch workflows write a receipt for the
+built-in route only. Provider evidence of any other kind is a defect in the caller: the workflow stops with a fixed
+internal error and does not continue without a receipt. The tests keep a copy of the old writer so that the readers
+can be checked against receipts with chosen contents.
+
+The Agent Client Protocol library is no longer a dependency. The brokers and the built-in tools exchange small value
+types that `decompengine.acp` declares itself, with the same names and fields as before
+(`ReadTextFileResponse`, `CreateTerminalResponse`, `AcpExpectedError` and the like). `AcpExpectedError` is still the
+checked refusal a broker throws, and a coroutine cancellation is still never turned into one. The coroutine library
+the brokers use is now declared directly, in the version that was locked before.
