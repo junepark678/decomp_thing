@@ -324,18 +324,21 @@ specific fixtures, compiler names, flags, commands, paths, or expected behavior 
 revision or transaction API. Real-toolchain benchmark evidence is external acceptance evidence for a
 profile/strategy combination, not a prerequisite for the generic graph invariants above.
 
-## ACP repair integration verification
+## Repair integration verification
 
-`TraceGuidedRepairAcpIntegrationTest` runs the same compile repair, behavior repair, compile-breaking
-candidate, and retained-case regression through both a deterministic fake client and a benign ACP v1
-agent. The scripted agent uses the production contained process boundary and bounded captured
-filesystem callbacks, verifies dependency-relevant context and exact retained stdin, and produces
-receipt-bound edits. The tests reopen canonical state, compare all source preimages after rejection,
-and inspect receipt digests, provider/version/session commitments, request limits, streamed events,
-filesystem audits, changes, and acceptance assessments. Separate terminal cases cover no-change,
-refusal, limits, and process crash without advancing the accepted head. Ordinary terminal and
+`TraceGuidedRepairIntegrationTest` runs a compile repair, a behavior repair, a compile-breaking
+candidate, and a retained-case regression through a deterministic captured repair client. The client
+verifies dependency-relevant context and exact retained stdin. The tests reopen canonical state,
+check that every retained input was validated, compare all source preimages after rejection, and
+check the rejected history. `TraceGuidedRepairTest` covers terminal outcomes that persist a receipt
+without advancing the accepted head. Ordinary terminal and
 validation exceptions reconcile their rejected history before returning when projection storage is
 available; the canonical graph remains authoritative if projection persistence fails.
+
+The same four cases formerly also ran through a scripted agent of the external-agent client inside
+the sandbox, and a fifth case covered that agent's terminal outcomes. Those parts were removed with
+the client in [#2188](https://github.com/minsago-elite/decomp_thing/issues/2188). The sandbox itself
+is covered by the suites listed in [the containment guide](containment.md#what-uses-this-code).
 
 The public session facade preserves invocation bindings and publication mode in detached returned
 iterations. A completed result with a verified unchanged workspace is distinct from an invalid edit.
@@ -343,9 +346,9 @@ iterations. A completed result with a verified unchanged workspace is distinct f
 Run the focused gate with:
 
 ```sh
-DECOMP_REQUIRE_LIVE_ACP_CONTRACT=1 ./gradlew test \
+./gradlew test \
   --tests decompengine.repair.TraceGuidedRepairTest \
-  --tests decompengine.repair.TraceGuidedRepairAcpIntegrationTest \
+  --tests decompengine.repair.TraceGuidedRepairIntegrationTest \
   --tests decompengine.repair.SecureRepairSessionProjectionTest
 ```
 

@@ -24,14 +24,15 @@ hash a regular file once. Declared sizes are checked before opening content, and
 streamed bytes are charged before hashing so file growth cannot evade the byte
 caps. A read may consume at most one fixed hash buffer beyond the remaining budget
 before rejecting it. Initial and final snapshots have separate budgets. Either
-limit failure returns RESOURCE_EXHAUSTED with the snapshot phase and limit category,
-never a partial change list. Final-component symlinks are not followed when opening
+limit failure raises `WorkspaceSnapshotLimitExceeded` with the limit category,
+never a partial snapshot or change list. Final-component symlinks are not followed when opening
 content. Hashing uses the shared Linux descriptor boundary: open and retain each
 directory component, authorize the regular file relative to its parent, then
 stream the still-owned file through its kernel descriptor with a 64 KiB buffer.
 Before returning a digest, recheck file key/size/modification time and descriptor
 identity, and reopen the named directory/file chain to verify its bindings.
-Unavailable or changed bindings fail with a bounded workspace-violation reason.
+Unavailable or changed bindings fail with a bounded reason in
+`WorkspaceSnapshotInvalidEntry`.
 Discovery also uses directory-relative entry opens and directory listings through
 owned handles. Workspace roots stay pinned through the scan, hashes must match
 the discovered file identity, and each named root is revalidated before returning.
@@ -43,14 +44,22 @@ target preserves the existing creation behavior. These checks do not make the
 multi-file observation atomic or establish a complete concurrent-mutation matrix.
 Encountered symlinks (including dangling links) and special files are rejected
 instead of being omitted by a regular-file filter. A directory entry that
-disappears or cannot be inspected also fails the scan. These failures become
-WORKSPACE_VIOLATION with a bounded phase/reason diagnostic and no partial changes.
+disappears or cannot be inspected also fails the scan. These failures raise
+`WorkspaceSnapshotInvalidEntry` with a bounded reason and no partial changes.
 A missing explicitly authorized target remains eligible for later creation;
 ordinary directory entries are counted and recursive rules traverse them.
 The final snapshot is collected after process and sandbox cleanup. Its private
 `WorkspaceSnapshot.diff` reports created, modified, or deleted files in canonical
 root/path order and checks the corresponding `CREATE_FILE`, `WRITE_FILE`, or
 `DELETE_FILE` operation against the exact `AgentAccessPolicy`.
+
+The snapshot gives a limit refusal or an invalid entry no failure kind of its own.
+The removed external-agent client reported them as RESOURCE_EXHAUSTED and
+WORKSPACE_VIOLATION with the snapshot phase. The built-in harness has no such
+mapping: an initial or final snapshot that fails this way ends the invocation as
+failed with kind INTERNAL and `builtinStop=TOOL_FAILED`, and a failed outcome
+carries no change list. A snapshot cut short by cancellation or the wall deadline
+is reported as that stop instead.
 
 There is no special evidence-path exemption in this diff. A profile role does
 not grant permission by itself. A rename is not an independently authorized move:
@@ -74,12 +83,14 @@ need their complete shared profile contract and qualification.
 The final report is attached to the invocation-bound execution receipt. A
 successful prompt stop reason does not remove failures in cleanup, final snapshot
 collection, or the caller's later source/build/behavior validation.
-Focused harness tests cover oversized initial input before process launch and
-host-injected text-file growth at a post-cleanup final-snapshot checkpoint after a
-benign completed turn. The latter must fail final snapshotting with verified
-process/sandbox cleanup and without complete execution evidence or a returned
-partial change list. This is deterministic fault injection, not a claim that an
-agent bypassed the independent filesystem or protocol-frame limits.
+`WorkspaceSnapshotLimitsTest` covers an oversized file, the aggregate byte cap, the
+entry and file counts, and a file that grows past its declared size or the remaining
+aggregate budget while it is hashed; each must refuse without a partial snapshot.
+`WorkspaceSnapshotBudgetTest` covers cancellation and the wall deadline, and
+`BuiltinProductionHarnessSnapshotTest` covers a stop that arrives during or after
+the built-in harness's final snapshot. The growth case is deterministic fault
+injection, not a claim that an agent bypassed the independent filesystem limits.
+No test drives a snapshot limit refusal through the built-in harness end to end.
 
 ## Captured repair
 
