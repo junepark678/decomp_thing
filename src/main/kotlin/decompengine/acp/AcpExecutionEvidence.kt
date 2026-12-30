@@ -190,12 +190,6 @@ class AcpInvocationEvidenceSnapshot(
     }
 }
 
-/** Implemented by ACP harnesses that can publish a coherent snapshot after a successful turn. */
-@Deprecated("Use the invocation-bound AgentHarness.executeReceipt result")
-interface AcpExecutionEvidenceSource {
-    fun latestAcpExecutionEvidence(): AcpExecutionEvidenceSnapshot?
-}
-
 private fun requireBoundedPeerIdentity(label: String, value: String, required: Boolean) {
     require(!required || value.isNotBlank()) { "$label must not be blank" }
     require(value.toByteArray(StandardCharsets.UTF_8).size <= MAXIMUM_NEGOTIATED_IDENTITY_BYTES) {

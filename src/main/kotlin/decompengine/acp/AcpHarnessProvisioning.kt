@@ -6,19 +6,13 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.InvalidPathException
 import java.nio.file.Path
 import java.security.MessageDigest
-import java.time.Duration
-
-internal data class ProvisionedAcpHarness(
-    val configuration: AcpProcessConfiguration,
-    val canonicalSha256: String,
-)
 
 internal data class ProvisionedAcpSandbox(
     val configuration: AcpLinuxSandboxConfiguration,
     val canonicalSha256: String,
 )
 
-/** Strict, bounded provisioning for the complete static ACP process/sandbox authority. */
+/** Strict, bounded parsing of the operator-owned sandbox document. No agent process is configured here. */
 internal object AcpHarnessProvisioning {
     /**
      * Reads only the operator-owned containment configuration. Validation providers share the
@@ -41,256 +35,6 @@ internal object AcpHarnessProvisioning {
         return ProvisionedAcpSandbox(
             parseSandbox(root.requiredObject("sandbox", "ACP configuration"), executable),
             sha256(root.canonicalJson().toByteArray(StandardCharsets.UTF_8)),
-        )
-    }
-
-    fun load(configuredPath: String, hostEnvironment: Map<String, String>): ProvisionedAcpHarness {
-        return load(configuredPath, hostEnvironment, null)
-    }
-
-    internal fun loadForTesting(
-        configuredPath: String,
-        hostEnvironment: Map<String, String>,
-        readHook: AcpProvisioningReadTestHook,
-    ): ProvisionedAcpHarness = load(configuredPath, hostEnvironment, readHook)
-
-    private fun load(
-        configuredPath: String,
-        hostEnvironment: Map<String, String>,
-        readHook: AcpProvisioningReadTestHook?,
-    ): ProvisionedAcpHarness {
-        val path = provisioningPath(configuredPath)
-        val bytes = readOwnerPrivateFile(path, "ACP_CONFIG_FILE", MAXIMUM_ACP_CONFIG_BYTES, readHook)
-        val text = try {
-            StandardCharsets.UTF_8.newDecoder()
-                .onMalformedInput(CodingErrorAction.REPORT)
-                .onUnmappableCharacter(CodingErrorAction.REPORT)
-                .decode(ByteBuffer.wrap(bytes))
-                .toString()
-        } catch (failure: Exception) {
-            throw IllegalArgumentException("ACP configuration must be strict UTF-8", failure)
-        }
-        val document = BoundedProvisioningJsonParser(text).parse()
-        val configuration = parseConfiguration(document, hostEnvironment)
-        val canonical = document.canonicalJson().toByteArray(StandardCharsets.UTF_8)
-        return ProvisionedAcpHarness(configuration, sha256(canonical))
-    }
-
-    private fun parseConfiguration(
-        document: ProvisioningJsonValue,
-        hostEnvironment: Map<String, String>,
-    ): AcpProcessConfiguration {
-        val root = document.requireObject("ACP configuration")
-        val schemaVersion = root.requiredInt("schemaVersion", 1..Int.MAX_VALUE, "ACP configuration")
-        require(schemaVersion == CONFIG_SCHEMA_VERSION) {
-            "unsupported ACP configuration schemaVersion $schemaVersion; migrate to schemaVersion 2"
-        }
-        root.requireExactKeys(ROOT_KEYS, "ACP configuration")
-        val implementationId = root.requiredString("implementationId", MAXIMUM_IDENTIFIER_BYTES, "ACP configuration")
-        require(implementationId.matches(Regex("[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}"))) {
-            "ACP implementationId must use portable identifier syntax"
-        }
-
-        val agent = root.requiredObject("agent", "ACP configuration")
-        agent.requireExactKeys(AGENT_KEYS, "ACP agent configuration")
-        require(!agent.requiredBoolean("inheritParentEnvironment", "ACP agent configuration")) {
-            "ACP inheritParentEnvironment must be false"
-        }
-        require(agent.requiredString("permissionMode", 64, "ACP agent configuration") == "default-deny") {
-            "ACP permissionMode must be default-deny"
-        }
-        val executable = agent.requiredPath("executable", "ACP agent configuration")
-        val arguments = agent.requiredArray("arguments", MAXIMUM_SANDBOX_ARGUMENTS - 1, "ACP agent configuration")
-            .mapIndexed { index, value ->
-                value.requireString("ACP agent argument $index", MAXIMUM_CONFIG_STRING_BYTES)
-            }
-        val environment = parseEnvironment(agent.requiredArray(
-            "environment",
-            MAXIMUM_SANDBOX_ENVIRONMENT_BINDINGS,
-            "ACP agent configuration",
-        ), hostEnvironment)
-        val capabilities = parseCapabilities(agent.requiredArray(
-            "requiredCapabilities",
-            AcpRequiredAgentCapability.entries.size,
-            "ACP agent configuration",
-        ))
-        val timeouts = parseTimeouts(agent.requiredObject("timeoutsMillis", "ACP agent configuration"))
-        val protocolLimits = agent.requiredObject("protocolLimits", "ACP agent configuration")
-        protocolLimits.requireExactKeys(PROTOCOL_LIMIT_KEYS, "ACP protocol limits")
-        val filesystemLimits = agent.requiredObject("filesystemLimits", "ACP agent configuration")
-        filesystemLimits.requireExactKeys(FILESYSTEM_LIMIT_KEYS, "ACP filesystem limits")
-
-        val sandbox = parseSandbox(root.requiredObject("sandbox", "ACP configuration"), executable)
-        val sessionPreferences = parseSessionPreferences(root.requiredObject("session", "ACP configuration"))
-        return AcpProcessConfiguration(
-            executable = executable,
-            arguments = arguments,
-            environment = environment,
-            inheritParentEnvironment = false,
-            requiredAgentCapabilities = capabilities,
-            timeouts = timeouts,
-            maximumFrameBytes = protocolLimits.requiredInt(
-                "maximumFrameBytes",
-                1..MAXIMUM_ACP_FRAME_BYTES,
-                "ACP protocol limits",
-            ),
-            maximumProtocolFrames = protocolLimits.requiredInt(
-                "maximumProtocolFrames",
-                1..MAXIMUM_ACP_PROTOCOL_FRAMES,
-                "ACP protocol limits",
-            ),
-            maximumStderrBytes = protocolLimits.requiredInt(
-                "maximumStderrBytes",
-                1..MAXIMUM_ACP_STDERR_BYTES,
-                "ACP protocol limits",
-            ),
-            implementationId = implementationId,
-            filesystemLimits = AcpFilesystemLimits(
-                maximumReadBytes = filesystemLimits.requiredInt(
-                    "maximumReadBytes",
-                    1..MAXIMUM_CONFIGURED_FILESYSTEM_BYTES,
-                    "ACP filesystem limits",
-                ),
-                maximumWriteBytes = filesystemLimits.requiredInt(
-                    "maximumWriteBytes",
-                    1..MAXIMUM_CONFIGURED_FILESYSTEM_BYTES,
-                    "ACP filesystem limits",
-                ),
-            ),
-            sandboxBoundary = sandbox,
-            // Terminal authority contains workflow-created staging identities and cannot safely be
-            // provisioned statically. Workflow wiring must derive it from the exact request.
-            terminalPolicy = null,
-            permissionDecider = AcpNonInteractivePermissionDecider.DEFAULT_DENY,
-            sessionPreferences = sessionPreferences,
-            expectedExecutableManifestSha256 = agent.requiredSha256(
-                "expectedExecutableManifestSha256",
-                "ACP agent configuration",
-            ),
-        )
-    }
-
-    private fun parseSessionPreferences(value: ProvisioningJsonObject): AcpSessionPreferences {
-        value.requireAllowedKeys(
-            allowed = SESSION_KEYS,
-            required = SESSION_REQUIRED_KEYS,
-            label = "ACP session configuration",
-        )
-        val options = value.requiredArray(
-            "configOptions",
-            MAXIMUM_CONFIGURED_ACP_SESSION_OPTIONS,
-            "ACP session configuration",
-        ).mapIndexed { index, raw ->
-            val option = raw.requireObject("ACP session config option $index")
-            option.requireExactKeys(SESSION_CONFIG_OPTION_KEYS, "ACP session config option $index")
-            val id = option.requiredString(
-                "id",
-                MAXIMUM_ACP_SESSION_PREFERENCE_ID_BYTES,
-                "ACP session config option $index",
-            )
-            val type = option.requiredString("type", 16, "ACP session config option $index")
-            val configuredValue = when (type) {
-                "select" -> AcpSessionConfigValue.Select(
-                    option.requiredString(
-                        "value",
-                        MAXIMUM_ACP_SESSION_PREFERENCE_ID_BYTES,
-                        "ACP session config option $index",
-                    ),
-                )
-                "boolean" -> AcpSessionConfigValue.BooleanValue(
-                    option.requiredBoolean("value", "ACP session config option $index"),
-                )
-                else -> throw IllegalArgumentException(
-                    "ACP session config option $index has an unsupported type",
-                )
-            }
-            AcpSessionConfigPreference(id, configuredValue)
-        }
-        return AcpSessionPreferences(
-            modelId = value.optionalNullableString(
-                "modelId",
-                MAXIMUM_ACP_SESSION_PREFERENCE_ID_BYTES,
-                "ACP session configuration",
-            ),
-            modeId = value.optionalNullableString(
-                "modeId",
-                MAXIMUM_ACP_SESSION_PREFERENCE_ID_BYTES,
-                "ACP session configuration",
-            ),
-            configOptions = options,
-        )
-    }
-
-    private fun parseEnvironment(
-        values: List<ProvisioningJsonValue>,
-        hostEnvironment: Map<String, String>,
-    ): Map<String, AcpEnvironmentValue> {
-        val result = LinkedHashMap<String, AcpEnvironmentValue>()
-        values.forEachIndexed { index, value ->
-            val entry = value.requireObject("ACP environment entry $index")
-            val name = entry.requiredString("name", MAXIMUM_ENVIRONMENT_NAME_BYTES, "ACP environment entry $index")
-            require(name.matches(Regex("[A-Za-z_][A-Za-z0-9_]*"))) {
-                "ACP environment entry $index has an invalid name"
-            }
-            require(name !in result) { "ACP environment contains a duplicate name" }
-            val provenanceText = entry.requiredString("provenance", 16, "ACP environment entry $index")
-            val (provenance, configuredValue) = when (provenanceText) {
-                "public" -> {
-                    entry.requireExactKeys(PUBLIC_ENVIRONMENT_KEYS, "ACP environment entry $index")
-                    AcpEnvironmentProvenance.PUBLIC to entry.requiredString(
-                        "value",
-                        MAXIMUM_CONFIG_STRING_BYTES,
-                        "ACP environment entry $index",
-                    )
-                }
-                "secret" -> {
-                    entry.requireExactKeys(SECRET_ENVIRONMENT_KEYS, "ACP environment entry $index")
-                    val sourceName = entry.requiredString(
-                        "valueFromEnvironment",
-                        MAXIMUM_ENVIRONMENT_NAME_BYTES,
-                        "ACP environment entry $index",
-                    )
-                    require(sourceName.matches(Regex("[A-Za-z_][A-Za-z0-9_]*"))) {
-                        "ACP environment entry $index has an invalid secret source name"
-                    }
-                    val secret = hostEnvironment[sourceName]
-                        ?: throw IllegalArgumentException(
-                            "ACP environment entry $index requires an unavailable secret source",
-                        )
-                    AcpEnvironmentProvenance.SECRET to secret
-                }
-                else -> throw IllegalArgumentException(
-                    "ACP environment entry $index provenance must be public or secret",
-                )
-            }
-            result[name] = AcpEnvironmentValue(configuredValue, provenance)
-        }
-        return result
-    }
-
-    private fun parseCapabilities(values: List<ProvisioningJsonValue>): Set<AcpRequiredAgentCapability> {
-        val byWireName = AcpRequiredAgentCapability.entries.associateBy(AcpRequiredAgentCapability::diagnosticName)
-        val result = linkedSetOf<AcpRequiredAgentCapability>()
-        values.forEachIndexed { index, value ->
-            val wireName = value.requireString("ACP required capability $index", 128)
-            val capability = byWireName[wireName]
-                ?: throw IllegalArgumentException("unknown ACP required capability at index $index")
-            require(result.add(capability)) { "duplicate ACP required capability at index $index" }
-        }
-        return result
-    }
-
-    private fun parseTimeouts(value: ProvisioningJsonObject): AcpLifecycleTimeouts {
-        value.requireExactKeys(TIMEOUT_KEYS, "ACP lifecycle timeouts")
-        fun duration(name: String): Duration = Duration.ofMillis(
-            value.requiredLong(name, 1L..MAXIMUM_TIMEOUT_MILLIS, "ACP lifecycle timeouts"),
-        )
-        return AcpLifecycleTimeouts(
-            startup = duration("startup"),
-            request = duration("request"),
-            cancellationGrace = duration("cancellationGrace"),
-            transportDrainGrace = duration("transportDrainGrace"),
-            shutdown = duration("shutdown"),
         )
     }
 
@@ -403,21 +147,6 @@ internal object AcpHarnessProvisioning {
                 "ACP $group runtime mount $index",
             ),
         )
-    }
-
-    private fun provisioningPath(configuredPath: String): Path {
-        val path = try {
-            Path.of(configuredPath)
-        } catch (failure: InvalidPathException) {
-            throw IllegalArgumentException("ACP_CONFIG_FILE is not a valid path", failure)
-        }
-        require(path.isAbsolute && path == path.normalize()) {
-            "ACP_CONFIG_FILE must be an absolute normalized path"
-        }
-        require(utf8Length(path.toString()) <= MAXIMUM_SANDBOX_PATH_BYTES) {
-            "ACP_CONFIG_FILE exceeds the path-byte limit"
-        }
-        return path
     }
 }
 
@@ -650,17 +379,6 @@ private fun ProvisioningJsonObject.requireExactKeys(expected: Set<String>, label
     require(unknown.isEmpty()) { "$label contains an unknown field" }
 }
 
-private fun ProvisioningJsonObject.requireAllowedKeys(
-    allowed: Set<String>,
-    required: Set<String>,
-    label: String,
-) {
-    val missing = required - values.keys
-    require(missing.isEmpty()) { "$label is missing required field ${missing.sorted().first()}" }
-    val unknown = values.keys - allowed
-    require(unknown.isEmpty()) { "$label contains an unknown field" }
-}
-
 private fun ProvisioningJsonObject.requiredValue(name: String, label: String): ProvisioningJsonValue =
     values[name] ?: throw IllegalArgumentException("$label is missing required field $name")
 
@@ -685,19 +403,6 @@ private fun ProvisioningJsonObject.requiredString(
     maximumBytes: Int,
     label: String,
 ): String = requiredValue(name, label).requireString("$label.$name", maximumBytes)
-
-private fun ProvisioningJsonObject.optionalNullableString(
-    name: String,
-    maximumBytes: Int,
-    label: String,
-): String? = when (val value = values[name]) {
-    null, ProvisioningJsonNull -> null
-    else -> value.requireString("$label.$name", maximumBytes)
-}
-
-private fun ProvisioningJsonObject.requiredBoolean(name: String, label: String): Boolean =
-    (requiredValue(name, label) as? ProvisioningJsonBoolean)?.value
-        ?: throw IllegalArgumentException("$label.$name must be a JSON boolean")
 
 private fun ProvisioningJsonObject.requiredInt(
     name: String,
@@ -794,9 +499,6 @@ private const val MAXIMUM_CONFIG_JSON_DEPTH = 16
 private const val MAXIMUM_CONFIG_JSON_NODES = 16_384
 private const val MAXIMUM_CONFIG_STRING_BYTES = 1024 * 1024
 private const val MAXIMUM_CONFIG_STRING_CHARACTERS = 1024 * 1024
-private const val MAXIMUM_IDENTIFIER_BYTES = 128
-private const val MAXIMUM_ENVIRONMENT_NAME_BYTES = 256
-private const val MAXIMUM_CONFIGURED_FILESYSTEM_BYTES = 8 * 1024 * 1024
 private const val MAXIMUM_CONFIGURED_PROCESSES = 32
 private const val MAXIMUM_CONFIGURED_OPEN_FILES = 256
 private const val MAXIMUM_CONFIGURED_FILE_BYTES = 64L * 1024 * 1024
@@ -806,36 +508,9 @@ private const val MAXIMUM_CONFIGURED_CPU_SECONDS = 120
 private const val MAXIMUM_CONFIGURED_CLOSURE_ENTRIES = 100_000
 private const val MAXIMUM_CONFIGURED_CLOSURE_BYTES = 2L * 1024 * 1024 * 1024
 private const val MAXIMUM_CONFIGURED_CLOSURE_DEPTH = 64
-private const val MAXIMUM_TIMEOUT_MILLIS = 60L * 60 * 1000
 
 private val JSON_WHITESPACE = setOf(' ', '\t', '\r', '\n')
 private val ROOT_KEYS = setOf("schemaVersion", "implementationId", "agent", "session", "sandbox")
-private val SESSION_KEYS = setOf("modelId", "modeId", "configOptions")
-private val SESSION_REQUIRED_KEYS = setOf("configOptions")
-private val SESSION_CONFIG_OPTION_KEYS = setOf("id", "type", "value")
-private val AGENT_KEYS = setOf(
-    "executable",
-    "arguments",
-    "environment",
-    "inheritParentEnvironment",
-    "requiredCapabilities",
-    "timeoutsMillis",
-    "protocolLimits",
-    "filesystemLimits",
-    "permissionMode",
-    "expectedExecutableManifestSha256",
-)
-private val PUBLIC_ENVIRONMENT_KEYS = setOf("name", "value", "provenance")
-private val SECRET_ENVIRONMENT_KEYS = setOf("name", "valueFromEnvironment", "provenance")
-private val TIMEOUT_KEYS = setOf(
-    "startup",
-    "request",
-    "cancellationGrace",
-    "transportDrainGrace",
-    "shutdown",
-)
-private val PROTOCOL_LIMIT_KEYS = setOf("maximumFrameBytes", "maximumProtocolFrames", "maximumStderrBytes")
-private val FILESYSTEM_LIMIT_KEYS = setOf("maximumReadBytes", "maximumWriteBytes")
 private val MOUNT_KEYS = setOf("source", "destination", "expectedManifestSha256")
 private val RESOURCE_LIMIT_KEYS = setOf(
     "maximumProcesses",

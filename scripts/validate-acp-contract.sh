@@ -21,16 +21,15 @@ import xml.etree.ElementTree as ET
 
 reports = pathlib.Path('build/test-results/test')
 expected = {
-    'AcpAgentHarnessTest', 'AcpCapturedRepairFilesystemTest',
+    'AcpCapturedRepairFilesystemTest', 'AcpContainmentSurfaceTest',
     'AcpExecutionSchedulerTest', 'AcpFilesystemBrokerTest', 'AcpGateHelperArtifactTest',
     'AcpHarnessFactoryTest', 'AcpLiveContractHostTest',
-    'AcpPermissionPolicyTest', 'AcpSandboxPolicyTest', 'AcpTerminalBrokerTest',
-    'AcpV1WireContractGoldenTest', 'LinuxBoundedSessionProcessTest',
+    'AcpSandboxDocumentContractTest', 'AcpSandboxPolicyTest', 'AcpTerminalBrokerTest',
+    'LinuxBoundedSessionProcessTest',
     'LinuxBubblewrapBoundaryTest', 'LinuxFilesystemSyscallsTest',
     'PinnedSystemdBusEndpointTest', 'AgentExecutionContractTest',
     'AgentSessionJournalTest', 'CandidateValidationMountPolicyTest',
-    'AcpThoughtProjectionTest', 'AcpContextUsageProjectionTest',
-    'AcpCurrentConfigInventoryTest',
+    'WorkspaceSnapshotBudgetTest',
 }
 suites = []
 for path in sorted(reports.glob('TEST-*.xml')):

@@ -28,6 +28,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 class WebAgentPreflightTest {
@@ -303,6 +304,48 @@ class WebAgentPreflightTest {
     private fun privateKeyFile(key: String): Path = Files.createTempFile(root.toRealPath(), "model-", "-file").also {
         Files.writeString(it, key)
         Files.setPosixFilePermissions(it, java.nio.file.attribute.PosixFilePermissions.fromString("rw-------"))
+    }
+
+    @Test
+    fun `an inspection that reports cancellation ends cancelled without a reason identity or route`() {
+        val preflight = WebAgentPreflight(
+            configurationIdentity = { "identity-of-a-cancelled-inspection" },
+            routeSummary = { WebAgentRouteSummary("builtin", "fixture-model", null, BuiltinLoopLimits()) },
+            inspect = { throw WebAgentPreflightCancelled() },
+        ).also { closeables += it }
+
+        val started = assertIs<WebAgentPreflight.Start.Started>(preflight.start())
+        assertEquals("inspecting", started.snapshot.status)
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (preflight.snapshot().status == "inspecting" && System.nanoTime() < deadline) Thread.sleep(10)
+
+        // Unlike a failure, a cancelled inspection publishes neither a reason code nor what was selected.
+        assertEquals(WebAgentPreflightSnapshot("cancelled", started.snapshot.inspectionId, null), preflight.snapshot())
+    }
+
+    @Test
+    fun `a stop requested during an inspection replaces its result with cancelled`() {
+        val entered = CountDownLatch(1)
+        val observed = java.util.concurrent.atomic.AtomicReference<Boolean>()
+        val preflight = WebAgentPreflight(
+            configurationIdentity = { "identity-of-a-stopped-inspection" },
+            routeSummary = { null },
+            inspect = { cancellation ->
+                entered.countDown()
+                release.await()
+                observed.set(cancellation.isCancellationRequested())
+            },
+        ).also { closeables += it }
+
+        val started = assertIs<WebAgentPreflight.Start.Started>(preflight.start())
+        assertTrue(entered.await(5, TimeUnit.SECONDS))
+        preflight.requestStop()
+        release.countDown()
+        preflight.close()
+
+        assertEquals(true, observed.get(), "the inspection must see the requested cancellation")
+        assertEquals(WebAgentPreflightSnapshot("cancelled", started.snapshot.inspectionId, null), preflight.snapshot())
+        assertEquals(WebAgentPreflight.Start.Closed, preflight.start())
     }
 
     @Test

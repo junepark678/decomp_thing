@@ -2,14 +2,8 @@ package decompengine.acp
 
 import decompengine.agent.AgentCancellation
 import decompengine.agent.AgentCancellationSource
-import decompengine.agent.AgentAccessPolicy
 import decompengine.agent.AgentExecutionException
-import decompengine.agent.AgentExecutionLimits
-import decompengine.agent.AgentExecutionOutcome
-import decompengine.agent.AgentExecutionRequest
-import decompengine.agent.AgentExecutionRequestBinding
 import decompengine.agent.AgentFailureKind
-import decompengine.agent.AgentWorkspaceRoot
 import java.nio.file.Path
 import java.time.Duration
 import java.util.concurrent.Callable
@@ -276,37 +270,24 @@ class AcpExecutionSchedulerTest {
     }
 
     @Test
-    fun `production harness records queue timeout before filesystem or process authority`() {
-        val workspace = Path.of("/decomp-scheduler-fixture", UUID.randomUUID().toString())
-        val request = AgentExecutionRequest(
-            "exercise admission only",
-            listOf(AgentWorkspaceRoot("project", workspace)),
-            accessPolicy = AgentAccessPolicy(emptyList()),
-            limits = AgentExecutionLimits(wallClockTimeout = Duration.ofMillis(75)),
-        )
-        val occupied = productionAcpExecutionScheduler.admit(workspace.toString())
+    fun `production scheduler times out a queued caller at its request deadline and keeps the workspace usable`() {
+        val workspace = Path.of("/decomp-scheduler-fixture", UUID.randomUUID().toString()).toString()
+        val occupied = productionAcpExecutionScheduler.admit(workspace)
         try {
-            // Neither path exists and no sandbox is provisioned: any pre-admission filesystem
-            // or process work would produce a different failure instead of this queue receipt.
-            val harness = AcpAgentHarness(AcpProcessConfiguration(workspace.resolve("agent")))
-            val receipt = harness.executeReceipt(request) { error("unadmitted execution emitted an event") }
-            val failure = assertIs<AgentExecutionOutcome.Failed>(receipt.outcome).failure
-            assertEquals(AgentFailureKind.TIMEOUT, failure.kind)
-            assertEquals(mapOf("phase" to "scheduler", "reason" to "requestDeadline"), failure.details)
-            assertEquals(AgentExecutionRequestBinding.capture(request), receipt.requestBinding)
-            val evidence = assertIs<AcpInvocationEvidenceSnapshot>(receipt.providerEvidence)
-            assertEquals(AcpExecutionLifecyclePhase.REQUEST_BOUND, evidence.phaseReached)
-            assertEquals(AcpExecutionCleanupDisposition.NOT_REQUIRED, evidence.cleanupDisposition)
-            assertNull(evidence.diagnostics)
-            assertNull(evidence.sandboxEvidence)
-            assertNull(evidence.negotiatedAgent)
-            assertTrue(evidence.completeness.allPolicyAuditsComplete)
-            assertTrue(evidence.filesystemAudit.isEmpty())
-            assertTrue(evidence.terminalAudit.isEmpty())
-            assertTrue(evidence.permissionAudit.isEmpty())
+            // The path does not exist and nothing is provisioned. The caller is refused while it waits for
+            // admission, which is before any filesystem or process authority could be opened.
+            val startedAt = System.nanoTime()
+            val deadline = MonotonicDeadline(Duration.ofMillis(75))
+            assertSchedulingFailure(AgentFailureKind.TIMEOUT, "requestDeadline") {
+                productionAcpExecutionScheduler.acquire(workspace, AgentCancellation.NONE, deadline::hasExpired)
+            }
+            assertTrue(Duration.ofNanos(System.nanoTime() - startedAt) >= Duration.ofMillis(75))
         } finally {
             occupied.finish()
         }
+        // The refused waiter left no reservation behind: the same workspace is admitted without waiting.
+        val next = assertNotNull(productionAcpExecutionScheduler.acquire(workspace, AgentCancellation.NONE) { false })
+        next.finish()
     }
 
     @Test

@@ -201,13 +201,14 @@ class LinuxBubblewrapBoundaryTest {
                 "outcome=INVALID_DESCRIPTOR rc=1 revents=32 errno=NA"))
             attachMountPollFailure(check, crowded, "REFRESH")
             assertEquals(cleanups, crowded.suppressed.toList())
-            val containsCleanup = Class.forName("decompengine.acp.AcpAgentHarnessKt")
-                .getDeclaredMethod("containsCleanupProofFailure", Throwable::class.java)
-            assertEquals(false, invokePrivate(null, containsCleanup, failure))
+            // The witness is display data. Neither it nor the refusal that carries it is a cleanup proof failure.
+            val cleanupProof = AcpCleanupProofFailure::class.java
+            assertFalse(cleanupProof.isInstance(failure) || cleanupProof.isInstance(failure.cause))
+            assertTrue(failure.suppressed.none(cleanupProof::isInstance))
             val cleanup = AcpCleanupProofFailure("authored later cleanup")
             failure.addSuppressed(cleanup)
             assertTrue(failure.suppressed[0] === diagnostic && failure.suppressed[1] === cleanup)
-            assertEquals(true, invokePrivate(null, containsCleanup, failure))
+            assertEquals(listOf<Throwable>(cleanup), failure.suppressed.filter(cleanupProof::isInstance))
             // Fault only diagnostic metadata after the real event latch; refusal must survive.
             check.javaClass.getDeclaredField("firstEventDiagnostic").apply { isAccessible = true }.set(check, null)
             check.javaClass.getDeclaredField("firstEventPhase").apply { isAccessible = true }.set(check, null)
