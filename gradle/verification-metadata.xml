@@ -42,11 +42,6 @@
             <trusting group="com.eygraber" name="uri-kmp-jvm" version="0.0.21" file="uri-jvm-0.0.21.jar"/>
             <trusting group="com.eygraber" name="uri-kmp-jvm" version="0.0.21" file="uri-kmp-jvm-0.0.21.module"/>
          </trusted-key>
-         <trusted-key id="47EB6836245D2D40E89DFB4136D4E9618F3ADAB5">
-            <trusting group="io.github.oshai" name="kotlin-logging" version="7.0.0" file="kotlin-logging-7.0.0.module"/>
-            <trusting group="io.github.oshai" name="kotlin-logging-jvm" version="7.0.0" file="kotlin-logging-jvm-7.0.0.jar"/>
-            <trusting group="io.github.oshai" name="kotlin-logging-jvm" version="7.0.0" file="kotlin-logging-jvm-7.0.0.module"/>
-         </trusted-key>
          <trusted-key id="4E9BF82D00CCE296867657F21FD471E03E7C9B92">
             <trusting group="io.github.optimumcode" name="json-schema-validator" version="0.5.5" file="json-schema-validator-0.5.5.module"/>
             <trusting group="io.github.optimumcode" name="json-schema-validator-jvm" version="0.5.5" file="json-schema-validator-jvm-0.5.5.jar"/>
@@ -183,12 +178,6 @@
             <trusting group="com.google.code.gson" name="gson-parent" version="2.11.0" file="gson-parent-2.11.0.pom"/>
          </trusted-key>
          <trusted-key id="E7DC75FC24FB3C8DFE8086AD3D5839A2262CBBFB">
-            <trusting group="org.jetbrains.kotlinx" name="atomicfu" version="0.25.0" file="atomicfu-0.25.0.module"/>
-            <trusting group="org.jetbrains.kotlinx" name="atomicfu-jvm" version="0.25.0" file="atomicfu-jvm-0.25.0.jar"/>
-            <trusting group="org.jetbrains.kotlinx" name="atomicfu-jvm" version="0.25.0" file="atomicfu-jvm-0.25.0.module"/>
-            <trusting group="org.jetbrains.kotlinx" name="kotlinx-collections-immutable" version="0.3.8" file="kotlinx-collections-immutable-0.3.8.module"/>
-            <trusting group="org.jetbrains.kotlinx" name="kotlinx-collections-immutable-jvm" version="0.3.8" file="kotlinx-collections-immutable-jvm-0.3.8.jar"/>
-            <trusting group="org.jetbrains.kotlinx" name="kotlinx-collections-immutable-jvm" version="0.3.8" file="kotlinx-collections-immutable-jvm-0.3.8.module"/>
             <trusting group="org.jetbrains.kotlinx" name="kotlinx-coroutines-bom" version="1.8.0" file="kotlinx-coroutines-bom-1.8.0.pom"/>
             <trusting group="org.jetbrains.kotlinx" name="kotlinx-coroutines-bom" version="1.9.0" file="kotlinx-coroutines-bom-1.9.0.pom"/>
             <trusting group="org.jetbrains.kotlinx" name="kotlinx-coroutines-core" version="1.9.0" file="kotlinx-coroutines-core-1.9.0.module"/>
@@ -196,12 +185,6 @@
             <trusting group="org.jetbrains.kotlinx" name="kotlinx-coroutines-core-jvm" version="1.8.0" file="kotlinx-coroutines-core-jvm-1.8.0.module"/>
             <trusting group="org.jetbrains.kotlinx" name="kotlinx-coroutines-core-jvm" version="1.9.0" file="kotlinx-coroutines-core-jvm-1.9.0.jar"/>
             <trusting group="org.jetbrains.kotlinx" name="kotlinx-coroutines-core-jvm" version="1.9.0" file="kotlinx-coroutines-core-jvm-1.9.0.module"/>
-            <trusting group="org.jetbrains.kotlinx" name="kotlinx-io-bytestring" version="0.5.4" file="kotlinx-io-bytestring-0.5.4.module"/>
-            <trusting group="org.jetbrains.kotlinx" name="kotlinx-io-bytestring-jvm" version="0.5.4" file="kotlinx-io-bytestring-jvm-0.5.4.jar"/>
-            <trusting group="org.jetbrains.kotlinx" name="kotlinx-io-bytestring-jvm" version="0.5.4" file="kotlinx-io-bytestring-jvm-0.5.4.module"/>
-            <trusting group="org.jetbrains.kotlinx" name="kotlinx-io-core" version="0.5.4" file="kotlinx-io-core-0.5.4.module"/>
-            <trusting group="org.jetbrains.kotlinx" name="kotlinx-io-core-jvm" version="0.5.4" file="kotlinx-io-core-jvm-0.5.4.jar"/>
-            <trusting group="org.jetbrains.kotlinx" name="kotlinx-io-core-jvm" version="0.5.4" file="kotlinx-io-core-jvm-0.5.4.module"/>
             <trusting group="org.jetbrains.kotlinx" name="kotlinx-serialization-bom" version="1.11.0" file="kotlinx-serialization-bom-1.11.0.pom"/>
             <trusting group="org.jetbrains.kotlinx" name="kotlinx-serialization-core" version="1.11.0" file="kotlinx-serialization-core-1.11.0.module"/>
             <trusting group="org.jetbrains.kotlinx" name="kotlinx-serialization-core-jvm" version="1.11.0" file="kotlinx-serialization-core-jvm-1.11.0.jar"/>
@@ -209,14 +192,6 @@
             <trusting group="org.jetbrains.kotlinx" name="kotlinx-serialization-json" version="1.11.0" file="kotlinx-serialization-json-1.11.0.module"/>
             <trusting group="org.jetbrains.kotlinx" name="kotlinx-serialization-json-jvm" version="1.11.0" file="kotlinx-serialization-json-jvm-1.11.0.jar"/>
             <trusting group="org.jetbrains.kotlinx" name="kotlinx-serialization-json-jvm" version="1.11.0" file="kotlinx-serialization-json-jvm-1.11.0.module"/>
-         </trusted-key>
-         <trusted-key id="EAA4DA9D9A94DE207AD45C58907944958AEBAE0A">
-            <trusting group="com.agentclientprotocol" name="acp" version="0.30.1" file="acp-0.30.1.module"/>
-            <trusting group="com.agentclientprotocol" name="acp-jvm" version="0.30.1" file="acp-jvm-0.30.1.jar"/>
-            <trusting group="com.agentclientprotocol" name="acp-jvm" version="0.30.1" file="acp-jvm-0.30.1.module"/>
-            <trusting group="com.agentclientprotocol" name="acp-model" version="0.30.1" file="acp-model-0.30.1.module"/>
-            <trusting group="com.agentclientprotocol" name="acp-model-jvm" version="0.30.1" file="acp-model-jvm-0.30.1.jar"/>
-            <trusting group="com.agentclientprotocol" name="acp-model-jvm" version="0.30.1" file="acp-model-jvm-0.30.1.module"/>
          </trusted-key>
          <trusted-key id="EE0CA873074092F806F59B65D364ABAA39A47320">
             <trusting group="com.google.errorprone" name="error_prone_annotations" version="2.27.0" file="error_prone_annotations-2.27.0.jar"/>
@@ -256,32 +231,6 @@
       </trusted-keys>
    </configuration>
    <components>
-      <component group="com.agentclientprotocol" name="acp" version="0.30.1">
-         <artifact name="acp-0.30.1.module">
-            <sha256 value="5ccae349e8dab42c7c3b640bd1b4c0f1daee03a7f1f904e39d2ec733e00a4c4f" origin="Generated by Gradle"/>
-         </artifact>
-      </component>
-      <component group="com.agentclientprotocol" name="acp-jvm" version="0.30.1">
-         <artifact name="acp-jvm-0.30.1.jar">
-            <sha256 value="31c9bf2acbb7b9c84b5f8ea91efbf3cfa28b033ccebbc8c6b91af655e857846a" origin="Generated by Gradle"/>
-         </artifact>
-         <artifact name="acp-jvm-0.30.1.module">
-            <sha256 value="b6156f03fbc1b6669cdd92bc47328e8cb192b8c4ba09f491f6f7c6954e201769" origin="Generated by Gradle"/>
-         </artifact>
-      </component>
-      <component group="com.agentclientprotocol" name="acp-model" version="0.30.1">
-         <artifact name="acp-model-0.30.1.module">
-            <sha256 value="59c2bdc4ec54ea0639eab190da43f7cd040bfa959232b55c1fac3e5004568613" origin="Generated by Gradle"/>
-         </artifact>
-      </component>
-      <component group="com.agentclientprotocol" name="acp-model-jvm" version="0.30.1">
-         <artifact name="acp-model-jvm-0.30.1.jar">
-            <sha256 value="f1afeee86cd1fcca622337b6562c0015ba1d844d7f37c7d3ca5115753611a217" origin="Generated by Gradle"/>
-         </artifact>
-         <artifact name="acp-model-jvm-0.30.1.module">
-            <sha256 value="918c6908a1f513839be3d631ef3a82af0f29022e398c770b9201f603fffde57b" origin="Generated by Gradle"/>
-         </artifact>
-      </component>
       <component group="com.doist.x" name="normalize" version="1.3.3">
          <artifact name="normalize-1.3.3.module">
             <sha256 value="b71cd4c54e20324116fc576c73a5be6a14abc5f9cec2562b17fcd62dabac105a" origin="Generated by Gradle"/>
@@ -428,19 +377,6 @@
          </artifact>
          <artifact name="karacteristics-jvm-0.0.8.module">
             <sha256 value="09f020ee95fcaf402623d1b6dba821d7674268ed53d35412e7983c09b74bd1eb" origin="Generated by Gradle"/>
-         </artifact>
-      </component>
-      <component group="io.github.oshai" name="kotlin-logging" version="7.0.0">
-         <artifact name="kotlin-logging-7.0.0.module">
-            <sha256 value="754b094e6ba265073018315a9875ff33c3d953f35551776a1d0323db533b61bd" origin="Generated by Gradle"/>
-         </artifact>
-      </component>
-      <component group="io.github.oshai" name="kotlin-logging-jvm" version="7.0.0">
-         <artifact name="kotlin-logging-jvm-7.0.0.jar">
-            <sha256 value="472a22eeea80fa852b0e58268c397686b47e4860590c615a2d0fa19d904c487e" origin="Generated by Gradle"/>
-         </artifact>
-         <artifact name="kotlin-logging-jvm-7.0.0.module">
-            <sha256 value="213d229bfd03efb6724b37157325388218e6a353f5dfdd0d67fae843e2bbb3d1" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="net.java.dev.jna" name="jna" version="5.19.1">
@@ -866,32 +802,6 @@
             <sha256 value="28c2750437b41957be7f443fcee14e27676b04838df7148463db3b0a376ac75c" origin="Generated by Gradle" reason="Artifact is not signed"/>
          </artifact>
       </component>
-      <component group="org.jetbrains.kotlinx" name="atomicfu" version="0.25.0">
-         <artifact name="atomicfu-0.25.0.module">
-            <sha256 value="d9b99f03039455083dc05a7062b56c85d6f2952ffef5b6e051db93470cf57def" origin="Generated by Gradle"/>
-         </artifact>
-      </component>
-      <component group="org.jetbrains.kotlinx" name="atomicfu-jvm" version="0.25.0">
-         <artifact name="atomicfu-jvm-0.25.0.jar">
-            <sha256 value="91990ec8a7b6b6ad2609fd81d6f3feb08ca695c7502958a0bd61e8a3af2650cb" origin="Generated by Gradle"/>
-         </artifact>
-         <artifact name="atomicfu-jvm-0.25.0.module">
-            <sha256 value="e97373b5772065e9c5490729f1a9e46008bb3b904b2a3aecfe11cd5eedf94e2f" origin="Generated by Gradle"/>
-         </artifact>
-      </component>
-      <component group="org.jetbrains.kotlinx" name="kotlinx-collections-immutable" version="0.3.8">
-         <artifact name="kotlinx-collections-immutable-0.3.8.module">
-            <sha256 value="98efbce16290845fb308de942b91a3038658ba1533a0d2f77883b96eca914002" origin="Generated by Gradle"/>
-         </artifact>
-      </component>
-      <component group="org.jetbrains.kotlinx" name="kotlinx-collections-immutable-jvm" version="0.3.8">
-         <artifact name="kotlinx-collections-immutable-jvm-0.3.8.jar">
-            <sha256 value="72e9a9b0003ec5254b638186f7ca1675b08006bdde4c9c4c589970342ccd2e77" origin="Generated by Gradle"/>
-         </artifact>
-         <artifact name="kotlinx-collections-immutable-jvm-0.3.8.module">
-            <sha256 value="6a4d3a8eb74221b43b08fe21bf955cabd69138977dcf78f86fd0ef6220b711f7" origin="Generated by Gradle"/>
-         </artifact>
-      </component>
       <component group="org.jetbrains.kotlinx" name="kotlinx-coroutines-bom" version="1.8.0">
          <artifact name="kotlinx-coroutines-bom-1.8.0.pom">
             <sha256 value="1239e9dbe1397cd5971342956b2511bc3ace7b641842e4372a088dcfa8b9ad55" origin="Independently verified" reason="Evicted BOM POM read by the Kotlin plugin classpath; bytes identical from repo.maven.apache.org, the Google Maven Central mirror, plugins.gradle.org and Gradle's download; matches Maven Central .sha256 and .sha1; gpg-verified signature by the Kotlin Libraries Release signing subkey E7DC75FC24FB3C8DFE8086AD3D5839A2262CBBFB of primary key BC900CD2FC9A9D906ECBA48BE3822B59020A349D"/>
@@ -921,32 +831,6 @@
          </artifact>
          <artifact name="kotlinx-coroutines-core-jvm-1.9.0.module">
             <sha256 value="b321a899e40d3ce345707aa2cfda9983ad0dcc69fea74a9b8bf906a16c1cf8a9" origin="Generated by Gradle"/>
-         </artifact>
-      </component>
-      <component group="org.jetbrains.kotlinx" name="kotlinx-io-bytestring" version="0.5.4">
-         <artifact name="kotlinx-io-bytestring-0.5.4.module">
-            <sha256 value="9e979f98b9e81262b08c01c5a2c2b005213013d4a280d4759c1904605bdc6777" origin="Generated by Gradle"/>
-         </artifact>
-      </component>
-      <component group="org.jetbrains.kotlinx" name="kotlinx-io-bytestring-jvm" version="0.5.4">
-         <artifact name="kotlinx-io-bytestring-jvm-0.5.4.jar">
-            <sha256 value="1fc96e19b445387dbc49183d0cc623c5a61bfa47c86cf81aaf5aff4845154fab" origin="Generated by Gradle"/>
-         </artifact>
-         <artifact name="kotlinx-io-bytestring-jvm-0.5.4.module">
-            <sha256 value="0fa6b79f5c107e7369fc832ab860cb63501cf7aa07fe8bd94d1513ce614e0287" origin="Generated by Gradle"/>
-         </artifact>
-      </component>
-      <component group="org.jetbrains.kotlinx" name="kotlinx-io-core" version="0.5.4">
-         <artifact name="kotlinx-io-core-0.5.4.module">
-            <sha256 value="de3feaf39bdf70a95b4fce458cc308e8c3737cf97fac872f49b4f6ebf5577605" origin="Generated by Gradle"/>
-         </artifact>
-      </component>
-      <component group="org.jetbrains.kotlinx" name="kotlinx-io-core-jvm" version="0.5.4">
-         <artifact name="kotlinx-io-core-jvm-0.5.4.jar">
-            <sha256 value="dc3587c12795af01231591c0ef09a4139dfca8113c2989273b96b958006853c3" origin="Generated by Gradle"/>
-         </artifact>
-         <artifact name="kotlinx-io-core-jvm-0.5.4.module">
-            <sha256 value="3d38b3333eb65c132a7c566e0310dfa09130dadf928ab92304702cb4f1668db1" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="org.jetbrains.kotlinx" name="kotlinx-serialization-bom" version="1.11.0">
