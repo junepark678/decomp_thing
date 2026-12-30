@@ -1,6 +1,6 @@
 package decompengine.project
 
-import com.agentclientprotocol.model.PermissionOptionKind
+import decompengine.acp.PermissionOptionKind
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
@@ -17,8 +17,9 @@ import kotlin.test.assertTrue
 
 /**
  * Pins the permission option spellings the reader of retained ACP receipts accepts and refuses.
- * The frozen receipt was written while the ACP SDK supplied the option kinds (#2189); only the
- * case that compares with the SDK names it.
+ * The frozen receipt was written while the ACP SDK supplied the option kinds (#2189). The SDK is
+ * gone; the case that compared with its enum now compares with the copy the test-side receipt
+ * writer keeps, which has the SDK's constants in the SDK's order.
  */
 class AcpReceiptPermissionOptionSpellingTest {
     private val frozen: ByteArray = requireNotNull(

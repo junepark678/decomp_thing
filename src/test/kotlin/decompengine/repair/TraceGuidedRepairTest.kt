@@ -21,10 +21,6 @@ import decompengine.agent.AgentOperation
 import decompengine.agent.AgentPathRule
 import decompengine.agent.AgentStopReason
 import decompengine.agent.AgentWorkspacePath
-import decompengine.acp.AcpExecutionCleanupDisposition
-import decompengine.acp.AcpExecutionEvidenceCompleteness
-import decompengine.acp.AcpExecutionLifecyclePhase
-import decompengine.acp.AcpInvocationEvidenceSnapshot
 import decompengine.project.MakeProjectBuilder
 import decompengine.project.RecoveredFunction
 import decompengine.project.RecoveredProgramModel
@@ -37,22 +33,10 @@ import decompengine.validation.BehaviorExecutionTimeoutException
 import decompengine.validation.BehaviorOutputLimitException
 import decompengine.validation.ProcessInput
 import decompengine.validation.ProcessOutput
-import com.sun.net.httpserver.HttpServer
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
-import java.net.InetSocketAddress
-import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
-import kotlin.concurrent.thread
 import kotlin.io.path.createDirectories
 import kotlin.io.path.createTempDirectory
 import kotlin.io.path.exists
@@ -113,7 +97,7 @@ class TraceGuidedRepairTest {
             assertTrue("src/modules/reconstructed.c" in sourceBefore, expectedTerminal)
 
             assertFailsWith<Exception>(expectedTerminal) {
-                generatedCRepairLoop(partialAcpOutcomeHarness(outcome), history).repairCompileError(
+                generatedCRepairLoop(unfinishedOutcomeHarness(outcome), history).repairCompileError(
                     project,
                     compileFailure,
                     retainedInputs,
@@ -1340,7 +1324,7 @@ class TraceGuidedRepairTest {
                 .toSortedMap()
         }
 
-    private fun partialAcpOutcomeHarness(outcome: AgentExecutionOutcome): CapturedRepairAgentHarness =
+    private fun unfinishedOutcomeHarness(outcome: AgentExecutionOutcome): CapturedRepairAgentHarness =
         object : CapturedRepairAgentHarness {
             override fun execute(
                 request: AgentExecutionRequest,
@@ -1362,20 +1346,7 @@ class TraceGuidedRepairTest {
             ): AgentExecutionReceipt = AgentExecutionReceipt(
                 AgentExecutionRequestBinding.capture(request),
                 outcome,
-                AcpInvocationEvidenceSnapshot(
-                    factoryProvenance = null,
-                    phaseReached = AcpExecutionLifecyclePhase.REQUEST_BOUND,
-                    cleanupDisposition = AcpExecutionCleanupDisposition.NOT_REQUIRED,
-                    negotiatedAgent = null,
-                    wirePromptSha256 = null,
-                    diagnostics = null,
-                    filesystemAudit = emptyList(),
-                    terminalAudit = emptyList(),
-                    permissionAudit = emptyList(),
-                    sandboxEvidence = null,
-                    completeness = AcpExecutionEvidenceCompleteness(true, true, true),
-                    completeExecutionEvidence = null,
-                ),
+                unfinishedBuiltinInvocationEvidence(outcome),
             )
         }
 

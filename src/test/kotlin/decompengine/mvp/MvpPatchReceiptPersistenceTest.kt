@@ -1,11 +1,8 @@
 package decompengine.mvp
 
-import decompengine.acp.AcpExecutionCleanupDisposition
-import decompengine.acp.AcpExecutionEvidenceCompleteness
-import decompengine.acp.AcpExecutionLifecyclePhase
-import decompengine.acp.AcpInvocationEvidenceSnapshot
 import decompengine.agent.AgentExecutionEvent
 import decompengine.agent.AgentExecutionOutcome
+import decompengine.agent.AgentExecutionProviderEvidence
 import decompengine.agent.AgentExecutionReceipt
 import decompengine.agent.AgentExecutionRequest
 import decompengine.agent.AgentExecutionRequestBinding
@@ -13,8 +10,11 @@ import decompengine.agent.AgentExecutionResult
 import decompengine.agent.AgentFailure
 import decompengine.agent.AgentFailureKind
 import decompengine.agent.AgentStopReason
+import decompengine.project.AcpPermissionAuditReceiptFixture
+import decompengine.project.UNSUPPORTED_PROVIDER_EVIDENCE_MESSAGE
 import decompengine.repair.BoundedRepairOutput
 import decompengine.repair.CapturedRepairAgentHarness
+import decompengine.repair.unfinishedBuiltinInvocationEvidence
 import decompengine.repair.writeRepairEvidenceAtomically
 import java.nio.file.Path
 import kotlin.io.path.createTempDirectory
@@ -118,6 +118,26 @@ class MvpPatchReceiptPersistenceTest {
         assertFalse(fixture.output.resolve("patched_binary/patched_binary").exists())
     }
 
+    @Test
+    fun `ACP provider evidence stops the workflow with the internal error and nothing is retained or published`() {
+        val fixture = fixture("mvp-receipt-acp-refused-")
+        val harness = OutcomeHarness(
+            AgentExecutionOutcome.Returned(AgentExecutionResult(AgentStopReason.COMPLETED)),
+            requireNotNull(AcpPermissionAuditReceiptFixture.receipt().providerEvidence),
+        )
+
+        val failure = assertFailsWith<MvpPatchException> {
+            workflow(harness).run(MvpPatchOptions(fixture.input, fixture.output, assumeYes = true))
+        }
+
+        assertEquals(UNSUPPORTED_PROVIDER_EVIDENCE_MESSAGE, failure.message)
+        assertEquals(1, harness.invocations)
+        assertFalse(fixture.output.resolve("evidence/$RECONSTRUCTION_AGENT_EVIDENCE").exists())
+        assertFalse(fixture.output.resolve("evidence/$RECONSTRUCTION_AGENT_ASSESSMENT").exists())
+        assertFalse(fixture.output.resolve("evidence/reconstruction-response.md").exists())
+        assertFalse(fixture.output.resolve("patched_binary/patched_binary").exists())
+    }
+
     private fun workflow(
         harness: CapturedRepairAgentHarness,
         persistence: (Path, String) -> Unit = ::writeRepairEvidenceAtomically,
@@ -127,7 +147,7 @@ class MvpPatchReceiptPersistenceTest {
         approve = { true },
         decompiler = BinaryDecompiler { _, _, _, raw -> raw.writeText("int main(void) { return 0; }\n") },
         binaryExecution = executionBoundary(),
-        harnessProvenance = "agent-harness-v1:acp:test-receipt-provenance",
+        harnessProvenance = "agent-harness-v1:builtin:test-receipt-provenance",
         persistAgentEvidence = persistence,
     )
 
@@ -158,7 +178,10 @@ class MvpPatchReceiptPersistenceTest {
 
     private data class Fixture(val input: Path, val output: Path)
 
-    private class OutcomeHarness(private val outcome: AgentExecutionOutcome) : CapturedRepairAgentHarness {
+    private class OutcomeHarness(
+        private val outcome: AgentExecutionOutcome,
+        private val providerEvidence: AgentExecutionProviderEvidence = unfinishedBuiltinInvocationEvidence(outcome),
+    ) : CapturedRepairAgentHarness {
         var invocations: Int = 0
             private set
 
@@ -184,23 +207,8 @@ class MvpPatchReceiptPersistenceTest {
             return AgentExecutionReceipt(
                 AgentExecutionRequestBinding.capture(request),
                 outcome,
-                partialEvidence(),
+                providerEvidence,
             )
         }
-
-        private fun partialEvidence(): AcpInvocationEvidenceSnapshot = AcpInvocationEvidenceSnapshot(
-            factoryProvenance = null,
-            phaseReached = AcpExecutionLifecyclePhase.REQUEST_BOUND,
-            cleanupDisposition = AcpExecutionCleanupDisposition.NOT_REQUIRED,
-            negotiatedAgent = null,
-            wirePromptSha256 = null,
-            diagnostics = null,
-            filesystemAudit = emptyList(),
-            terminalAudit = emptyList(),
-            permissionAudit = emptyList(),
-            sandboxEvidence = null,
-            completeness = AcpExecutionEvidenceCompleteness(true, true, true),
-            completeExecutionEvidence = null,
-        )
     }
 }

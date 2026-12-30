@@ -1,6 +1,5 @@
 package decompengine.project
 
-import com.agentclientprotocol.model.PermissionOptionKind
 import decompengine.acp.ACP_KOTLIN_SDK_VERSION
 import decompengine.acp.ACP_STABLE_PROTOCOL_VERSION
 import decompengine.acp.AcpExecutionCleanupDisposition
@@ -15,6 +14,7 @@ import decompengine.acp.AcpPermissionAuditOutcome
 import decompengine.acp.AcpPermissionAuditReason
 import decompengine.acp.AcpPermissionAuditRecord
 import decompengine.acp.AcpProcessDiagnostics
+import decompengine.acp.PermissionOptionKind
 import decompengine.acp.AcpProducedOutputEvidence
 import decompengine.acp.AcpRuntimeClosureLimits
 import decompengine.acp.AcpSandboxEvidence
@@ -43,12 +43,26 @@ internal object AcpPermissionAuditReceiptFixture {
     private const val IMPLEMENTATION_ID = "permission-fixture-acp"
     private const val SESSION_ID = "permission-fixture-session"
 
-    fun render(): String {
-        val request = AgentExecutionRequest(
-            objective = "record every permission option kind",
-            workspaceRoots = listOf(AgentWorkspaceRoot("project", Path.of("/workspace/project"))),
-            accessPolicy = AgentAccessPolicy(emptyList()),
-        )
+    val request: AgentExecutionRequest = AgentExecutionRequest(
+        objective = "record every permission option kind",
+        workspaceRoots = listOf(AgentWorkspaceRoot("project", Path.of("/workspace/project"))),
+        accessPolicy = AgentAccessPolicy(emptyList()),
+    )
+    val promptSha256: String = sha256("permission option prompt".toByteArray())
+
+    /** The frozen receipt, rendered again by the ACP writer the tests keep. */
+    fun render(): String = requireNotNull(acpExecutionReceiptDocumentOrNull(
+        request,
+        promptSha256,
+        receipt(),
+        BoundedAgentExecutionEventRecorder().receiptSnapshot(),
+        EVIDENCE_KIND,
+        TASK_FIELD,
+        TASK_ID,
+    )).json
+
+    /** One returned invocation with complete ACP provider evidence, as the ACP client reported it. */
+    fun receipt(): AgentExecutionReceipt {
         val factory = AcpHarnessProvenance(
             harness = "acp",
             implementationId = IMPLEMENTATION_ID,
@@ -143,7 +157,7 @@ internal object AcpPermissionAuditReceiptFixture {
             permissionAudit,
             sandbox,
         )
-        val receipt = AgentExecutionReceipt(
+        return AgentExecutionReceipt(
             AgentExecutionRequestBinding.capture(request),
             AgentExecutionOutcome.Returned(AgentExecutionResult(
                 AgentStopReason.COMPLETED,
@@ -166,14 +180,5 @@ internal object AcpPermissionAuditReceiptFixture {
                 complete,
             ),
         )
-        return requireNotNull(AcpExecutionReceiptDocument.captureOrNull(
-            request,
-            sha256("permission option prompt".toByteArray()),
-            receipt,
-            BoundedAgentExecutionEventRecorder().receiptSnapshot(),
-            EVIDENCE_KIND,
-            TASK_FIELD,
-            TASK_ID,
-        )).json
     }
 }

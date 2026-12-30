@@ -438,8 +438,7 @@ class AcpTerminalBrokerTest {
             assertNotNull(record.toolCallIdSha256, record.reason.name)
         }
 
-        // A forged create must latch the broker failure before policy validation or launch. The
-        // production raw-frame guard provides the corresponding pre-SDK-dispatch guarantee.
+        // A forged create must latch the broker failure before policy validation or launch.
         val crossSessionCreateFixture = terminalFixture(mode = "terminal-sleep")
         val crossSessionCreateAudit = AcpTerminalAuditRecorder()
         withOwnedTerminalFixture(crossSessionCreateFixture, crossSessionCreateAudit) { crossSessionCreateBroker ->

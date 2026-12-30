@@ -4,6 +4,42 @@ import decompengine.agent.AgentExecutionProviderEvidence
 import java.nio.charset.StandardCharsets
 import java.util.Collections
 
+// The values an ACP invocation reported, as production carried them until #2189. Nothing in
+// production creates them any more; tests of the readers of old receipts build receipts from them.
+
+/** The kinds of permission option an ACP agent could offer, in the order the protocol named them. */
+enum class PermissionOptionKind { ALLOW_ONCE, ALLOW_ALWAYS, REJECT_ONCE, REJECT_ALWAYS }
+
+/** No title, raw input/output, option label, or option id is retained. */
+data class AcpPermissionAuditRecord(
+    val sequence: Long,
+    val sessionId: String,
+    val toolCallIdSha256: String,
+    val offeredOptionCount: Int,
+    val selectedOptionIdSha256: String?,
+    val selectedKind: PermissionOptionKind?,
+    val outcome: AcpPermissionAuditOutcome,
+    val reason: AcpPermissionAuditReason,
+    val authorityExpanded: Boolean,
+)
+
+data class AcpProcessDiagnostics(
+    val pid: Long,
+    val exitCode: Int?,
+    val stderr: String,
+    val stderrTruncated: Boolean,
+    /** Saturating count of bytes consumed from the agent's stdout and stderr pipes. */
+    val producedOutputBytes: Long,
+    val producedOutputLimitBytes: Long,
+    val outputLimitExceeded: Boolean,
+    val forcedTermination: Boolean,
+    val rootTerminationRequested: Boolean,
+    val remainingProcessIds: List<Long>,
+    val containment: String,
+    val networkIsolated: Boolean,
+    val sandboxCleanupVerified: Boolean,
+)
+
 /** Stable ACP-v1 capabilities retained from the successful initialize negotiation. */
 data class AcpNegotiatedCapabilitiesEvidence(
     val loadSession: Boolean,
@@ -48,7 +84,7 @@ data class AcpNegotiatedAgentEvidence(
 class AcpExecutionEvidenceSnapshot(
     val factoryProvenance: AcpHarnessProvenance,
     val negotiatedAgent: AcpNegotiatedAgentEvidence,
-    /** Digest of the exact UTF-8 prompt bytes passed to the ACP SDK for this turn. */
+    /** Digest of the exact UTF-8 prompt bytes the former ACP client sent for this turn. */
     val wirePromptSha256: String,
     val diagnostics: AcpProcessDiagnostics,
     filesystemAudit: Collection<AcpFilesystemAuditRecord>,
@@ -129,7 +165,7 @@ class AcpInvocationEvidenceSnapshot(
     val phaseReached: AcpExecutionLifecyclePhase,
     val cleanupDisposition: AcpExecutionCleanupDisposition,
     val negotiatedAgent: AcpNegotiatedAgentEvidence?,
-    /** Present only after these exact UTF-8 bytes were dispatched to the ACP SDK. */
+    /** Present only after these exact UTF-8 bytes were dispatched by the former ACP client. */
     val wirePromptSha256: String?,
     val diagnostics: AcpProcessDiagnostics?,
     filesystemAudit: Collection<AcpFilesystemAuditRecord>,
