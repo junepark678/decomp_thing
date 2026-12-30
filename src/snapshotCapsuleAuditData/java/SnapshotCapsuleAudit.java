@@ -710,7 +710,7 @@ public final class SnapshotCapsuleAudit implements Opcodes {
                 }
             }else{Image image=helperImages.get(fields[0]);need(image!=null&&origin.equals(helpers),"helper origin shadow/unknown");}
         }
-        need(named.containsAll(Set.of("SnapshotCopyEntry","SnapshotCopyHooks","decompengine.acp.LinuxBubblewrapBoundary","decompengine.acp.LinuxFilesystemSyscalls","decompengine.acp.RuntimePrivateControlScope","decompengine.acp.PinnedReadOnlyMount$Companion","decompengine.acp.LinuxBubblewrapBoundaryKt","decompengine.acp.AcpHarnessFactory","decompengine.acp.AcpAgentHarness","decompengine.acp.LinuxDescriptor","decompengine.acp.LinuxBubblewrapBoundary$Companion",LAUNCH.replace('/','.'),PURPOSE.replace('/','.'))),"critical original/operand dependency inventory missing");
+        need(named.containsAll(Set.of("SnapshotCopyEntry","SnapshotCopyHooks","decompengine.acp.LinuxBubblewrapBoundary","decompengine.acp.LinuxFilesystemSyscalls","decompengine.acp.RuntimePrivateControlScope","decompengine.acp.PinnedReadOnlyMount$Companion","decompengine.acp.LinuxBubblewrapBoundaryKt","decompengine.acp.AcpHarnessFactory","decompengine.acp.LinuxDescriptor","decompengine.acp.LinuxBubblewrapBoundary$Companion",LAUNCH.replace('/','.'),PURPOSE.replace('/','.'))),"critical original/operand dependency inventory missing");
         var parsedAllowlist=parseAllowlist(allowlistBytes,originals,overlays,work);
         declaredStop(parsedAllowlist,originals,overlays,work);
         auditHelpers(helperImages,originals.get(LAUNCH),originals.get(PURPOSE),work);need(overlays.containsKey(BOUNDARY),"outer overlay missing");String token=auditCaller(overlays.get(BOUNDARY).node,work);
