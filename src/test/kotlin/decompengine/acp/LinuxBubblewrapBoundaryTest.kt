@@ -3050,6 +3050,46 @@ class LinuxBubblewrapBoundaryTest {
     }
 
     @Test
+    fun `live launch carries only the supplied environment and passes arguments literally`() {
+        requireLiveHost()
+        // The Gradle test task puts this canary into the JVM that starts every launch.
+        assertEquals(PARENT_CANARY_VALUE, System.getenv(PARENT_CANARY_NAME), "the parent canary is not set for this test JVM")
+        val boundary = LinuxBubblewrapBoundary.prepare(liveConfiguration())
+        try {
+            fun exitCode(arguments: List<String>, environment: Map<String, String>): Int {
+                val process = boundary.launch(
+                    probeLaunch(listOf("launch-contract") + arguments).copy(environment = environment),
+                    true,
+                ) {}
+                assertTrue(process.process.waitFor(8, TimeUnit.SECONDS), "sandbox probe timed out")
+                val code = process.process.exitValue()
+                process.awaitCleanup(Duration.ofSeconds(5))
+                return code
+            }
+            val supplied = mapOf(PUBLIC_PROBE_NAME to PUBLIC_PROBE_VALUE)
+            // Inside the sandbox: canary absent by name and by value, the public value exact, every argument exact.
+            assertEquals(0, exitCode(LITERAL_PROBE_ARGUMENTS, supplied))
+            // Each refusal is reachable, so the success above is a real observation and not a probe that cannot fail.
+            assertEquals(90, exitCode(LITERAL_PROBE_ARGUMENTS, supplied + (PARENT_CANARY_NAME to "explicit")))
+            assertEquals(91, exitCode(LITERAL_PROBE_ARGUMENTS, supplied + ("OTHER_NAME" to "x${PARENT_CANARY_VALUE}y")))
+            assertEquals(92, exitCode(LITERAL_PROBE_ARGUMENTS, emptyMap()))
+            assertEquals(93, exitCode(LITERAL_PROBE_ARGUMENTS, mapOf(PUBLIC_PROBE_NAME to "public")))
+            assertEquals(94, exitCode(LITERAL_PROBE_ARGUMENTS.dropLast(1), supplied))
+            assertEquals(94, exitCode(LITERAL_PROBE_ARGUMENTS.filter(String::isNotEmpty), supplied))
+            LITERAL_PROBE_ARGUMENTS.indices.forEach { index ->
+                val changed = LITERAL_PROBE_ARGUMENTS.toMutableList().also { it[index] = it[index] + " " }
+                assertEquals(95, exitCode(changed, supplied), "argument $index")
+            }
+            val evidence = boundary.evidence(null)
+            assertEquals(7 + LITERAL_PROBE_ARGUMENTS.size, evidence.launches.size)
+            assertFalse(evidence.toString().contains(PARENT_CANARY_VALUE))
+            assertFalse(evidence.toString().contains(PUBLIC_PROBE_VALUE))
+        } finally {
+            boundary.close()
+        }
+    }
+
+    @Test
     fun `live Ninja query purpose closes stdin and retains separate authenticated evidence`() {
         requireLiveHost()
         val boundary = LinuxBubblewrapBoundary.prepare(liveConfiguration())
@@ -4321,6 +4361,23 @@ class LinuxBubblewrapBoundaryTest {
         val GATE_HELPER: Path get() = GATE_HELPER_RESULT.getOrThrow()
         val PROBE: Path get() = PROBE_RESULT.getOrThrow()
         val PROBE_DESTINATION: Path = Path.of("/decomp-acp-test-probe")
+        // These mirror the fixed expectations compiled into acp/sandbox_probe.c.
+        const val PARENT_CANARY_NAME = "DECOMP_ACP_PARENT_SECRET_CANARY"
+        const val PARENT_CANARY_VALUE = "decomp-acp-parent-secret-canary-must-not-cross-the-sandbox"
+        const val PUBLIC_PROBE_NAME = "PUBLIC_VALUE"
+        const val PUBLIC_PROBE_VALUE = "public \$(touch decomp-acp-probe-shell-marker) `id` ; * \"value\""
+        val LITERAL_PROBE_ARGUMENTS = listOf(
+            "\$(touch decomp-acp-probe-shell-marker)",
+            "`touch decomp-acp-probe-shell-marker`",
+            "; touch decomp-acp-probe-shell-marker",
+            "&& touch decomp-acp-probe-shell-marker #",
+            "two words\tand a tab",
+            "*",
+            "'single' \"double\" \\backslash",
+            "",
+            "\$HOME \${PATH} ~ | & < > ( ) { } [ ] ! ?",
+            "line one\nline two",
+        )
         val OWNER_ONLY = setOf(
             PosixFilePermission.OWNER_READ,
             PosixFilePermission.OWNER_WRITE,

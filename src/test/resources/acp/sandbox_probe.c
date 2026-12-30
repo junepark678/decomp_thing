@@ -124,7 +124,48 @@ static int gate_protocol(void) {
     return 0;
 }
 
+extern char **environ;
+
+/*
+ * Launch contract, checked from inside the sandbox. The parent test process carries the canary; a launch must not.
+ * Every refusal is a fixed exit code and nothing is printed, so no observed value can reach a log.
+ */
+static const char PARENT_CANARY_NAME[] = "DECOMP_ACP_PARENT_SECRET_CANARY";
+static const char PARENT_CANARY_VALUE[] = "decomp-acp-parent-secret-canary-must-not-cross-the-sandbox";
+static const char PUBLIC_NAME[] = "PUBLIC_VALUE";
+static const char PUBLIC_EXPECTED[] = "public $(touch decomp-acp-probe-shell-marker) `id` ; * \"value\"";
+static const char *const LITERAL_ARGUMENTS[] = {
+    "$(touch decomp-acp-probe-shell-marker)",
+    "`touch decomp-acp-probe-shell-marker`",
+    "; touch decomp-acp-probe-shell-marker",
+    "&& touch decomp-acp-probe-shell-marker #",
+    "two words\tand a tab",
+    "*",
+    "'single' \"double\" \\backslash",
+    "",
+    "$HOME ${PATH} ~ | & < > ( ) { } [ ] ! ?",
+    "line one\nline two",
+};
+
+static int launch_contract(int argc, char **argv) {
+    const size_t expected = sizeof(LITERAL_ARGUMENTS) / sizeof(LITERAL_ARGUMENTS[0]);
+    if (getenv(PARENT_CANARY_NAME) != NULL) return 90;
+    for (char **entry = environ; entry != NULL && *entry != NULL; ++entry) {
+        if (strstr(*entry, PARENT_CANARY_VALUE) != NULL) return 91;
+    }
+    const char *supplied = getenv(PUBLIC_NAME);
+    if (supplied == NULL) return 92;
+    if (strcmp(supplied, PUBLIC_EXPECTED) != 0) return 93;
+    if (argc < 2 || (size_t) (argc - 2) != expected) return 94;
+    for (size_t index = 0; index < expected; ++index) {
+        if (strcmp(argv[index + 2], LITERAL_ARGUMENTS[index]) != 0) return 95;
+    }
+    if (access("decomp-acp-probe-shell-marker", F_OK) == 0 || errno != ENOENT) return 96;
+    return 0;
+}
+
 int main(int argc, char **argv) {
+    if (argc >= 2 && strcmp(argv[1], "launch-contract") == 0) return launch_contract(argc, argv);
     if (argc >= 4 && strcmp(argv[1], "visibility") == 0) return visibility(argv[2], argv[3]);
     if (argc == 2 && strcmp(argv[1], "netns") == 0) return netns();
     if (argc == 2 && strcmp(argv[1], "escape") == 0) return escape();

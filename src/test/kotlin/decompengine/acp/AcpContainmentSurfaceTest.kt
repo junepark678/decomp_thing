@@ -48,7 +48,7 @@ class AcpContainmentSurfaceTest {
             AcpTerminalBrokerTest::class.java,
             LinuxBubblewrapBoundaryTest::class.java,
         )
-        assertEquals(40, counted.size, counted.joinToString { it.name })
+        assertEquals(41, counted.size, counted.joinToString { it.name })
         val checked = counted + testMethods(
             AcpCapturedRepairFilesystemTest::class.java,
             AcpContainmentSurfaceTest::class.java,
