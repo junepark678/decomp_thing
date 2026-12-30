@@ -50,9 +50,12 @@ class ComposeContractTest {
             application.substringAfter("    tmpfs:\n").substringBefore("    volumes:").lines()
                 .map { it.trim() }.filter { it.startsWith("- ") }.map { it.removePrefix("- ") })
         assertTrue("--create-home --shell /bin/bash llm-bin-patch" in Path.of("Dockerfile").readText())
+        // The image knows the caller's UID, so tools that ask for a user name or home folder get one.
+        assertTrue("    user: \"\${LOCAL_UID:-1000}:\${LOCAL_GID:-1000}\"\n" in application)
+        assertTrue("        APP_UID: \${LOCAL_UID:-1000}\n        APP_GID: \${LOCAL_GID:-1000}\n" in application)
         val qualification = Path.of("scripts/validate-archival-docker.sh").readText()
         for (mount in writable) assertTrue("--tmpfs $mount " in qualification, mount)
-        assertTrue("--env HOME=/home/llm-bin-patch" in qualification)
+        assertTrue("--env HOME=/home/llm-bin-patch --env USER=llm-bin-patch" in qualification)
     }
 
     @Test
