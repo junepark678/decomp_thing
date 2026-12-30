@@ -4,6 +4,8 @@ import decompengine.acp.AcpHarnessProvenance
 import decompengine.agent.AgentAccessPolicy
 import decompengine.agent.AgentOperation
 import decompengine.agent.AgentPathRule
+import decompengine.agent.AgentExecutionEvent
+import decompengine.agent.AgentExecutionReceipt
 import decompengine.agent.AgentExecutionRequest
 import decompengine.agent.AgentExecutionRequestBinding
 import decompengine.agent.AgentFileChange
@@ -30,6 +32,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 import decompengine.oracle.core.OracleJson
 import kotlinx.serialization.json.Json
@@ -612,6 +615,60 @@ class ReconstructionAcpEvidenceArchiveVerifierTest {
         assertEquals(1, verifyProject(project, GeneratedCMakeReconstructionProfile.descriptor).size)
         MakeProjectBuilder.build(project)
         ArchivalPackager.create(project, temp.resolve("preserved.zip"))
+    }
+
+    @Test
+    fun `successful reuse after a rejected built-in revision removes both attempt files and keeps the accepted revision`() {
+        val temp = createTempDirectory("builtin-rejected-then-reused-")
+        val profile = GeneratedCMakeReconstructionProfile.descriptor
+        val project = createBuiltinProject(temp.resolve("project"), profile)
+        val preservedPaths = listOf(SOURCE_PATH, CHECKPOINT_PATH, EVIDENCE_PATH)
+        val accepted = preservedPaths.associateWith { project.resolve(it).readText() }
+        assertTrue("\"accepted\": true" in accepted.getValue(CHECKPOINT_PATH))
+        assertTrue("\"releaseComplete\":true" in accepted.getValue(EVIDENCE_PATH))
+        val model = RecoveredProgramModel(
+            inputSha256 = "a".repeat(64),
+            functions = listOf(RecoveredFunction("fn_0000000000401000", "parse_input", 0x401000UL, "int parse_input(void)")),
+        )
+        val attempt = project.resolve("reports/modules/parse.attempt.json")
+        val attemptReceipt = project.resolve("reports/modules/parse.attempt.execution.json")
+
+        // New evidence dispatches a revision; its source is rejected, so the accepted revision is restored.
+        val (rejectedHarness, rejectedProvenance) = builtinHarness(returnValue = 0)
+        assertFailsWith<ModuleReconstructionRevisionRejectedException> {
+            SourceTreeGenerator.generate(
+                model, project,
+                reconstructor = BoundedLlmModuleReconstructor(
+                    rejectedHarness, harnessProvenanceDescriptor = rejectedProvenance.stableDescriptor,
+                ),
+                observedBehavior = "new module evidence",
+            )
+        }
+        preservedPaths.forEach { assertEquals(accepted.getValue(it), project.resolve(it).readText(), it) }
+        assertTrue(attempt.exists())
+        assertTrue(attemptReceipt.exists())
+        assertNotEquals(accepted.getValue(EVIDENCE_PATH), attemptReceipt.readText())
+
+        // The original evidence matches the accepted checkpoint again: it is reused without a new invocation.
+        val (scripted, provenance) = builtinHarness()
+        val reuseHarness = object : AgentHarness by scripted {
+            override fun executeReceipt(
+                request: AgentExecutionRequest,
+                onEvent: (AgentExecutionEvent) -> Unit,
+            ): AgentExecutionReceipt = error("a reused checkpoint must not dispatch")
+        }
+        val manifest = SourceTreeGenerator.generate(
+            model, project,
+            reconstructor = BoundedLlmModuleReconstructor(
+                reuseHarness, harnessProvenanceDescriptor = provenance.stableDescriptor,
+            ),
+        )
+
+        assertTrue(manifest.unresolvedImplementationIds.isEmpty())
+        assertFalse(attempt.exists())
+        assertFalse(attemptReceipt.exists())
+        preservedPaths.forEach { assertEquals(accepted.getValue(it), project.resolve(it).readText(), it) }
+        assertEquals(1, verifyProject(project, profile).size)
     }
 
     @Test
