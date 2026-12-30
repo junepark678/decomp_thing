@@ -11,14 +11,6 @@ import decompengine.agent.AgentFileChangeKind
 import decompengine.agent.AgentHarness
 import decompengine.agent.AgentWorkspacePath
 import decompengine.agent.AgentWorkspaceRoot
-import decompengine.builtin.BuiltinLoopLimits
-import decompengine.builtin.BuiltinProductionHarness
-import decompengine.builtin.provider.ModelEvent
-import decompengine.builtin.provider.ModelFinishReason
-import decompengine.builtin.provider.ModelProvider
-import decompengine.builtin.provider.ModelResponse
-import decompengine.builtin.provider.ModelToolCall
-import decompengine.builtin.provider.ModelUsage
 import decompengine.oracle.behavior.LlvmBehaviorCandidateAcpLineageIndexV2Exception
 import decompengine.oracle.behavior.LlvmBehaviorCandidateAcpLineageIndexV2Publisher
 import java.nio.file.Files
@@ -341,27 +333,8 @@ class ReconstructionAcpEvidenceArchiveVerifierTest {
         return createAgentProject(project, profile, harness, provenance)
     }
 
-    private fun builtinHarness(returnValue: Int = 17): Pair<AgentHarness, AcpHarnessProvenance> {
-        val provenance = AcpHarnessProvenance(
-            harness = "builtin", implementationId = "builtin-loop-v1", agentExecutionContractVersion = 1,
-            acpProtocolVersion = null, acpSdkVersion = null, configurationSha256 = "b".repeat(64),
-            deprecated = false, model = "fixture-model",
-        )
-        var calls = 0
-        val provider = ModelProvider { _, emit ->
-            val response = if (++calls == 1) ModelResponse("", listOf(ModelToolCall("call-1", "write_text", buildJsonObject {
-                put("root", "project"); put("path", SOURCE_PATH)
-                put("content", "#include \"modules/parse.h\"\n/* fn_0000000000401000 */\nint parse_input(void) { return $returnValue; }\n")
-            })), ModelFinishReason.TOOL_CALLS, ModelUsage(10, 5, false), 1)
-            else ModelResponse("complete", emptyList(), ModelFinishReason.STOP, ModelUsage(10, 5, false), 1)
-            response.toolCalls.forEach { emit(ModelEvent.ToolCall(it)) }
-            if (response.text.isNotEmpty()) emit(ModelEvent.TextDelta(response.text))
-            emit(ModelEvent.Usage(response.usage))
-            emit(ModelEvent.Finished(response.finishReason))
-            response
-        }
-        return BuiltinProductionHarness.create(provider, BuiltinLoopLimits(), listOf("fixture-secret"), provenance) to provenance
-    }
+    private fun builtinHarness(returnValue: Int = 17): Pair<AgentHarness, AcpHarnessProvenance> =
+        ScriptedBuiltinReconstruction.harness(ScriptedBuiltinReconstruction.source(returnValue))
 
     @Test
     fun `v4 archive rejects a different wire prompt after every receipt commitment is rebound`() {

@@ -22,7 +22,9 @@ import kotlinx.serialization.json.jsonPrimitive
  * release-complete receipt; `rejected-<profile>` holds a completed invocation whose candidate the
  * workflow did not accept; `fallback-all` and `fallback-mixed` were written with a 4,096-character
  * context budget, so over-budget modules fell back before dispatch; `four-way-first` and
- * `four-way-second` are two accepted trees for different input digests.
+ * `four-way-second` are two accepted trees for different input digests; `evidence-first` and
+ * `evidence-other` are two accepted trees whose receipts also carry tool and permission events
+ * and terminal and permission audit records.
  */
 internal object FrozenAcpProjectTrees {
     private val root: Path = Path.of("src/test/resources/archive-compat").toAbsolutePath().normalize()

@@ -144,6 +144,15 @@ class BuiltinExecutionEvidenceTest {
                     "eventsMatch=${recorder.receiptSnapshot().events.filterIsInstance<AgentFileChangeEvent>().map { it.change } == receipt.requireResult().changes}")
 
             val json = evidence.toReceiptJson("parse")
+            // Pinned before the ACP receipt writer left production (#2189): a built-in receipt records
+            // its tool audit under "provider" and always closes with these three empty policy audits.
+            val emptyAudit = "{\"maximumRetainedRecords\":4096,\"recordCount\":0,\"aggregateSha256\":" +
+                "\"f052d58065937e8a5fe2ca75bd8e1d08bd4e924b750b48e6d7404bf7bd115e00\",\"records\":[]}"
+            assertEquals(
+                "\n  \"policyAudits\": {\n    \"filesystem\": $emptyAudit,\n    \"terminal\": $emptyAudit," +
+                    "\n    \"permission\": $emptyAudit\n  },\n  \"process\":null,\"sandbox\":null\n}\n",
+                json.substring(json.indexOf("\n  \"policyAudits\"")),
+            )
             val verified = verifyAcpExecutionReceiptDocument(
                 json.toByteArray(), "decomp-engine.reconstruction-acp-execution-receipt", "moduleId", "parse",
             )

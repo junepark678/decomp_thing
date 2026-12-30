@@ -22,6 +22,20 @@
       "madeBy": "SourceTreeGenerator.generate with BoundedLlmModuleReconstructor and the production ACP receipt writer of that commit, run by ReconstructionAcpEvidenceArchiveVerifierTest and its scripted ArchiveEvidenceHarness: accepted module, release-complete receipt, generated-c-ninja-v1 profile. The project tree as generated, before any build, with each file mode kept in its zip entry comment."
     },
     {
+      "path": "acp-reconstruction-trees/evidence-first.zip",
+      "sha256": "c68bcb117469540e6d3d1e90ecf9bbb8d4f79ec3618d2b9808b974b2bf297f57",
+      "sizeBytes": 11890,
+      "generatedAtCommit": "b7db4eddcb8dd73c271bf5e9be44c76532d51bec",
+      "madeBy": "SourceTreeGenerator.generate with BoundedLlmModuleReconstructor and the production ACP receipt writer of that commit, run by AgentExecutionEvidenceTest and its scripted EvidenceHarness (message, tool and permission events, one terminal and one permission audit record): the first accepted project. The project tree as generated, before any build, with each file mode kept in its zip entry comment."
+    },
+    {
+      "path": "acp-reconstruction-trees/evidence-other.zip",
+      "sha256": "e0e65c2c9ddcda5e06abc70ee6e593355bb5690f17be29bfaf665a355a3d8fe6",
+      "sizeBytes": 11891,
+      "generatedAtCommit": "b7db4eddcb8dd73c271bf5e9be44c76532d51bec",
+      "madeBy": "SourceTreeGenerator.generate with BoundedLlmModuleReconstructor and the production ACP receipt writer of that commit, run by AgentExecutionEvidenceTest and its scripted EvidenceHarness (message, tool and permission events, one terminal and one permission audit record): the second, with a different session, message and tool title accepted project. The project tree as generated, before any build, with each file mode kept in its zip entry comment."
+    },
+    {
       "path": "acp-reconstruction-trees/fallback-all.zip",
       "sha256": "88c55b0cd6e6ce693a215da5fa7d78e3ad617a2aa02fa348e8cd7dd76d382c5b",
       "sizeBytes": 10691,
