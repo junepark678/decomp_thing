@@ -15,6 +15,8 @@ SPEC = importlib.util.spec_from_file_location("check_acp_contract_reports", REPO
 CHECK = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(CHECK)
 
+SCRATCH = REPOSITORY / "build"
+
 INVENTORY = {"decompengine.acp.FirstTest": 3, "decompengine.acp.SecondTest": 2, "decompengine.agent.ThirdTest": 1}
 
 
@@ -27,9 +29,14 @@ def write_report(directory, name, executed, skipped=0, failures=0, errors=0, dec
         % (name, total, skipped, failures, errors, "".join(cases)), encoding="utf-8")
 
 
+def setUpModule():
+    # A clean checkout has no build directory yet; the fixtures stay inside the repository.
+    SCRATCH.mkdir(parents=True, exist_ok=True)
+
+
 class ReportControls(unittest.TestCase):
     def evaluate(self, populate):
-        with tempfile.TemporaryDirectory(dir=REPOSITORY / "build") as directory:
+        with tempfile.TemporaryDirectory(dir=SCRATCH) as directory:
             populate(directory)
             return CHECK.evaluate(CHECK.read_reports(directory), INVENTORY)
 
@@ -100,7 +107,7 @@ class ReportControls(unittest.TestCase):
         self.assertEqual("no test was executed", problems[-1])
 
     def test_main_writes_the_summary_and_exits_nonzero_on_a_problem(self):
-        with tempfile.TemporaryDirectory(dir=REPOSITORY / "build") as directory:
+        with tempfile.TemporaryDirectory(dir=SCRATCH) as directory:
             reports = Path(directory) / "reports"
             reports.mkdir()
             inventory = Path(directory) / "inventory.json"
@@ -121,7 +128,7 @@ class ReportControls(unittest.TestCase):
             self.assertEqual(6, record["requiredCases"])
 
     def test_malformed_inventories_are_refused(self):
-        with tempfile.TemporaryDirectory(dir=REPOSITORY / "build") as directory:
+        with tempfile.TemporaryDirectory(dir=SCRATCH) as directory:
             path = Path(directory) / "inventory.json"
             for document in (
                 {"schemaVersion": 2, "suites": INVENTORY},
