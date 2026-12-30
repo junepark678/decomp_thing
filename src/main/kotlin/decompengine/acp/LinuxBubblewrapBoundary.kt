@@ -250,10 +250,6 @@ class AcpSandboxEvidence internal constructor(
     val evidenceSha256: String = canonicalSandboxEvidenceDigest(this, cancellationCheck)
 }
 
-internal enum class AcpProcessContainment {
-    LINUX_BUBBLEWRAP_CGROUP_V2,
-}
-
 /** Target fd 0 handling authenticated by the static gate helper immediately before execveat. */
 internal enum class AcpSandboxStdinDisposition(internal val protocolArgument: String) {
     INHERITED_PIPE("inherited"),
