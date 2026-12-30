@@ -16,6 +16,7 @@
     "decompengine.acp.AcpTerminalBrokerTest": 7,
     "decompengine.acp.AcpTerminalFailureContextTest": 9,
     "decompengine.acp.AcpWorkspaceMountIsolationTest": 4,
+    "decompengine.acp.AuthenticationPreviewFragmentsTest": 5,
     "decompengine.acp.CandidateValidationMountPolicyTest": 6,
     "decompengine.acp.LinuxBoundedSessionProcessTest": 12,
     "decompengine.acp.LinuxBubblewrapBoundaryTest": 31,

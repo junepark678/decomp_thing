@@ -56,6 +56,7 @@ class AcpContainmentSurfaceTest {
             AcpFilesystemBrokerTest::class.java,
             AcpSandboxDocumentContractTest::class.java,
             AcpWorkspaceMountIsolationTest::class.java,
+            AuthenticationPreviewFragmentsTest::class.java,
             CandidateValidationMountPolicyTest::class.java,
             LinuxBoundedSessionProcessTest::class.java,
             LinuxFilesystemSyscallsTest::class.java,
