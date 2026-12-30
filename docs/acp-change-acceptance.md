@@ -17,14 +17,18 @@ than recreate an independent validator that is not connected to acceptance.
 For an ordinary workspace invocation, the built-in harness takes initial and final
 regular-file snapshots for the request's declared path rules. It hashes file
 contents incrementally and checks the request's cancellation and wall deadline.
-Each snapshot has fixed implementation caps of 8,192 visited entries, 4,096 unique
+Each snapshot budget has fixed implementation caps of 8,192 visited entries, 4,096 unique
 regular files, 8 MiB per file and 64 MiB of total hashed content. Directory entries
 and repeated rule traversal consume the entry budget; overlapping rules retain and
 hash a regular file once. Declared sizes are checked before opening content, and
 streamed bytes are charged before hashing so file growth cannot evade the byte
 caps. A read may consume at most one fixed hash buffer beyond the remaining budget
-before rejecting it. Initial and final snapshots have separate budgets. Either
-limit failure raises `WorkspaceSnapshotLimitExceeded` with the limit category,
+before rejecting it. The initial snapshot and the completion snapshot that `changes()`
+takes share one budget object: one deadline, the caller's cancellation, and counts that are
+not reset in between, so both together stay within one set of caps. A separate budget, with
+its own 30-second deadline, no cancellation and counts from zero, is used only by
+`finalChanges()` when no change list was computed before; otherwise `finalChanges()` returns
+the cached list. Either limit failure raises `WorkspaceSnapshotLimitExceeded` with the limit category,
 never a partial snapshot or change list. Final-component symlinks are not followed when opening
 content. Hashing uses the shared Linux descriptor boundary: open and retain each
 directory component, authorize the regular file relative to its parent, then

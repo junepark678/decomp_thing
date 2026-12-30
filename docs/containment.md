@@ -13,18 +13,48 @@ does not mean that an Agent Client Protocol agent runs.
 
 | Part | Main classes | Production callers | Tests |
 | --- | --- | --- | --- |
-| Gate helper | Gradle tasks `buildAcpGateHelper` and `verifyAcpGateHelperDistribution` | Every sandbox launch | `AcpGateHelperArtifactTest` |
-| Sandbox document | `AcpHarnessProvisioning.parseSandboxConfiguration` | `GeneratedCRepairRuntimeConfiguration` | `AcpSandboxDocumentContractTest`, `AcpHarnessFactoryTest` |
-| Sandbox boundary | `LinuxBubblewrapBoundary`, `AcpSandboxPolicy.kt`, `LinuxFilesystemSyscalls`, `LinuxBoundedSessionProcess` | Built-in process tool (`BuiltinTerminalDispatcher`), generated-C validation (`LinuxGeneratedCRepairValidationBoundary`), full-tree isolated runner | `LinuxBubblewrapBoundaryTest`, `AcpSandboxPolicyTest`, `LinuxFilesystemSyscallsTest`, `LinuxBoundedSessionProcessTest`, `PinnedSystemdBusEndpointTest`, `CandidateValidationMountPolicyTest`, `AcpWorkspaceMountIsolationTest`, `AcpContainmentSurfaceTest` |
-| Admission scheduler | `AcpExecutionScheduler` | Generated-C validation | `AcpExecutionSchedulerTest` |
-| Workspace snapshot | `WorkspaceSnapshot`, `WorkspaceSnapshotBudget`, `WorkspaceChangeSet` | Built-in harness (`BuiltinProductionHarness`) | `WorkspaceSnapshotLimitsTest`, `WorkspaceSnapshotLinkPolicyTest`, `WorkspaceSnapshotBudgetTest`, `WorkspaceChangeSetTest`, `BuiltinProductionHarnessSnapshotTest` |
-| Filesystem broker | `AcpFilesystemBroker`, `AcpCapturedRepairFilesystem` | Built-in file tools (`BuiltinFilesystemDispatcher`) | `AcpFilesystemBrokerTest`, `AcpCapturedRepairFilesystemTest`, `BuiltinFilesystemToolsTest` |
-| Terminal broker | `AcpTerminalBroker`, `AcpTerminalFailureContext.kt` | Built-in process tool | `AcpTerminalBrokerTest`, `AcpTerminalFailureContextTest`, `BuiltinTerminalToolsTest` |
+| Gate helper | Gradle tasks `buildAcpGateHelper` and `verifyAcpGateHelperDistribution` | Every sandbox launch, so none active today | `AcpGateHelperArtifactTest` |
+| Sandbox document | `AcpHarnessProvisioning.parseSandboxConfiguration` | Gated: `GeneratedCRepairRuntimeConfiguration`, loaded only by generated-C validation | `AcpSandboxDocumentContractTest`, `AcpHarnessFactoryTest` |
+| Sandbox boundary | `LinuxBubblewrapBoundary`, `AcpSandboxPolicy.kt`, `LinuxFilesystemSyscalls`, `LinuxBoundedSessionProcess` | None active. Gated: generated-C validation (`LinuxGeneratedCRepairValidationBoundary`). Not wired: built-in process tool (`BuiltinTerminalDispatcher`), full-tree Ninja query (`FullTreeNinjaCompdbIsolatedRunner`) | `LinuxBubblewrapBoundaryTest`, `AcpSandboxPolicyTest`, `LinuxFilesystemSyscallsTest`, `LinuxBoundedSessionProcessTest`, `PinnedSystemdBusEndpointTest`, `CandidateValidationMountPolicyTest`, `AcpWorkspaceMountIsolationTest`, `AcpContainmentSurfaceTest` |
+| Admission scheduler | `AcpExecutionScheduler` | Gated: generated-C validation | `AcpExecutionSchedulerTest` |
+| Workspace snapshot | `WorkspaceSnapshot`, `WorkspaceSnapshotBudget`, `WorkspaceChangeSet` | Active: built-in harness, ordinary run (`BuiltinProductionHarness.create`) | `WorkspaceSnapshotLimitsTest`, `WorkspaceSnapshotLinkPolicyTest`, `WorkspaceSnapshotBudgetTest`, `WorkspaceChangeSetTest`, `BuiltinProductionHarnessSnapshotTest` |
+| Filesystem broker | `AcpFilesystemBroker`, `AcpCapturedRepairFilesystem` | Active: built-in harness. `AcpFilesystemBroker` serves an ordinary run, `AcpCapturedRepairFilesystem` a captured repair | `AcpFilesystemBrokerTest`, `AcpCapturedRepairFilesystemTest`, `BuiltinFilesystemToolsTest` |
+| Terminal broker | `AcpTerminalBroker`, `AcpTerminalFailureContext.kt` | None. Not wired: built-in process tool (`BuiltinTerminalDispatcher`) | `AcpTerminalBrokerTest`, `AcpTerminalFailureContextTest`, `BuiltinTerminalToolsTest` |
 | Web job store | `JobStore`, `WorkflowAttemptStore`, `UploadServer` | Web server | See [the recovery matrix](#reproducing-the-web-job-recovery-matrix) |
 
 The `required-contract` job of `.github/workflows/acp-contract.yml` runs the `decompengine.acp.*` and
 `decompengine.agent.*` suites on a live host. `scripts/acp-contract-suites.json` names every suite that must run there and how many cases each must execute.
 It fails when one of them is missing, fails or skips a case.
+
+### Which callers are active
+
+The table above names a caller for each part. They are not all reachable in a production run today:
+
+- **Active** means that the application reaches the code in a normal run.
+- **Gated** means that production code calls it, but an explicit check refuses before the code runs.
+- **Not wired** means that the entry point exists in the production sources and no production code calls it. Its tests
+  do.
+
+| Caller | State | Working directory | Read-only mounts | Writable mounts |
+| --- | --- | --- | --- | --- |
+| Built-in harness, ordinary run (`BuiltinProductionHarness.create`) | Active | No process is started. The JVM takes workspace snapshots and reads and writes the request's workspace roots through `AcpFilesystemBroker` | None | None |
+| Built-in harness, captured repair (`BuiltinProductionHarness.createCapturedRepair`) | Active | No process is started. `AcpCapturedRepairFilesystem` serves captured bytes from memory. The workspace root `/decomp-acp-captured/project` is a name only; nothing is created at that path | None | None |
+| Built-in process tool (`BuiltinTerminalDispatcher.open`) | Not wired | The matching rule's working directory, which must be exactly one staging root | The launcher runtime mounts, the rule's executable and the rule's runtime mounts | The policy's staging roots, each read-only or read-write as granted, at their own absolute path |
+| Generated-C validation (`LinuxGeneratedCRepairValidationBoundary`) | Gated | Build: the source snapshot directory. Program run: that run's output directory | Build: the launcher runtime mounts, the configured tools and the build runtime. Program run: the launcher runtime mounts, the program runtime and the captured executable at `/decomp-generated-c-program` | Build: the source snapshot root read-only and the output root read-write. Program run: the output root read-write |
+| Full-tree Ninja query (`FullTreeNinjaCompdbIsolatedRunner.generateAndPublish`) | Not wired | The working directory of the pre-start record | The pinned Ninja runtime, the Ninja executable and the private manifest tree at the working directory | None; stdin is closed before exec |
+
+The built-in harness opens file tools only. `BuiltinAgentHarness` receives `openFilesystemTools` from
+`BuiltinProductionHarness.create`, and no production code builds a `BuiltinProcessToolSession` or calls
+`BuiltinTerminalDispatcher.open`, so a model has no process tool and the terminal broker starts nothing in production.
+
+Generated-C validation is gated by `requireProductionQualification` in `LinuxGeneratedCRepairValidationBoundary`. Both
+entry points, `requireAvailable` and `validateCandidate`, call it first, and it always throws
+`SandboxUnavailableException`. The sandbox document is therefore not loaded, no scheduler permit is taken and nothing
+is launched. `productionQualified()` reports the same answer to the web readiness check without launching anything.
+
+It follows that no production run starts a sandboxed process today. The sections on the sandbox boundary, the
+scheduler and the terminal broker describe code that is kept, tested on a live host by the `required-contract` job,
+and ready for those callers; they do not describe something a production run currently does.
 
 ## Production gate-helper artifact
 
@@ -86,11 +116,14 @@ boundary/launcher factory, test mode, or fake terminal-boundary entry point. Cal
 execution boundary or launcher; tests exercise that same boundary. `AcpContainmentSurfaceTest` checks the compiled
 terminal broker for such entry points.
 
-The boundary launches processes for three production callers: the built-in process tool through the terminal broker,
-generated-C validation, and the full-tree isolated runner. The sandbox document and the evidence format still call a
-directly launched process the agent, as in `agentWorkingDirectory`, `agentRuntimeMounts` and `agentResourceLimits`.
-Below, an agent launch means such a direct `launch` call, and a terminal launch means one made through the terminal
-broker.
+The boundary can launch processes for three callers: the built-in process tool through the terminal broker,
+generated-C validation, and the full-tree Ninja query.
+[None of them runs in production today](#which-callers-are-active). The sandbox document and the evidence format still
+use the word agent, as in `agentWorkingDirectory`, `agentRuntimeMounts` and `agentResourceLimits`.
+`agentResourceLimits` are the limits that generated-C validation passes to each of its launches.
+`agentRuntimeMounts` are added only to a launch with the purpose `OUTER_AGENT`, and `agentWorkingDirectory` must be
+`/tmp` but is read by no launch; no remaining caller uses that purpose. Below, a direct launch means a `launch` call
+made by generated-C validation or the Ninja query, and a terminal launch means one made through the terminal broker.
 
 The configured agent/terminal executable and ordered argument vector are explicit and are never parsed as shell
 syntax. One separately pinned Bash invocation, already inside the transient scope, runs only the constant boundary
@@ -113,13 +146,18 @@ pinned metadata digest rather than mistaken for write authority. This makes late
 same-UID rename or restored-path ABA within the process boundary, rather than relying on a digest check around a
 mutable pathname.
 
-Every agent launch uses `bwrap --unshare-all --unshare-user --new-session --die-with-parent --clearenv
+Every launch uses `bwrap --unshare-all --unshare-user --new-session --die-with-parent --clearenv
 --disable-userns --assert-userns-disabled`, all capabilities dropped, and private `/proc`, `/dev`, and `/tmp`. It sees
-no host root, home, ambient secrets, or host network namespace. `--not-a-security-boundary` is never used. Session
-`cwd` and
-additional-directory paths are private empty anchors: they exist so a contained process can name workspace paths, but direct
-syscalls reveal no host workspace data. The process itself starts in private `/tmp`. Environment inheritance is
-prohibited; only explicit names and typed `PUBLIC` or `SECRET` values are installed.
+no host root, home, ambient secrets, or host network namespace. `--not-a-security-boundary` is never used. Beyond
+that, a launch sees exactly what its caller names: the launcher runtime mounts and the launch's own executable and
+runtime mounts, read-only; its staging roots, bound read-only or read-write at their own absolute path; and its
+`emptyDirectories`, which create a path inside the sandbox without binding any host data. No current caller passes
+empty directories. The removed client used them as private anchors for its session working directory, and the
+boundary still validates and evidences them. The process starts in the launch's `workingDirectory`, which the boundary
+passes to `--chdir`; [the caller table](#which-callers-are-active) gives it for each caller. Environment inheritance is
+prohibited; only the explicit names and values of the launch are installed. `LinuxBubblewrapBoundaryTest` checks from
+inside a running sandbox that a canary carried by the parent process is absent, that a supplied value arrives exactly,
+and that arguments with shell syntax arrive unchanged.
 
 Each process is placed in a random collision-checked transient systemd user scope whose manager metadata and actual
 cgroup-v2 leaf files prove finite `pids.max`, `memory.max`, `memory.swap.max = 0`, `memory.oom.group = 1`, and `cpu.max`,
@@ -212,9 +250,10 @@ never shares the host network namespace, and no caller setting can add network a
 
 ## Admission scheduler
 
-Every production generated-C validation shares one application-process scheduler, `productionAcpExecutionScheduler`.
+Every generated-C validation shares one application-process scheduler, `productionAcpExecutionScheduler`.
 `LinuxGeneratedCRepairValidationBoundary` acquires a permit before it creates its validation snapshot or prepares a
-sandbox. At most four invocations run at once, with one active invocation per workspace group. The scheduler
+sandbox. That call sits behind the [qualification gate](#which-callers-are-active), so no production run takes a
+permit today. At most four invocations run at once, with one active invocation per workspace group. The scheduler
 holds at most 64 waiting invocations overall and eight per workspace group. Eligible waiters run in FIFO order; a waiter
 whose workspace is already active cannot prevent another workspace from using a free global slot.
 
@@ -260,25 +299,38 @@ cancellation of validation subprocesses, or persistent restart scheduling; those
 issue #71. Admission does not reserve input memory. Per-invocation output, terminal, memory, and workspace limits
 still apply independently.
 
-The built-in model harness does not pass through this scheduler. Its file and process tools are bounded per
-invocation by the brokers below. The number of concurrent runs is bounded only by the caller, for example by the
-web server's background executor.
+The built-in model harness does not pass through this scheduler. Its file tools are bounded per
+invocation by the filesystem broker below, and it has no process tool. The number of concurrent runs is bounded only
+by the caller, for example by the web server's background executor.
 
 ## Workspace snapshot
 
 `WorkspaceSnapshot` records the regular files that a request's path rules cover. Its `diff` turns two snapshots into the
 change set that a run reports. The built-in harness (`BuiltinProductionHarness`) takes one snapshot before it opens the
-filesystem broker and compares it with a later one.
+filesystem broker and compares it with a later one. A captured repair does not use `WorkspaceSnapshot`; its change list comes
+from the captured files in memory.
 
-Initial and final workspace digests are computed with a fixed-size streaming buffer. Traversal, hashing, and diffing
-check a wall deadline at every entry, and the initial snapshot also observes cancellation before any tool runs.
-The final snapshot deliberately ignores the caller's cancellation and finishes under its own 30-second deadline,
-so a cancelled or timed-out run still accounts for its changes. Each snapshot now enforces fixed implementation caps of 8,192
-visited entries, 4,096 unique regular files, 8 MiB per file and 64 MiB total hashed bytes. An oversized snapshot is refused with
-`WorkspaceSnapshotLimitExceeded`, which names only the exceeded limit (`entry-count`, `file-count`, `file-bytes` or
-`total-bytes`); no partial snapshot or change set is returned. A snapshot stopped by cancellation or by the deadline
-also returns nothing. The snapshot assigns no agent failure kind to these stops; the calling harness reports them. These observation limits
-do not establish aggregate staged-storage/inode quotas, descriptor-bound inventory completeness or concurrent-workflow
+Workspace digests are computed with a fixed-size streaming buffer. Traversal, hashing, and diffing check a
+`WorkspaceSnapshotBudget` at every entry. The budget holds a wall deadline, the cancellation to observe, and running
+counts of visited entries, regular files and hashed bytes against fixed implementation caps of 8,192 visited entries,
+4,096 unique regular files, 8 MiB per file and 64 MiB total hashed bytes.
+
+The built-in harness uses two budgets, and which one applies depends on how the run ends:
+
+- The first budget is created when the file tools open. Its deadline is the invocation's remaining wall time at that
+  moment and it observes the caller's cancellation. The initial snapshot uses it. When the model finishes, `changes()`
+  takes the completion snapshot and the diff under this same budget object. Its counts are not reset, so the
+  initial and the completion snapshot together share one set of caps, and both share one deadline.
+- A second, separate budget exists only in `finalChanges()`, and only when no change list was computed before, that
+  is, when the run stopped before `changes()` succeeded. It ignores the caller's cancellation, has its own 30-second
+  deadline and starts its counts at zero, so a cancelled or timed-out run still accounts for its changes.
+  When `changes()` already succeeded, `finalChanges()` returns that cached list and takes no further snapshot.
+
+An oversized snapshot is refused with `WorkspaceSnapshotLimitExceeded`, which names only the exceeded limit
+(`entry-count`, `file-count`, `file-bytes` or `total-bytes`, and also `directory-depth` or `root-count`); no partial
+snapshot or change set is returned. A snapshot stopped by cancellation or by the deadline also returns nothing. The
+snapshot assigns no agent failure kind to these stops; the calling harness reports them. These observation limits do
+not establish aggregate staged-storage/inode quotas, descriptor-bound inventory completeness or concurrent-workflow
 resource accounting. Those broader #63/#71 requirements and stress qualification remain open.
 
 Workspace snapshots admit regular files only when their observed link count is exactly one,
@@ -355,17 +407,19 @@ policy path when available, outcome, and stable reason. Absolute host paths and 
 audit records.
 
 The filesystem broker authorizes each call independently. The model never receives a file descriptor or a host
-path that it can open itself: the JVM performs each read and write through the broker. A contained process sees the
-workspace only as private empty anchors rather than host binds, so it cannot open or race the host files outside the
-broker.
+path that it can open itself: the JVM performs each read and write through the broker. In production no contained
+process runs beside the broker. The broker does not rely on that: a terminal launch sees a workspace only if a staging
+root is granted to it, and `openTerminalBroker` refuses a request whose filesystem grants could reach the boundary's
+private control directory.
 
 ## Terminal broker and staging authority
 
 `AcpTerminalBroker` runs commands for the built-in process tool (`BuiltinTerminalDispatcher`), which offers the model
-only a fixed list of operations that are each bound to one policy rule. `LinuxBubblewrapBoundary.openTerminalBroker`
-is the only way to open a broker. The broker executes nothing unless a verified boundary and an explicit immutable
-`AcpTerminalExecutionPolicy` both exist and the request's `AgentAccessPolicy` grants `EXECUTE_COMMAND`. An open broker
-is not authorization. Every `terminal/create` must exactly match one rule's command, ordered argv, absolute normalized
+only a fixed list of operations that are each bound to one policy rule. That tool is
+[not wired into the production harness](#which-callers-are-active), so no production run opens a broker.
+`LinuxBubblewrapBoundary.openTerminalBroker` is the only way to open a broker. The broker executes nothing unless a
+verified boundary and an explicit immutable `AcpTerminalExecutionPolicy` both exist and the request's
+`AgentAccessPolicy` grants `EXECUTE_COMMAND`. An open broker is not authorization. Every `terminal/create` must exactly match one rule's command, ordered argv, absolute normalized
 cwd, and complete environment map. Shell expansion, PATH lookup, partial argument matches, extra variables, and
 alternate cwd values are rejected. Environment names use portable syntax, credential-like names are forbidden, and a
 terminal policy may not contain the raw bytes of any non-empty outer value explicitly marked `SECRET`. This raw-byte
