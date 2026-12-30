@@ -8,56 +8,15 @@ if (($# != 0)); then
 fi
 : "${DECOMP_TEST_ACP_QUOTA_TMPFS:?provision the dedicated finite ACP quota fixture first}"
 export DECOMP_REQUIRE_LIVE_ACP_CONTRACT=1
+# The report check has offline controls of its own. A check that cannot refuse must not qualify anything.
+python3 -B scripts/test-check-acp-contract-reports.py
 # The full oracle CI role owns GCC planning's isolated JVM. This qualifier's
 # required inventory below covers the containment and shared-agent suites only.
 ./gradlew --no-daemon test --tests 'decompengine.acp.*' --tests 'decompengine.agent.*' \
   --exclude-task :gccCompilerEnginePlanningIsolated
 
-python3 - <<'PY'
-import json
-import pathlib
-import subprocess
-import xml.etree.ElementTree as ET
-
-reports = pathlib.Path('build/test-results/test')
-expected = {
-    'AcpAgentHarnessTest', 'AcpCapturedRepairFilesystemTest',
-    'AcpExecutionSchedulerTest', 'AcpFilesystemBrokerTest', 'AcpGateHelperArtifactTest',
-    'AcpHarnessFactoryTest', 'AcpLiveContractHostTest',
-    'AcpPermissionPolicyTest', 'AcpSandboxPolicyTest', 'AcpTerminalBrokerTest',
-    'AcpV1WireContractGoldenTest', 'LinuxBoundedSessionProcessTest',
-    'LinuxBubblewrapBoundaryTest', 'LinuxFilesystemSyscallsTest',
-    'PinnedSystemdBusEndpointTest', 'AgentExecutionContractTest',
-    'AgentSessionJournalTest', 'CandidateValidationMountPolicyTest',
-    'AcpThoughtProjectionTest', 'AcpContextUsageProjectionTest',
-    'AcpCurrentConfigInventoryTest',
-}
-suites = []
-for path in sorted(reports.glob('TEST-*.xml')):
-    suite = ET.parse(path).getroot()
-    name = suite.attrib['name']
-    if not name.startswith(('decompengine.acp.', 'decompengine.agent.')):
-        raise SystemExit(f'unexpected test report in containment qualification: {name}')
-    suites.append({'name': name, **{
-        field: int(suite.attrib.get(field, 0))
-        for field in ('tests', 'failures', 'errors', 'skipped')
-    }})
-missing = sorted(expected - {suite['name'].rsplit('.', 1)[-1] for suite in suites if suite['tests'] > 0})
-totals = {field: sum(suite[field] for suite in suites) for field in ('tests', 'failures', 'errors', 'skipped')}
-record = {
-    'schemaVersion': 1,
-    'commit': subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip(),
-    'requiredLiveHost': True,
-    'totals': totals,
-    'missingRequiredSuites': missing,
-    'suites': suites,
-    'realAgentQualified': False,
-    'releaseQualified': False,
-}
-output = pathlib.Path('build/acp-contract-qualification')
-output.mkdir(parents=True, exist_ok=True)
-(output / 'summary.json').write_text(json.dumps(record, indent=2) + '\n')
-print(json.dumps({'totals': totals, 'missingRequiredSuites': missing}))
-if missing or totals['tests'] == 0 or any(totals[field] for field in ('failures', 'errors', 'skipped')):
-    raise SystemExit('required containment contract qualification has missing, failed or skipped tests')
-PY
+# scripts/acp-contract-suites.json names every containment suite and every case it must execute.
+# A missing report or case, an unlisted suite or case, a failure and a skip each refuse the qualification.
+python3 -B scripts/check-acp-contract-reports.py \
+  --reports build/test-results/test \
+  --output build/acp-contract-qualification/summary.json

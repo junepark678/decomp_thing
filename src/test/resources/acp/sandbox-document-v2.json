@@ -1,0 +1,63 @@
+{
+  "agent": {
+    "arguments": [],
+    "environment": [],
+    "executable": "/usr/bin/true",
+    "expectedExecutableManifestSha256": "7af92d7e611991152a740e424f892ec7b74662d5f56df05c6491132cafcec140",
+    "filesystemLimits": {
+      "maximumReadBytes": 8388608,
+      "maximumWriteBytes": 8388608
+    },
+    "inheritParentEnvironment": false,
+    "permissionMode": "default-deny",
+    "protocolLimits": {
+      "maximumFrameBytes": 1048576,
+      "maximumProtocolFrames": 1024,
+      "maximumStderrBytes": 262144
+    },
+    "requiredCapabilities": [],
+    "timeoutsMillis": {
+      "cancellationGrace": 2000,
+      "request": 120000,
+      "shutdown": 5000,
+      "startup": 20000,
+      "transportDrainGrace": 100
+    }
+  },
+  "implementationId": "generated-c-public-factory-qualification",
+  "sandbox": {
+    "agentResourceLimits": {
+      "maximumAddressSpaceBytes": 2147483648,
+      "maximumCpuSeconds": 120,
+      "maximumFileBytes": 67108864,
+      "maximumOpenFiles": 256,
+      "maximumProcesses": 32
+    },
+    "agentRuntimeMounts": [],
+    "agentWorkingDirectory": "/tmp",
+    "bubblewrapExecutable": "/usr/bin/bwrap",
+    "environmentFdOpenerExecutable": "/usr/bin/bash",
+    "expectedBubblewrapSha256": "e2310730f3a7a99b2442f2fd053ee11a3d124a3ba0e95ee0474678448f1fbbcb",
+    "expectedEnvironmentFdOpenerSha256": "cf9cc7277db60aaff6c131d0ec279642e6e38ccf4defc961e8c76ed8149136e5",
+    "expectedResourceLimiterSha256": "7c6248397660686c558e2e3a3c1aee1730faf693fd6c4550ff24da74a0aa5d56",
+    "expectedSandboxGateHelperManifestSha256": "e6acd7136c6f8eeb2cfebd174a00ef2bf1c90859d0841e772ffe84d9885cd430",
+    "expectedSandboxGateHelperSha256": "1a5f27ebe3982ad65d802b96ae790180d81586aa2693115eb58cd23413fce165",
+    "expectedScopeInspectorSha256": "e0fa6fe75795a842253186b3f7271cb53f6c286364fad3a769f13ae966451517",
+    "expectedScopeSupervisorSha256": "13f20257b486b738282c01cc8284fd96d226c038afe2e3baf3b56d0a3b107ccf",
+    "launcherRuntimeMounts": [],
+    "resourceLimiterExecutable": "/usr/bin/prlimit",
+    "runtimeClosureLimits": {
+      "maximumDepth": 64,
+      "maximumEntries": 100000,
+      "maximumUserOwnedFileBytes": 2147483648
+    },
+    "sandboxGateHelperExecutable": "/opt/decomp-generated-c-validation-ci/gate-helper",
+    "scopeInspectorExecutable": "/usr/bin/systemctl",
+    "scopeSupervisorExecutable": "/usr/bin/systemd-run",
+    "systemdUserRuntimeDirectory": "/run/user/1001"
+  },
+  "schemaVersion": 2,
+  "session": {
+    "configOptions": []
+  }
+}

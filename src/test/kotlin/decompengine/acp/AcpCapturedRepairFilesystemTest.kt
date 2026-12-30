@@ -138,6 +138,55 @@ class AcpCapturedRepairFilesystemTest {
     }
 
     @Test
+    fun `a refused oversized write leaves the session usable for a smaller write`() {
+        val baseline = "old source\n".toByteArray()
+        val initial = mapOf("src/module.c" to baseline)
+        val output = BoundedRepairOutput(initial, initial.keys, RepairResourceBudget(maximumPatchBytes = 4))
+        val audit = AcpFilesystemAuditRecorder()
+        val captured = AcpCapturedRepairFilesystem(initial, output)
+        val existedBefore = Files.exists(ACP_CAPTURED_REPAIR_WORKSPACE)
+        val session = captured.open(request(), AcpFilesystemLimits(), audit)
+        val path = "$ACP_CAPTURED_REPAIR_WORKSPACE/src/module.c"
+
+        runBlocking {
+            assertFailsWith<AcpExpectedError> { session.writeTextFile("captured-session", path, "far too large\n") }
+            // The refusal replaced nothing: the same session still reads the baseline.
+            assertEquals("old source\n", session.readTextFile("captured-session", path, null, null).content)
+            session.writeTextFile("captured-session", path, "fit\n")
+            assertEquals("fit\n", session.readTextFile("captured-session", path, null, null).content)
+        }
+        session.close()
+
+        assertContentEquals("old source\n".toByteArray(), baseline)
+        assertContentEquals("old source\n".toByteArray(), initial.getValue("src/module.c"))
+        assertContentEquals("fit\n".toByteArray(), output.finish().getValue("src/module.c"))
+        val change = captured.changes().single()
+        assertEquals("src/module.c", change.path.relativePath)
+        assertEquals(4L, change.sizeBytes)
+        assertEquals(existedBefore, Files.exists(ACP_CAPTURED_REPAIR_WORKSPACE))
+        val records = audit.snapshot()
+        assertEquals(
+            listOf(
+                AcpFilesystemAuditReason.RESOURCE_LIMIT,
+                AcpFilesystemAuditReason.COMPLETED,
+                AcpFilesystemAuditReason.COMPLETED,
+                AcpFilesystemAuditReason.COMPLETED,
+            ),
+            records.map { it.reason },
+        )
+        assertEquals(
+            listOf(
+                AcpFilesystemAuditOutcome.DENIED,
+                AcpFilesystemAuditOutcome.ALLOWED,
+                AcpFilesystemAuditOutcome.ALLOWED,
+                AcpFilesystemAuditOutcome.ALLOWED,
+            ),
+            records.map { it.outcome },
+        )
+        assertEquals(records.map { it.sequence }.sorted(), records.map { it.sequence })
+    }
+
+    @Test
     fun `captured sink enforces request-bound role content and size authority`() {
         val path = AgentWorkspacePath("project", "src/module.c")
         val owner = "test-owner"

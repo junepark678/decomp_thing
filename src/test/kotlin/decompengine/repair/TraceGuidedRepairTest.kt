@@ -89,20 +89,50 @@ class TraceGuidedRepairTest {
             "failed-protocol" to AgentExecutionOutcome.Failed(
                 AgentFailure(AgentFailureKind.PROTOCOL, "peer secret protocol failure"),
             ),
+            "failed-process-crash" to AgentExecutionOutcome.Failed(
+                AgentFailure(AgentFailureKind.PROCESS_CRASH, "peer secret process crash"),
+            ),
         )
+        val retainedInputs = listOf(ProcessInput(id = "retained_default"), ProcessInput(id = "retained_second"))
         cases.forEach { (expectedTerminal, outcome) ->
             val project = createProject(
                 createTempDirectory("trace-acp-${expectedTerminal.replace('-', '_')}-").resolve("project"),
                 reconstructedSource = "int decomp_engine_main(void) {\n",
             )
             val history = RepairHistory(project.resolve("reports/repair_history.json"))
+            val compileFailure = collectCompileFailure(project)
+            // The accepted state before the attempt: head, every file outside the reports, and the retained corpus.
+            val headBefore: String
+            val corpusBefore: RetainedRegressionCorpus
+            ModuleRevisionGraph.open(project, GeneratedCRepairIndexProfile).use { graph ->
+                corpusBefore = graph.retainRegressionInputs(retainedInputs)
+                headBefore = graph.snapshot.headId
+            }
+            assertEquals(retainedInputs.sortedBy { it.id }, corpusBefore.inputs, expectedTerminal)
+            val sourceBefore = filesOutsideReports(project)
+            assertTrue("src/modules/reconstructed.c" in sourceBefore, expectedTerminal)
 
             assertFailsWith<Exception>(expectedTerminal) {
                 generatedCRepairLoop(partialAcpOutcomeHarness(outcome), history).repairCompileError(
                     project,
-                    collectCompileFailure(project),
-                    emptyList(),
+                    compileFailure,
+                    retainedInputs,
                 )
+            }
+
+            // A rejected outcome advances nothing: the reopened graph still has the same head and corpus, and no
+            // file outside the reports changed, appeared or disappeared.
+            val sourceAfter = filesOutsideReports(project)
+            assertEquals(sourceBefore.keys, sourceAfter.keys, expectedTerminal)
+            sourceBefore.forEach { (path, bytes) ->
+                assertContentEquals(bytes, sourceAfter.getValue(path), "$expectedTerminal $path")
+            }
+            ModuleRevisionGraph.open(project, GeneratedCRepairIndexProfile).use { graph ->
+                assertEquals(headBefore, graph.snapshot.headId, expectedTerminal)
+                assertEquals(corpusBefore.inputs, graph.retainedRegressionCorpus().inputs, expectedTerminal)
+                assertEquals(corpusBefore.sha256, graph.retainedRegressionCorpus().sha256, expectedTerminal)
+                assertEquals(ModuleRevisionStatus.REJECTED, graph.snapshot.nodes.last().status, expectedTerminal)
+                assertTrue(graph.snapshot.nodes.last().id != graph.snapshot.headId, expectedTerminal)
             }
 
             ModuleRevisionGraph.open(project, GeneratedCRepairIndexProfile).use { graph ->
@@ -1298,6 +1328,17 @@ class TraceGuidedRepairTest {
             return response
         }
     }
+
+    /** Every regular file of the project except the reports, which hold the history, graph and receipts. */
+    private fun filesOutsideReports(project: java.nio.file.Path): Map<String, ByteArray> =
+        Files.walk(project).use { paths ->
+            paths.filter { Files.isRegularFile(it, java.nio.file.LinkOption.NOFOLLOW_LINKS) }
+                .map { project.relativize(it).toString() to it }
+                .filter { (relative, _) -> !relative.startsWith("reports/") }
+                .toList()
+                .associate { (relative, path) -> relative to Files.readAllBytes(path) }
+                .toSortedMap()
+        }
 
     private fun partialAcpOutcomeHarness(outcome: AgentExecutionOutcome): CapturedRepairAgentHarness =
         object : CapturedRepairAgentHarness {

@@ -42,11 +42,9 @@ class LinuxFilesystemSyscallsTest {
         }
         assertTrue(caught === primary)
         prefix.measure(RuntimeCopyStatistics.Prefix.Phase.BOUNDARY_CLOSE) { Unit }
-        val mapped = mappedPrefixFailure(prefix, primary)
-        assertTrue(mapped.cause === primary)
-        assertTrue(mappedPrefixFailure(prefix, primary).suppressed.isEmpty())
+        val summary = requireNotNull(prefix.failureDiagnostic()).message.orEmpty()
+        assertNull(prefix.failureDiagnostic()) // One record per observation; a second request adds nothing.
         assertTrue(primary.suppressed.isEmpty())
-        val summary = mapped.suppressed.single().message.orEmpty()
         assertTrue(summary.contains("firstObservedFailure=LAUNCH_PINNING,kind=TIMEOUT"), summary)
         assertTrue(summary.contains("failureElapsedNs=8,failureRemainingNs=92"), summary)
         assertTrue(summary.contains("PREPARE:COPY[observed=true,supported=true,files=1/1,readBytes=13"), summary)
@@ -67,8 +65,7 @@ class LinuxFilesystemSyscallsTest {
         assertTrue(assertFailsWith<IOException> {
             prefix.measure(RuntimeCopyStatistics.Prefix.Phase.LAUNCH) { throw primary }
         } === primary)
-        val mapped = mappedPrefixFailure(prefix, primary)
-        assertTrue(mapped.suppressed.single().message.orEmpty().contains("supported=false"))
+        assertTrue(requireNotNull(prefix.failureDiagnostic()).message.orEmpty().contains("supported=false"))
         assertTrue(primary.suppressed.isEmpty())
         assertEquals("authored primary", primary.message)
     }
@@ -80,8 +77,7 @@ class LinuxFilesystemSyscallsTest {
         repeat(1000) { prefix.measure(RuntimeCopyStatistics.Prefix.Phase.PREPARE) { actions++ } }
         assertEquals(1000, actions)
         val primary = IOException("bounded diagnostic")
-        val mapped = mappedPrefixFailure(prefix, primary)
-        val summary = mapped.suppressed.single().message.orEmpty()
+        val summary = requireNotNull(prefix.failureDiagnostic()).message.orEmpty()
         assertTrue(primary.suppressed.isEmpty())
         assertTrue(RuntimeCopyStatistics.Prefix.Phase.entries.size <= 32)
         assertTrue(summary.length <= 16 * 1024)
@@ -90,27 +86,24 @@ class LinuxFilesystemSyscallsTest {
     }
 
     @Test
-    fun `fresh prefix mapping never inspects foreign causes or appends fallback records`() {
+    fun `fresh prefix record never inspects foreign causes or appends fallback records`() {
         val cause = OpaquePrefixCause()
         val existing = List(9) { IOException("existing foreign $it") }
         existing.forEach(cause::addSuppressed)
-        val facts = decompengine.agent.AgentFailure(
-            decompengine.agent.AgentFailureKind.CONFIGURATION, "authored mapped failure",
-            retryable = true, details = mapOf("fixed" to "control"),
-        )
         val prefix = requireNotNull(RuntimeCopyStatistics.Prefix.create { longArrayOf(0, 1) })
-        val first = mappedPrefixFailure(prefix, cause, facts)
-        assertTrue(first.failure === facts && first.cause === cause)
-        assertEquals(null, first.receipt)
-        assertEquals(facts.message, first.message)
-        assertEquals(1, first.suppressed.size)
-        assertFalse(first.suppressed.single().message.orEmpty().contains("foreign"))
-        assertTrue(mappedPrefixFailure(prefix, cause, facts).suppressed.isEmpty())
-        assertTrue(mappedPrefixFailure(null, cause, facts).suppressed.isEmpty())
+        assertTrue(assertFailsWith<IOException> {
+            prefix.measure(RuntimeCopyStatistics.Prefix.Phase.LAUNCH) { throw cause }
+        } === cause) // The cause getter of OpaquePrefixCause would fail the test if it were read.
+        val first = requireNotNull(prefix.failureDiagnostic())
+        assertTrue(first.message.orEmpty().startsWith("acp-prelaunch-prefix-observation-v1;"))
+        assertFalse(first.message.orEmpty().contains("foreign"))
+        assertNull(first.cause)
+        assertTrue(first.suppressed.isEmpty())
+        assertNull(prefix.failureDiagnostic())
         val wrongOwner = requireNotNull(RuntimeCopyStatistics.Prefix.create { longArrayOf(0, 1) })
         wrongOwner.javaClass.getDeclaredField("ownerThread").apply { isAccessible = true }
             .set(wrongOwner, Thread("unstarted-observation-owner")) // Never start a thread.
-        assertTrue(mappedPrefixFailure(wrongOwner, cause, facts).suppressed.isEmpty())
+        assertNull(wrongOwner.failureDiagnostic())
         assertEquals(existing, cause.suppressed.toList())
         assertTrue(RuntimeCopyStatistics.Prefix::class.java.declaredMethods.none { method ->
             method.parameterTypes.any { Throwable::class.java.isAssignableFrom(it) }
@@ -136,26 +129,13 @@ class LinuxFilesystemSyscallsTest {
         } === original)
         assertEquals(2, actions)
         assertTrue(original.suppressed.isEmpty())
-        val summary = mappedPrefixFailure(prefix, original).suppressed.single().message.orEmpty()
+        val summary = requireNotNull(prefix.failureDiagnostic()).message.orEmpty()
         assertTrue(summary.contains("supported=false"), summary)
         assertTrue(summary.contains("PREPARE:unobserved"), summary)
     }
 
     @Test
-    fun `unavailable prefix entry argument preserves leaf action once and original failure`() {
-        var entries = 0
-        val unavailable = OutOfMemoryError("authored entry argument failure")
-        val budgetArgument: () -> ((Long) -> LongArray) = { throw unavailable }
-        val create: () -> RuntimeCopyStatistics.Prefix? = {
-            entries++
-            RuntimeCopyStatistics.Prefix.create(budgetArgument())
-        }
-        val entry = Class.forName("decompengine.acp.AcpAgentHarnessKt")
-            .getDeclaredMethod("createOptionalPrelaunchObservation", Function0::class.java)
-            .apply { isAccessible = true }
-        assertNull(entry.invoke(null, create)) // Failure occurs before Prefix.create is entered.
-        assertEquals(1, entries)
-
+    fun `leaf copy measurement runs the action once and preserves the original failure with or without a bucket`() {
         val leaf = Class.forName("decompengine.acp.LinuxFilesystemSyscallsKt")
             .getDeclaredMethod("measuredCopyOperation", RuntimeCopyStatistics.Bucket::class.java,
                 RuntimeCopyStatistics.Operation::class.java, Function0::class.java)
@@ -180,16 +160,6 @@ class LinuxFilesystemSyscallsTest {
     private class OpaquePrefixCause : IOException("foreign graph must remain opaque") {
         override val cause: Throwable? get() = error("foreign cause graph was read")
     }
-
-    private fun mappedPrefixFailure(
-        prefix: RuntimeCopyStatistics.Prefix?,
-        cause: Throwable,
-        failure: decompengine.agent.AgentFailure = decompengine.agent.AgentFailure(
-            decompengine.agent.AgentFailureKind.CONFIGURATION, "authored mapped failure"),
-    ): decompengine.agent.AgentExecutionException = Class.forName("decompengine.acp.AcpAgentHarnessKt")
-        .getDeclaredMethod("mappedPrelaunchFailure", decompengine.agent.AgentFailure::class.java,
-            Throwable::class.java, RuntimeCopyStatistics.Prefix::class.java)
-        .apply { isAccessible = true }.invoke(null, failure, cause, prefix) as decompengine.agent.AgentExecutionException
 
     @Test
     fun `owned statx scratch resets all bytes and retains fresh immutable identities across scopes`() {

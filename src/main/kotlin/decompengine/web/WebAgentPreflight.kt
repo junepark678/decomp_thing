@@ -3,7 +3,6 @@ package decompengine.web
 import com.sun.net.httpserver.HttpExchange
 import decompengine.acp.AcpHarnessFactory
 import decompengine.acp.AcpHarnessSelection
-import decompengine.acp.AcpPreflightCancelledException
 import decompengine.agent.AgentCancellation
 import decompengine.builtin.BuiltinLoopLimits
 import decompengine.oracle.core.OracleJson
@@ -64,6 +63,12 @@ internal data class WebAgentPreflightSnapshot(
 )
 
 /**
+ * Thrown by an inspection that stopped because cancellation was requested. The coordinator reports a
+ * cancelled result without a reason code, configuration identity or route summary.
+ */
+internal class WebAgentPreflightCancelled : IllegalStateException("agent preflight cancelled")
+
+/**
  * Single-flight, operator-triggered agent preflight. Nothing here runs unless [start] is called, so
  * passive readiness never launches the configured agent. [inspect] performs the preflight and may
  * throw; its exception text, and anything it returns, is discarded so no environment or
@@ -110,7 +115,7 @@ internal class WebAgentPreflight(
         val outcome = try {
             inspect(AgentCancellation { cancelled.get() })
             WebAgentPreflightSnapshot("ready", id, null, knownConfigurationIdentity(), knownRouteSummary())
-        } catch (_: AcpPreflightCancelledException) {
+        } catch (_: WebAgentPreflightCancelled) {
             WebAgentPreflightSnapshot("cancelled", id, null)
         } catch (_: Throwable) {
             WebAgentPreflightSnapshot("failed", id, REASON_FAILED, knownConfigurationIdentity(), knownRouteSummary())

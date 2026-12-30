@@ -25,6 +25,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.io.path.createTempDirectory
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -212,12 +213,124 @@ class AcpTerminalBrokerTest {
         fixture.boundary.close()
 
         val records = audit.snapshot()
-        assertTrue(records.any { it.reason == AcpTerminalAuditReason.CREATED })
-        assertTrue(records.any { it.reason == AcpTerminalAuditReason.TOOL_BOUND })
-        assertTrue(records.any { it.reason == AcpTerminalAuditReason.RELEASED })
+        assertEquals(
+            listOf(
+                AcpTerminalAuditReason.LAUNCH_AUTHORIZED,
+                AcpTerminalAuditReason.CREATED,
+                AcpTerminalAuditReason.UNBOUND_TERMINAL,
+                AcpTerminalAuditReason.TOOL_BOUND,
+                AcpTerminalAuditReason.EXIT_OBSERVED,
+                AcpTerminalAuditReason.OUTPUT_OBSERVED,
+                AcpTerminalAuditReason.RELEASED,
+                AcpTerminalAuditReason.UNKNOWN_TERMINAL,
+            ),
+            records.map { it.reason },
+        )
+        assertEquals(records.indices.map { it.toLong() }, records.map { it.sequence - records.first().sequence })
         assertTrue(records.all { it.networkIsolated })
-        assertTrue(records.filter { it.reason == AcpTerminalAuditReason.OUTPUT_OBSERVED }
-            .all { it.producedOutputBytes == 16L })
+        val unbound = records.single { it.reason == AcpTerminalAuditReason.UNBOUND_TERMINAL }
+        assertEquals(AcpTerminalAuditOutcome.DENIED, unbound.outcome)
+        assertEquals(null, unbound.toolCallIdSha256)
+        // Exit and output observations carry the same bounded counts: 16 bytes produced, 8 retained, truncated.
+        listOf(AcpTerminalAuditReason.EXIT_OBSERVED, AcpTerminalAuditReason.OUTPUT_OBSERVED).forEach { reason ->
+            val observed = records.single { it.reason == reason }
+            assertEquals(AcpTerminalAuditOutcome.ALLOWED, observed.outcome, reason.name)
+            assertEquals(16L, observed.producedOutputBytes, reason.name)
+            assertEquals(8, observed.retainedOutputBytes, reason.name)
+            assertEquals(true, observed.outputTruncated, reason.name)
+            assertNotNull(observed.toolCallIdSha256, reason.name)
+            assertEquals(records.single { it.reason == AcpTerminalAuditReason.CREATED }.terminalIdSha256, observed.terminalIdSha256)
+        }
+        assertEquals(AcpTerminalAuditOutcome.DENIED, records.last().outcome)
+        }
+    }
+
+    @Test
+    fun `invocation deadline that expires after creation ends a terminal long before its own time limit`() {
+        runBlocking {
+        val ownLimit = Duration.ofSeconds(60)
+        val scope = AtomicReference<AcpSandboxScopeIdentity?>()
+        val fixture = terminalFixture(
+            mode = "terminal-sleep",
+            durationMillis = ownLimit.toMillis(),
+            scopeObserver = AcpSandboxScopeObserver(scope::set),
+        )
+        val audit = AcpTerminalAuditRecorder()
+        val invocationExpired = AtomicBoolean(false)
+        val checkpointsAfterExpiry = AtomicInteger()
+        var broker: AcpTerminalBroker? = null
+        try {
+            // The checkpoint is the caller's invocation deadline. It is the only thing that changes in this case.
+            val opened = fixture.boundary.openTerminalBroker(
+                fixture.request,
+                AgentCancellation.NONE,
+                fixture.policy,
+                emptyMap(),
+                audit,
+            ) {
+                if (invocationExpired.get()) {
+                    checkpointsAfterExpiry.incrementAndGet()
+                    throw InvocationDeadlineExpired()
+                }
+            }
+            broker = opened
+            opened.bindSession(SESSION)
+            val terminalId = opened.create(
+                SESSION,
+                fixture.command,
+                fixture.args,
+                fixture.root.path.toString(),
+                emptyList(),
+                null,
+            ).terminalId
+            opened.observeToolCall(SESSION, terminalUpdate("tool-deadline", terminalId))
+            val cgroup = assertNotNull(scope.get(), "the terminal launch never reported its scope").cgroupPath
+            assertTrue(Files.isDirectory(cgroup), "the sleeping terminal must be running before the deadline expires")
+            assertTrue(audit.snapshot().none { it.reason == AcpTerminalAuditReason.TIMEOUT })
+
+            val expiredAt = System.nanoTime()
+            invocationExpired.set(true)
+            // No broker call is made here: only the broker's own polling can notice the expired checkpoint.
+            val noticeBy = expiredAt + Duration.ofSeconds(5).toNanos()
+            while (audit.snapshot().none { it.reason == AcpTerminalAuditReason.TIMEOUT } && System.nanoTime() < noticeBy) {
+                TimeUnit.MILLISECONDS.sleep(5)
+            }
+            val records = audit.snapshot()
+            val timeout = records.singleOrNull { it.reason == AcpTerminalAuditReason.TIMEOUT }
+                ?: throw AssertionError("the expired invocation deadline never ended the terminal; reasons=${records.map { it.reason }}")
+            assertTrue(checkpointsAfterExpiry.get() >= 1)
+            assertEquals(AcpTerminalAuditOutcome.FAILED, timeout.outcome)
+            assertEquals(
+                listOf(
+                    AcpTerminalAuditReason.LAUNCH_AUTHORIZED,
+                    AcpTerminalAuditReason.CREATED,
+                    AcpTerminalAuditReason.TOOL_BOUND,
+                    AcpTerminalAuditReason.TIMEOUT,
+                ),
+                records.map { it.reason },
+            )
+            val created = records.single { it.reason == AcpTerminalAuditReason.CREATED }
+            assertTrue(created.sequence < timeout.sequence)
+            assertEquals(created.terminalIdSha256, timeout.terminalIdSha256)
+
+            // Release waits for the proven sandbox cleanup and does not consult the expired checkpoint.
+            opened.release(SESSION, terminalId)
+            val cleanedAfter = Duration.ofNanos(System.nanoTime() - expiredAt)
+            assertTrue(cleanedAfter < Duration.ofSeconds(15), "cleanup took $cleanedAfter")
+            assertTrue(cleanedAfter < ownLimit.dividedBy(2), "cleanup must not wait for the terminal's own timer")
+            assertFalse(Files.exists(cgroup, NOFOLLOW_LINKS), "the terminal scope outlived the invocation deadline")
+            assertEquals(
+                listOf(AcpTerminalAuditReason.TIMEOUT, AcpTerminalAuditReason.RELEASED),
+                audit.snapshot().map { it.reason }.takeLast(2),
+            )
+            // A later callback still meets the expired checkpoint and is refused with the caller's own failure.
+            assertFailsWith<InvocationDeadlineExpired> {
+                opened.create(SESSION, fixture.command, fixture.args, fixture.root.path.toString(), emptyList(), null)
+            }
+            assertEquals(1, fixture.boundary.evidence(fixture.policy).launches.size)
+        } finally {
+            try { broker?.close() } finally { fixture.boundary.close() }
+        }
         }
     }
 
@@ -225,7 +338,8 @@ class AcpTerminalBrokerTest {
     fun `kill is idempotent while release and cross-session ids are strict`() {
         runBlocking {
         val fixture = terminalFixture(mode = "terminal-sleep")
-        withOwnedTerminalFixture(fixture) { broker ->
+        val killAudit = AcpTerminalAuditRecorder()
+        withOwnedTerminalFixture(fixture, killAudit) { broker ->
             // The outer prepared/admitted fixture initializes the native boundary before these
             // exact population baselines. Every injected refusal still performs one create only.
             requireFailedCreateFixtureCleanup()
@@ -242,8 +356,46 @@ class AcpTerminalBrokerTest {
 
             broker.kill(SESSION, terminalId)
             broker.kill(SESSION, terminalId)
+            // A killed terminal stays observable until release: its output and its signal exit are both reported.
+            val killedOutput = broker.output(SESSION, terminalId)
+            assertEquals("", killedOutput.output)
+            assertFalse(killedOutput.truncated)
+            val killedStatus = assertNotNull(killedOutput.exitStatus)
+            assertEquals(null, killedStatus.exitCode)
+            assertTrue(killedStatus.signal in setOf("SIGTERM", "SIGKILL"))
+            val killedExit = broker.waitForExit(SESSION, terminalId)
+            assertEquals(null, killedExit.exitCode)
+            assertEquals(killedStatus.signal, killedExit.signal)
             broker.release(SESSION, terminalId)
             assertFailsWith<AcpExpectedError> { broker.output(SESSION, terminalId) }
+        }
+        val killRecords = killAudit.snapshot()
+        assertEquals(
+            listOf(
+                AcpTerminalAuditReason.LAUNCH_AUTHORIZED,
+                AcpTerminalAuditReason.CREATED,
+                AcpTerminalAuditReason.TOOL_BOUND,
+                AcpTerminalAuditReason.KILLED,
+                AcpTerminalAuditReason.KILLED,
+                AcpTerminalAuditReason.OUTPUT_OBSERVED,
+                AcpTerminalAuditReason.EXIT_OBSERVED,
+                AcpTerminalAuditReason.RELEASED,
+                AcpTerminalAuditReason.UNKNOWN_TERMINAL,
+            ),
+            killRecords.map { it.reason },
+        )
+        killRecords.filter {
+            it.reason in setOf(
+                AcpTerminalAuditReason.KILLED,
+                AcpTerminalAuditReason.OUTPUT_OBSERVED,
+                AcpTerminalAuditReason.EXIT_OBSERVED,
+            )
+        }.also { assertEquals(4, it.size) }.forEach { record ->
+            assertEquals(AcpTerminalAuditOutcome.ALLOWED, record.outcome, record.reason.name)
+            assertEquals(0L, record.producedOutputBytes, record.reason.name)
+            assertEquals(0, record.retainedOutputBytes, record.reason.name)
+            assertEquals(false, record.outputTruncated, record.reason.name)
+            assertNotNull(record.toolCallIdSha256, record.reason.name)
         }
 
         // A forged create must latch the broker failure before policy validation or launch. The
@@ -594,7 +746,8 @@ class AcpTerminalBrokerTest {
     fun `tool terminal ids cannot be orphaned or rebound`() {
         runBlocking {
         val fixture = terminalFixture(mode = "terminal-sleep")
-        val broker = broker(fixture, AcpTerminalAuditRecorder())
+        val orphanAudit = AcpTerminalAuditRecorder()
+        val broker = broker(fixture, orphanAudit)
         broker.bindSession(SESSION)
         val first = broker.create(
             SESSION,
@@ -607,6 +760,42 @@ class AcpTerminalBrokerTest {
         assertFailsWith<AcpProtocolFailure> { broker.finishSession(SESSION) }
         broker.close()
         fixture.boundary.close()
+        val orphanRecords = orphanAudit.snapshot()
+        assertEquals(
+            listOf(
+                AcpTerminalAuditReason.LAUNCH_AUTHORIZED,
+                AcpTerminalAuditReason.CREATED,
+                AcpTerminalAuditReason.UNBOUND_TERMINAL,
+            ),
+            orphanRecords.map { it.reason }.take(3),
+        )
+        val orphan = orphanRecords.single { it.reason == AcpTerminalAuditReason.UNBOUND_TERMINAL }
+        assertEquals(AcpTerminalAuditOutcome.FAILED, orphan.outcome)
+        assertEquals(null, orphan.toolCallIdSha256)
+        assertEquals(orphanRecords.single { it.reason == AcpTerminalAuditReason.CREATED }.terminalIdSha256, orphan.terminalIdSha256)
+        assertTrue(orphanRecords.none { it.reason == AcpTerminalAuditReason.UNRELEASED_TERMINAL })
+
+        // A terminal that was bound but never released is the other unfinished state, with its own reason.
+        val unreleasedFixture = terminalFixture(mode = "terminal-sleep")
+        val unreleasedAudit = AcpTerminalAuditRecorder()
+        val unreleasedBroker = broker(unreleasedFixture, unreleasedAudit)
+        unreleasedBroker.bindSession(SESSION)
+        val unreleased = unreleasedBroker.create(
+            SESSION,
+            unreleasedFixture.command,
+            unreleasedFixture.args,
+            unreleasedFixture.root.path.toString(),
+            emptyList(),
+            null,
+        ).terminalId
+        unreleasedBroker.observeToolCall(SESSION, terminalUpdate("tool-unreleased", unreleased))
+        assertFailsWith<AcpProtocolFailure> { unreleasedBroker.finishSession(SESSION) }
+        unreleasedBroker.close()
+        unreleasedFixture.boundary.close()
+        val unreleasedRecord = unreleasedAudit.snapshot().single { it.reason == AcpTerminalAuditReason.UNRELEASED_TERMINAL }
+        assertEquals(AcpTerminalAuditOutcome.FAILED, unreleasedRecord.outcome)
+        assertNotNull(unreleasedRecord.toolCallIdSha256)
+        assertTrue(unreleasedAudit.snapshot().none { it.reason == AcpTerminalAuditReason.UNBOUND_TERMINAL })
 
         val secondFixture = terminalFixture(mode = "terminal-sleep")
         val secondBroker = broker(secondFixture, AcpTerminalAuditRecorder())
@@ -789,6 +978,7 @@ class AcpTerminalBrokerTest {
         durationMillis: Long = 2_000,
         launchHook: AcpSandboxLaunchHook? = null,
         cleanupHook: AcpSandboxCleanupHook? = null,
+        scopeObserver: AcpSandboxScopeObserver? = null,
     ): TerminalFixture {
         val parent = createTempDirectory("acp-terminal-test-").toAbsolutePath().normalize()
         requireLiveHost()
@@ -831,6 +1021,7 @@ class AcpTerminalBrokerTest {
                 liveConfiguration(),
                 launchHook = launchHook,
                 cleanupHook = cleanupHook,
+                scopeObserver = scopeObserver,
             ),
         )
     }
@@ -855,6 +1046,9 @@ class AcpTerminalBrokerTest {
             status = ToolCallStatus.IN_PROGRESS,
             content = listOf(ToolCallContent.Terminal(terminalId)),
         )
+
+    /** Stands for the caller's deadline stop; like the built-in harness's stop it is not an I/O or state failure. */
+    private class InvocationDeadlineExpired : RuntimeException("invocation deadline")
 
     private data class TerminalFixture(
         val root: AgentWorkspaceRoot,

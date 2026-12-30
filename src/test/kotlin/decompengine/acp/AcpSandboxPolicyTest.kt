@@ -85,22 +85,6 @@ class AcpSandboxPolicyTest {
                 mapOf("API_TOKEN" to "value"),
             )
         }
-        assertFailsWith<IllegalArgumentException> {
-            AcpProcessConfiguration(
-                Path.of("/usr/bin/true"),
-                environment = mapOf(
-                    "BAD-NAME" to AcpEnvironmentValue("value", AcpEnvironmentProvenance.PUBLIC),
-                ),
-            )
-        }
-        val typed = AcpProcessConfiguration(
-            Path.of("/usr/bin/true"),
-            environment = mapOf(
-                "PUBLIC_VALUE" to AcpEnvironmentValue("visible", AcpEnvironmentProvenance.PUBLIC),
-                "SECRET_VALUE" to AcpEnvironmentValue("opaque", AcpEnvironmentProvenance.SECRET),
-            ),
-        )
-        assertEquals(AcpEnvironmentProvenance.SECRET, typed.environment.getValue("SECRET_VALUE").provenance)
     }
 
     @Test

@@ -502,6 +502,9 @@ jobs:
       - name: Check CI partition routing and report ownership controls
         if: matrix.shard == 'core'
         run: python3 scripts/test-ci-partitions.py
+      - name: Check containment contract report controls
+        if: matrix.shard == 'core'
+        run: python3 -B scripts/test-check-acp-contract-reports.py
       - name: Check recovery scenario coverage controls
         if: matrix.shard == 'core'
         run: python3 scripts/test-web-job-recovery-inventory.py

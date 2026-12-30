@@ -201,13 +201,14 @@ class LinuxBubblewrapBoundaryTest {
                 "outcome=INVALID_DESCRIPTOR rc=1 revents=32 errno=NA"))
             attachMountPollFailure(check, crowded, "REFRESH")
             assertEquals(cleanups, crowded.suppressed.toList())
-            val containsCleanup = Class.forName("decompengine.acp.AcpAgentHarnessKt")
-                .getDeclaredMethod("containsCleanupProofFailure", Throwable::class.java)
-            assertEquals(false, invokePrivate(null, containsCleanup, failure))
+            // The witness is display data. Neither it nor the refusal that carries it is a cleanup proof failure.
+            val cleanupProof = AcpCleanupProofFailure::class.java
+            assertFalse(cleanupProof.isInstance(failure) || cleanupProof.isInstance(failure.cause))
+            assertTrue(failure.suppressed.none(cleanupProof::isInstance))
             val cleanup = AcpCleanupProofFailure("authored later cleanup")
             failure.addSuppressed(cleanup)
             assertTrue(failure.suppressed[0] === diagnostic && failure.suppressed[1] === cleanup)
-            assertEquals(true, invokePrivate(null, containsCleanup, failure))
+            assertEquals(listOf<Throwable>(cleanup), failure.suppressed.filter(cleanupProof::isInstance))
             // Fault only diagnostic metadata after the real event latch; refusal must survive.
             check.javaClass.getDeclaredField("firstEventDiagnostic").apply { isAccessible = true }.set(check, null)
             check.javaClass.getDeclaredField("firstEventPhase").apply { isAccessible = true }.set(check, null)
@@ -3049,6 +3050,47 @@ class LinuxBubblewrapBoundaryTest {
     }
 
     @Test
+    fun `live launch carries only the supplied environment and passes arguments literally`() {
+        requireLiveHost()
+        // The Gradle test task puts this canary into the JVM that starts every launch.
+        assertEquals(PARENT_CANARY_VALUE, System.getenv(PARENT_CANARY_NAME), "the parent canary is not set for this test JVM")
+        val boundary = LinuxBubblewrapBoundary.prepare(liveConfiguration())
+        try {
+            fun exitCode(arguments: List<String>, environment: Map<String, String>): Int {
+                val process = boundary.launch(
+                    probeLaunch(listOf("launch-contract") + arguments).copy(environment = environment),
+                    true,
+                ) {}
+                assertTrue(process.process.waitFor(8, TimeUnit.SECONDS), "sandbox probe timed out")
+                val code = process.process.exitValue()
+                process.awaitCleanup(Duration.ofSeconds(5))
+                return code
+            }
+            val supplied = mapOf(PUBLIC_PROBE_NAME to PUBLIC_PROBE_VALUE)
+            // Inside the sandbox: canary absent by name and by value, the public value exact, every argument exact.
+            assertEquals(0, exitCode(LITERAL_PROBE_ARGUMENTS, supplied))
+            // These refusals are reachable, so the success above is a real observation and not a probe that cannot fail.
+            // Code 96, a file made by a shell that ran an argument, has no control here: nothing may create that file.
+            assertEquals(90, exitCode(LITERAL_PROBE_ARGUMENTS, supplied + (PARENT_CANARY_NAME to "explicit")))
+            assertEquals(91, exitCode(LITERAL_PROBE_ARGUMENTS, supplied + ("OTHER_NAME" to "x${PARENT_CANARY_VALUE}y")))
+            assertEquals(92, exitCode(LITERAL_PROBE_ARGUMENTS, emptyMap()))
+            assertEquals(93, exitCode(LITERAL_PROBE_ARGUMENTS, mapOf(PUBLIC_PROBE_NAME to "public")))
+            assertEquals(94, exitCode(LITERAL_PROBE_ARGUMENTS.dropLast(1), supplied))
+            assertEquals(94, exitCode(LITERAL_PROBE_ARGUMENTS.filter(String::isNotEmpty), supplied))
+            LITERAL_PROBE_ARGUMENTS.indices.forEach { index ->
+                val changed = LITERAL_PROBE_ARGUMENTS.toMutableList().also { it[index] = it[index] + " " }
+                assertEquals(95, exitCode(changed, supplied), "argument $index")
+            }
+            val evidence = boundary.evidence(null)
+            assertEquals(7 + LITERAL_PROBE_ARGUMENTS.size, evidence.launches.size)
+            assertFalse(evidence.toString().contains(PARENT_CANARY_VALUE))
+            assertFalse(evidence.toString().contains(PUBLIC_PROBE_VALUE))
+        } finally {
+            boundary.close()
+        }
+    }
+
+    @Test
     fun `live Ninja query purpose closes stdin and retains separate authenticated evidence`() {
         requireLiveHost()
         val boundary = LinuxBubblewrapBoundary.prepare(liveConfiguration())
@@ -3527,6 +3569,15 @@ class LinuxBubblewrapBoundaryTest {
                 }
             }
             assertTrue(validationCheckpoint.get(), "policy validation must checkpoint inside snapshot copying")
+
+            // Evidence construction passes the same checkpoint. A stop there leaves the boundary usable.
+            val evidenceCheckpoints = AtomicInteger()
+            val evidenceStop = IOException("injected evidence cancellation")
+            assertTrue(assertFailsWith<IOException> {
+                boundary.evidence(null, cancellationCheck = { evidenceCheckpoints.incrementAndGet(); throw evidenceStop })
+            } === evidenceStop)
+            assertEquals(1, evidenceCheckpoints.get())
+            assertTrue(boundary.evidence(null).launches.isEmpty())
         } finally {
             boundary.close()
             Files.deleteIfExists(validationSource.resolve("payload"))
@@ -4311,6 +4362,23 @@ class LinuxBubblewrapBoundaryTest {
         val GATE_HELPER: Path get() = GATE_HELPER_RESULT.getOrThrow()
         val PROBE: Path get() = PROBE_RESULT.getOrThrow()
         val PROBE_DESTINATION: Path = Path.of("/decomp-acp-test-probe")
+        // These mirror the fixed expectations compiled into acp/sandbox_probe.c.
+        const val PARENT_CANARY_NAME = "DECOMP_ACP_PARENT_SECRET_CANARY"
+        const val PARENT_CANARY_VALUE = "decomp-acp-parent-secret-canary-must-not-cross-the-sandbox"
+        const val PUBLIC_PROBE_NAME = "PUBLIC_VALUE"
+        const val PUBLIC_PROBE_VALUE = "public \$(touch decomp-acp-probe-shell-marker) `id` ; * \"value\""
+        val LITERAL_PROBE_ARGUMENTS = listOf(
+            "\$(touch decomp-acp-probe-shell-marker)",
+            "`touch decomp-acp-probe-shell-marker`",
+            "; touch decomp-acp-probe-shell-marker",
+            "&& touch decomp-acp-probe-shell-marker #",
+            "two words\tand a tab",
+            "*",
+            "'single' \"double\" \\backslash",
+            "",
+            "\$HOME \${PATH} ~ | & < > ( ) { } [ ] ! ?",
+            "line one\nline two",
+        )
         val OWNER_ONLY = setOf(
             PosixFilePermission.OWNER_READ,
             PosixFilePermission.OWNER_WRITE,

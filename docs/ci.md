@@ -404,8 +404,15 @@ step. The main Kotlin job provisions the same fixture. An existing mount is neve
 adopted, and cleanup does not use a lazy unmount.
 
 On an already provisioned supported host, run `bash scripts/validate-acp-contract.sh`.
-The gate rejects missing required suites, failures and skipped tests, and retains
-JUnit XML plus `build/acp-contract-qualification/summary.json`. This qualifies the
+`scripts/acp-contract-suites.json` names every suite of `decompengine.acp` and
+`decompengine.agent` with the name of each case it must execute, and
+`scripts/check-acp-contract-reports.py` compares the JUnit XML with it. The gate
+rejects a suite without a report, a listed case that did not run, a suite or case
+that is not listed, a repeated case, failures and skipped tests, and retains
+JUnit XML plus `build/acp-contract-qualification/summary.json`. Adding or removing
+a containment case therefore needs the inventory changed in the same commit.
+`scripts/test-check-acp-contract-reports.py` holds the offline controls of that
+check; the gate runs them first and the core CI shard runs them too. This qualifies the
 scripted contract boundary; independent authenticated agents and full release
 acceptance have their separate issue #67/#72 requirements. Ordinary local tests may
 skip unavailable host integrations when the required-host flag is unset.

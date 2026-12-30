@@ -230,53 +230,28 @@ class AcpHarnessFactoryTest {
     }
 
     @Test
-    fun `private sandbox configuration parses into explicit bounded settings`() {
-        val config = writeConfig(validConfig())
-        val loaded = AcpHarnessProvisioning.load(config.toString(), mapOf("TEST_ACP_SECRET" to "first-secret-canary"))
-        val provisioned = loaded.configuration
-        assertEquals(
-            listOf("--mode", "two words", "", "literal-\$()"),
-            provisioned.arguments,
-            "ordered argv must not be shell-split, trimmed, or interpreted",
-        )
-        assertFalse(provisioned.inheritParentEnvironment)
-        assertEquals(AcpEnvironmentProvenance.PUBLIC, provisioned.environment.getValue("PUBLIC_MODE").provenance)
-        assertEquals(AcpEnvironmentProvenance.SECRET, provisioned.environment.getValue("AGENT_TOKEN").provenance)
-        assertEquals("first-secret-canary", provisioned.environment.getValue("AGENT_TOKEN").value)
-        assertEquals(
-            setOf(AcpRequiredAgentCapability.LOAD_SESSION, AcpRequiredAgentCapability.PROMPT_EMBEDDED_CONTEXT),
-            provisioned.requiredAgentCapabilities,
-        )
-        assertEquals(1_200_000, provisioned.timeouts.request.toMillis())
-        assertEquals(1_048_576, provisioned.maximumFrameBytes)
-        assertEquals(1_024, provisioned.maximumProtocolFrames)
-        assertEquals(262_144, provisioned.maximumStderrBytes)
-        assertEquals(8 * 1024 * 1024, provisioned.filesystemLimits.maximumReadBytes)
-        assertNull(provisioned.sessionPreferences.modelId)
-        assertNull(provisioned.sessionPreferences.modeId)
-        assertTrue(provisioned.sessionPreferences.configOptions.isEmpty())
-        val sandbox = assertNotNull(provisioned.sandboxBoundary)
+    fun `sandbox document parses into explicit bounded sandbox settings and nothing else`() {
+        val provisioned = parse(validConfig())
+        val sandbox = provisioned.configuration
         assertEquals(Path.of("/usr/bin/bwrap"), sandbox.bubblewrapExecutable)
+        assertEquals(Path.of("/usr/bin/prlimit"), sandbox.resourceLimiterExecutable)
+        assertEquals(Path.of("/opt/decomp/acp-gate-helper"), sandbox.sandboxGateHelperExecutable)
         assertEquals(Path.of("/tmp"), sandbox.agentWorkingDirectory)
         assertEquals(1, sandbox.launcherRuntimeMounts.size)
         assertEquals(1, sandbox.agentRuntimeMounts.size)
         assertEquals(32, sandbox.agentResourceLimits.maximumProcesses)
-        assertNull(provisioned.terminalPolicy, "terminal authority must be derived by a workflow, not static JSON")
-        assertTrue(loaded.canonicalSha256.matches(Regex("[0-9a-f]{64}")))
-    }
+        assertTrue(provisioned.canonicalSha256.matches(Regex("[0-9a-f]{64}")))
 
-    @Test
-    fun `secret resolution is explicit and excluded from the configuration digest`() {
-        val config = writeConfig(validConfig()).toString()
-        val first = AcpHarnessProvisioning.load(config, mapOf("TEST_ACP_SECRET" to "secret-one"))
-        val second = AcpHarnessProvisioning.load(config, mapOf("TEST_ACP_SECRET" to "secret-two"))
-
-        assertNotEquals(first.configuration.environment.getValue("AGENT_TOKEN").value,
-            second.configuration.environment.getValue("AGENT_TOKEN").value)
-        assertEquals(first.canonicalSha256, second.canonicalSha256)
-        val missing = assertFailsWith<IllegalArgumentException> { AcpHarnessProvisioning.load(config, emptyMap()) }
-        assertTrue(missing.message.orEmpty().contains("unavailable secret source"))
-        assertFalse(missing.message.orEmpty().contains("TEST_ACP_SECRET"))
+        // The agent fields other than the executable are not interpreted, but they stay bound by the digest.
+        val otherArguments = parse(validConfig().replace("\"two words\"", "\"three more words\""))
+        assertEquals(sandbox.bubblewrapExecutable, otherArguments.configuration.bubblewrapExecutable)
+        assertEquals(
+            (sandbox.launcherRuntimeMounts + sandbox.agentRuntimeMounts).map { it.source to it.destination },
+            otherArguments.configuration.run { launcherRuntimeMounts + agentRuntimeMounts }
+                .map { it.source to it.destination },
+        )
+        assertEquals(sandbox.agentResourceLimits, otherArguments.configuration.agentResourceLimits)
+        assertNotEquals(provisioned.canonicalSha256, otherArguments.canonicalSha256)
     }
 
     @Test
@@ -320,140 +295,54 @@ class AcpHarnessFactoryTest {
             validConfig() + " false" to "trailing JSON data",
         )
         mutations.forEach { (payload, expected) ->
-            val config = writeConfig(payload)
-            val failure = assertFailsWith<IllegalArgumentException>(expected) {
-                select(config)
-            }
+            assertNotEquals(validConfig(), payload, expected)
+            val failure = assertFailsWith<IllegalArgumentException>(expected) { parse(payload) }
             assertTrue(failure.message.orEmpty().contains(expected), failure.message)
         }
     }
 
     @Test
-    fun `schema v2 binds nullable or omitted model and mode plus ordered typed config options`() {
-        val configured = select(writeConfig(validConfig(session = """
-            {
-              "modelId": "model-safe",
-              "modeId": "mode-safe",
-              "configOptions": [
-                {"id":"reasoning","type":"select","value":"high"},
-                {"id":"telemetry","type":"boolean","value":false}
-              ]
-            }
-        """.trimIndent()))).sessionPreferences
-
-        assertEquals("model-safe", configured.modelId)
-        assertEquals("mode-safe", configured.modeId)
-        assertEquals(
-            listOf(
-                AcpSessionConfigPreference("reasoning", AcpSessionConfigValue.Select("high")),
-                AcpSessionConfigPreference("telemetry", AcpSessionConfigValue.BooleanValue(false)),
-            ),
-            configured.configOptions,
-        )
-
-        val explicitNull = select(writeConfig(validConfig(session = """
-            {"modelId":null,"modeId":null,"configOptions":[]}
-        """.trimIndent()))).sessionPreferences
-        assertNull(explicitNull.modelId)
-        assertNull(explicitNull.modeId)
-        assertTrue(explicitNull.configOptions.isEmpty())
-    }
-
-    @Test
-    fun `schema v1 and ambiguous or unbounded session preferences fail closed`() {
+    fun `schema versions other than 2 fail closed`() {
+        for (version in listOf("1", "3", "0", "-2", "\"2\"", "2.0")) {
+            val payload = validConfig().replace("\"schemaVersion\": 2", "\"schemaVersion\": $version")
+            assertNotEquals(validConfig(), payload, version)
+            assertFailsWith<IllegalArgumentException>(version) { parse(payload) }
+        }
         val legacy = assertFailsWith<IllegalArgumentException> {
-            select(writeConfig(validConfig().replace("\"schemaVersion\": 2", "\"schemaVersion\": 1")))
+            parse(validConfig().replace("\"schemaVersion\": 2", "\"schemaVersion\": 1"))
         }
-        assertTrue(legacy.message.orEmpty().contains("migrate to schemaVersion 2"), legacy.message)
-
-        val invalidSessions = listOf(
-            """{"configOptions":[{"id":"reasoning","type":"select","value":"high"},{"id":"reasoning","type":"select","value":"low"}]}""" to "duplicated",
-            """{"configOptions":[{"id":"reasoning","type":"boolean","value":"false"}]}""" to "JSON boolean",
-            """{"configOptions":[{"id":"reasoning","type":"opaque","value":"high"}]}""" to "unsupported type",
-            """{"configOptions":[],"unknown":true}""" to "unknown field",
-        )
-        invalidSessions.forEach { (session, expected) ->
-            val failure = assertFailsWith<IllegalArgumentException>(expected) {
-                select(writeConfig(validConfig(session = session)))
-            }
-            assertTrue(failure.message.orEmpty().contains(expected), failure.message)
-        }
-
-        val overBound = (0..MAXIMUM_CONFIGURED_ACP_SESSION_OPTIONS).joinToString(",") { index ->
-            """{"id":"option-$index","type":"boolean","value":false}"""
-        }
-        val bounded = assertFailsWith<IllegalArgumentException> {
-            select(writeConfig(validConfig(session = """{"configOptions":[$overBound]}""")))
-        }
-        assertTrue(bounded.message.orEmpty().contains("entry limit"), bounded.message)
-
-        listOf(
-            { AcpSessionPreferences(modelId = "model\u0000id") },
-            { AcpSessionPreferences(modeId = "mode\nid") },
-            {
-                AcpSessionPreferences(configOptions = listOf(
-                    AcpSessionConfigPreference("option\u007fid", AcpSessionConfigValue.BooleanValue(false)),
-                ))
-            },
-            {
-                AcpSessionPreferences(configOptions = listOf(
-                    AcpSessionConfigPreference("reasoning", AcpSessionConfigValue.Select("high\u0085value")),
-                ))
-            },
-        ).forEach { constructor ->
-            val control = assertFailsWith<IllegalArgumentException> { constructor() }
-            assertTrue(control.message.orEmpty().contains("control characters"), control.message)
-        }
-
-        val escapedControl = assertFailsWith<IllegalArgumentException> {
-            select(writeConfig(validConfig(session =
-                "{\"modelId\":\"model-\\u0000id\",\"configOptions\":[]}",
-            )))
-        }
-        assertTrue(escapedControl.message.orEmpty().contains("control characters"), escapedControl.message)
+        assertEquals("unsupported ACP containment configuration schemaVersion", legacy.message)
     }
 
     @Test
     fun `strict document rejects non-ASCII digits in Unicode escapes`() {
         val asciiEscape = validConfig().replace(
-            "\"implementationId\": \"fixture-acp\"",
-            "\"implementationId\": \"fixture-\\u0041cp\"",
+            "\"executable\": \"/opt/decomp/acp-agent\"",
+            "\"executable\": \"/opt/decomp/\\u0061cp-agent\"",
         )
         val malformedEscape = validConfig().replace(
-            "\"implementationId\": \"fixture-acp\"",
-            "\"implementationId\": \"fixture-\\u٠٠٤١cp\"",
+            "\"executable\": \"/opt/decomp/acp-agent\"",
+            "\"executable\": \"/opt/decomp/\\u٠٠٦١cp-agent\"",
         )
+        assertNotEquals(validConfig(), asciiEscape)
+        assertNotEquals(validConfig(), malformedEscape)
 
-        assertEquals("fixture-Acp", select(writeConfig(asciiEscape)).implementationId)
-        val failure = assertFailsWith<IllegalArgumentException> {
-            select(writeConfig(malformedEscape))
-        }
+        // An ASCII escape decodes to the same document, so it has the same canonical digest.
+        assertEquals(parse(validConfig()).canonicalSha256, parse(asciiEscape).canonicalSha256)
+        val failure = assertFailsWith<IllegalArgumentException> { parse(malformedEscape) }
 
         assertTrue(failure.message.orEmpty().contains("Unicode escape is malformed"), failure.message)
     }
 
     @Test
-    fun `structured collections reject duplicate environment and capability entries`() {
-        val duplicateEnvironment = validConfig(
-            environmentEntries = """
-                {"name":"PUBLIC_MODE","provenance":"public","value":"safe"},
-                {"name":"PUBLIC_MODE","provenance":"public","value":"other"}
-            """.trimIndent(),
-            capabilities = "\"loadSession\"",
-        )
-        val duplicateCapability = validConfig(capabilities = "\"loadSession\", \"loadSession\"")
-        val first = assertFailsWith<IllegalArgumentException> { select(writeConfig(duplicateEnvironment)) }
-        assertTrue(first.message.orEmpty().contains("duplicate name"))
-        val second = assertFailsWith<IllegalArgumentException> { select(writeConfig(duplicateCapability)) }
-        assertTrue(second.message.orEmpty().contains("duplicate ACP required capability"))
-    }
+    fun `owner-private input is bounded private single-link and never follows a symbolic link`() {
+        fun read(path: Path) = readOwnerPrivateFile(path, "FIXTURE_FILE", 4 * 1024 * 1024)
 
-    @Test
-    fun `configuration input is bounded private normalized and strict UTF-8`() {
-        val relative = assertFailsWith<IllegalArgumentException> {
-            AcpHarnessProvisioning.load("relative.json", mapOf("TEST_ACP_SECRET" to "secret"))
-        }
-        assertTrue(relative.message.orEmpty().contains("absolute normalized"))
+        val accepted = writeConfig(validConfig())
+        assertEquals(validConfig(), read(accepted).decodeToString())
+
+        val missing = assertFailsWith<IllegalArgumentException> { read(accepted.resolveSibling("${accepted.fileName}.absent")) }
+        assertEquals("FIXTURE_FILE does not exist", missing.message)
 
         val publicFile = writeConfig(validConfig())
         Files.setPosixFilePermissions(publicFile, setOf(
@@ -461,49 +350,60 @@ class AcpHarnessFactoryTest {
             PosixFilePermission.OWNER_WRITE,
             PosixFilePermission.GROUP_READ,
         ))
-        val permissions = assertFailsWith<IllegalArgumentException> { select(publicFile) }
+        val permissions = assertFailsWith<IllegalArgumentException> { read(publicFile) }
         assertTrue(permissions.message.orEmpty().contains("group or other"))
 
-        val malformed = createTempFile("acp-config-malformed-", ".json").toAbsolutePath().normalize()
-        malformed.writeBytes(byteArrayOf(0xc3.toByte(), 0x28))
-        makePrivate(malformed)
-        val utf8 = assertFailsWith<IllegalArgumentException> { select(malformed) }
-        assertTrue(utf8.message.orEmpty().contains("strict UTF-8"))
+        val empty = createTempFile("acp-config-empty-", ".json").toAbsolutePath().normalize()
+        makePrivate(empty)
+        val none = assertFailsWith<IllegalArgumentException> { read(empty) }
+        assertTrue(none.message.orEmpty().contains("between 1 and"))
 
         val oversized = createTempFile("acp-config-oversized-", ".json").toAbsolutePath().normalize()
         oversized.writeBytes(ByteArray(4 * 1024 * 1024 + 1) { ' '.code.toByte() })
         makePrivate(oversized)
-        val size = assertFailsWith<IllegalArgumentException> { select(oversized) }
+        val size = assertFailsWith<IllegalArgumentException> { read(oversized) }
         assertTrue(size.message.orEmpty().contains("between 1 and"))
 
         val linked = writeConfig(validConfig())
         val secondLink = linked.resolveSibling("${linked.fileName}.hard-link")
         Files.createLink(secondLink, linked)
-        val links = assertFailsWith<IllegalArgumentException> { select(linked) }
+        val links = assertFailsWith<IllegalArgumentException> { read(linked) }
         assertTrue(links.message.orEmpty().contains("exactly one filesystem link"))
 
         val symlinkTarget = writeConfig(validConfig())
         val symlink = symlinkTarget.resolveSibling("${symlinkTarget.fileName}.symbolic-link")
         Files.createSymbolicLink(symlink, symlinkTarget)
-        val symbolic = assertFailsWith<IllegalArgumentException> { select(symlink) }
+        val symbolic = assertFailsWith<IllegalArgumentException> { read(symlink) }
         assertTrue(symbolic.message.orEmpty().contains("regular file without following links"))
+
+        // No refusal repeats the path it was given.
+        for (failure in listOf(missing, permissions, none, size, links, symbolic)) {
+            assertFalse(failure.message.orEmpty().contains("acp-config-"), failure.message)
+        }
+
+        // Bytes that are not UTF-8 pass the file reader; the document parser is the one that refuses them.
+        val malformed = createTempFile("acp-config-malformed-", ".json").toAbsolutePath().normalize()
+        malformed.writeBytes(byteArrayOf(0xc3.toByte(), 0x28))
+        makePrivate(malformed)
+        assertFailsWith<java.nio.charset.CharacterCodingException> {
+            AcpHarnessProvisioning.parseSandboxConfiguration(read(malformed))
+        }
     }
 
     @Test
-    fun `configuration bytes stay bound to the pinned inode during pathname replacement`() {
+    fun `owner-private bytes stay bound to the pinned inode during pathname replacement`() {
         val trusted = writeConfig(validConfig(implementationId = "trusted-acp"))
         val replacement = writeConfig(validConfig(implementationId = "hostile-acp"))
         val pinnedName = trusted.resolveSibling("${trusted.fileName}.pinned")
-        val expected = AcpHarnessProvisioning.load(
-            trusted.toString(),
-            mapOf("TEST_ACP_SECRET" to "secret"),
-        )
+        val expected = parse(validConfig(implementationId = "trusted-acp"))
         var swapped = false
+        var hooks = 0
 
         val actual = try {
-            AcpHarnessProvisioning.loadForTesting(
-                trusted.toString(),
-                mapOf("TEST_ACP_SECRET" to "secret"),
+            readOwnerPrivateFile(
+                trusted,
+                "FIXTURE_FILE",
+                4 * 1024 * 1024,
                 AcpProvisioningReadTestHook(
                     afterPinned = {
                         Files.move(trusted, pinnedName)
@@ -513,11 +413,13 @@ class AcpHarnessFactoryTest {
                             setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.GROUP_READ),
                         )
                         swapped = true
+                        hooks++
                     },
                     afterRead = {
                         Files.move(trusted, replacement, StandardCopyOption.REPLACE_EXISTING)
                         Files.move(pinnedName, trusted)
                         swapped = false
+                        hooks++
                     },
                 ),
             )
@@ -532,21 +434,25 @@ class AcpHarnessFactoryTest {
             }
         }
 
-        assertEquals("trusted-acp", actual.configuration.implementationId)
-        assertEquals(expected.canonicalSha256, actual.canonicalSha256)
+        assertEquals(2, hooks)
+        assertEquals(validConfig(implementationId = "trusted-acp"), actual.decodeToString())
+        assertEquals(expected.canonicalSha256, AcpHarnessProvisioning.parseSandboxConfiguration(actual).canonicalSha256)
+        assertNotEquals(expected.canonicalSha256, parse(validConfig(implementationId = "hostile-acp")).canonicalSha256)
     }
 
     @Test
     fun `sandbox provisioning cannot widen defaults or overlap the agent executable`() {
         val widened = validConfig().replace("\"maximumProcesses\": 32", "\"maximumProcesses\": 33")
-        val widenedFailure = assertFailsWith<IllegalArgumentException> { select(writeConfig(widened)) }
+        assertNotEquals(validConfig(), widened)
+        val widenedFailure = assertFailsWith<IllegalArgumentException> { parse(widened) }
         assertTrue(widenedFailure.message.orEmpty().contains("maximumProcesses"))
 
         val overlap = validConfig().replace(
             "\"destination\":\"/runtime/agent\"",
             "\"destination\":\"/opt/decomp\"",
         )
-        val overlapFailure = assertFailsWith<IllegalArgumentException> { select(writeConfig(overlap)) }
+        assertNotEquals(validConfig(), overlap)
+        val overlapFailure = assertFailsWith<IllegalArgumentException> { parse(overlap) }
         assertTrue(overlapFailure.message.orEmpty().contains("overlap the agent executable"))
     }
 
@@ -555,27 +461,24 @@ class AcpHarnessFactoryTest {
         val mounts = (0 until MAXIMUM_SANDBOX_MOUNTS).joinToString(",\n") { index ->
             """{"source":"/opt/acp-runtime-$index","destination":"/runtime/acp-$index","expectedManifestSha256":"${"2".repeat(64)}"}"""
         }
-        val atLimit = select(writeConfig(validConfig(
+        val atLimit = parse(validConfig(
             launcherMountEntries = mounts,
             agentMountEntries = "",
-        )))
-        assertEquals(
-            MAXIMUM_SANDBOX_MOUNTS,
-            assertNotNull(atLimit.sandboxBoundary).launcherRuntimeMounts.size,
-        )
+        ))
+        assertEquals(MAXIMUM_SANDBOX_MOUNTS, atLimit.configuration.launcherRuntimeMounts.size)
 
         val overLimit = assertFailsWith<IllegalArgumentException> {
-            select(writeConfig(validConfig(
+            parse(validConfig(
                 launcherMountEntries = mounts,
                 agentMountEntries =
                     """{"source":"/opt/acp-extra","destination":"/runtime/acp-extra","expectedManifestSha256":"${"3".repeat(64)}"}""",
-            )))
+            ))
         }
         assertTrue(overLimit.message.orEmpty().contains("combined ACP runtime mounts exceed"))
     }
 
-    private fun select(path: Path): AcpProcessConfiguration =
-        AcpHarnessProvisioning.load(path.toString(), mapOf("TEST_ACP_SECRET" to "secret")).configuration
+    private fun parse(payload: String): ProvisionedAcpSandbox =
+        AcpHarnessProvisioning.parseSandboxConfiguration(payload.toByteArray())
 
     private fun writeConfig(payload: String): Path =
         createTempFile("acp-config-", ".json").toAbsolutePath().normalize().also { path ->
@@ -592,16 +495,10 @@ class AcpHarnessFactoryTest {
 
     private fun validConfig(
         implementationId: String = "fixture-acp",
-        environmentEntries: String = """
-            {"name":"PUBLIC_MODE","provenance":"public","value":"safe"},
-            {"name":"AGENT_TOKEN","provenance":"secret","valueFromEnvironment":"TEST_ACP_SECRET"}
-        """.trimIndent(),
-        capabilities: String = "\"loadSession\", \"promptCapabilities.embeddedContext\"",
         launcherMountEntries: String =
             """{"source":"/usr/lib/liblauncher.so","destination":"/runtime/launcher/liblauncher.so","expectedManifestSha256":"${"2".repeat(64)}"}""",
         agentMountEntries: String =
             """{"source":"/opt/decomp/acp-runtime","destination":"/runtime/agent","expectedManifestSha256":"${"3".repeat(64)}"}""",
-        session: String = """{"configOptions":[]}""",
     ): String = """
         {
           "schemaVersion": 2,
@@ -609,9 +506,9 @@ class AcpHarnessFactoryTest {
           "agent": {
             "executable": "/opt/decomp/acp-agent",
             "arguments": ["--mode", "two words", "", "literal-${'$'}()"],
-            "environment": [$environmentEntries],
+            "environment": [{"name":"PUBLIC_MODE","provenance":"public","value":"safe"}],
             "inheritParentEnvironment": false,
-            "requiredCapabilities": [$capabilities],
+            "requiredCapabilities": ["loadSession", "promptCapabilities.embeddedContext"],
             "timeoutsMillis": {
               "startup": 20000,
               "request": 1200000,
@@ -631,7 +528,7 @@ class AcpHarnessFactoryTest {
             "permissionMode": "default-deny",
             "expectedExecutableManifestSha256": "${"1".repeat(64)}"
           },
-          "session": $session,
+          "session": {"configOptions":[]},
           "sandbox": {
             "bubblewrapExecutable": "/usr/bin/bwrap",
             "resourceLimiterExecutable": "/usr/bin/prlimit",
