@@ -48,6 +48,7 @@ class ObsoleteHarnessCliTest {
             "bare doctor" to listOf("doctor"),
             "doctor tools" to listOf("doctor", "--tools-only", "--output", out),
             "bare reconstruct" to listOf("reconstruct"),
+            "reconstruct" to listOf("reconstruct", input, "--output", out),
             "reconstruct evidence" to listOf("reconstruct", input, "--output", out, "--evidence-only"),
             "bare repair" to listOf("repair"),
             "repair" to listOf("repair", input, project),

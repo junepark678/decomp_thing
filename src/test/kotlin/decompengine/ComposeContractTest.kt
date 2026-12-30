@@ -43,12 +43,19 @@ class ComposeContractTest {
 
     @Test
     fun `the read only application has writable folders only for temporary files and its home`() {
-        assertEquals(listOf("/tmp:size=512m,nosuid,nodev,mode=1777", "/home/llm-bin-patch:size=64m,nosuid,nodev,mode=1777"),
+        // Docker adds noexec to a tmpfs that does not say exec, and then neither JNA nor the compiler probe can run.
+        val writable = listOf("/tmp:size=512m,exec,nosuid,nodev,mode=1777",
+            "/home/llm-bin-patch:size=64m,exec,nosuid,nodev,mode=1777")
+        assertEquals(writable,
             application.substringAfter("    tmpfs:\n").substringBefore("    volumes:").lines()
                 .map { it.trim() }.filter { it.startsWith("- ") }.map { it.removePrefix("- ") })
         assertTrue("--create-home --shell /bin/bash llm-bin-patch" in Path.of("Dockerfile").readText())
+        // The image knows the caller's UID, so tools that ask for a user name or home folder get one.
+        assertTrue("    user: \"\${LOCAL_UID:-1000}:\${LOCAL_GID:-1000}\"\n" in application)
+        assertTrue("        APP_UID: \${LOCAL_UID:-1000}\n        APP_GID: \${LOCAL_GID:-1000}\n" in application)
         val qualification = Path.of("scripts/validate-archival-docker.sh").readText()
-        assertTrue("--tmpfs /home/llm-bin-patch:size=64m,nosuid,nodev,mode=1777 --env HOME=/home/llm-bin-patch" in qualification)
+        for (mount in writable) assertTrue("--tmpfs $mount " in qualification, mount)
+        assertTrue("--env HOME=/home/llm-bin-patch --env USER=llm-bin-patch" in qualification)
     }
 
     @Test

@@ -162,10 +162,12 @@ run_reconstruction() {
 }
 
 # Same key mount, user and hardening as compose.yaml. Doctor must accept the private file and send no request.
+# Compose builds the image for the caller's UID. This image has the default UID, so HOME and USER stand in for
+# the missing passwd entry: Java needs the folder, and angr asks for a user name when it is imported.
 (umask 077 && printf '%s\n' 'offline-placeholder-key-0123456789' > "$validation_root/model-key")
 docker run --rm --init --network none --read-only --cap-drop ALL --security-opt no-new-privileges:true \
-  --user "$(id -u):$(id -g)" --tmpfs /tmp:size=512m,nosuid,nodev,mode=1777 \
-  --tmpfs /home/llm-bin-patch:size=64m,nosuid,nodev,mode=1777 --env HOME=/home/llm-bin-patch \
+  --user "$(id -u):$(id -g)" --tmpfs /tmp:size=512m,exec,nosuid,nodev,mode=1777 \
+  --tmpfs /home/llm-bin-patch:size=64m,exec,nosuid,nodev,mode=1777 --env HOME=/home/llm-bin-patch --env USER=llm-bin-patch \
   --env BASE_URL=https://example.invalid/v1 --env MODEL=offline-model --env API_KEY_FILE=/run/decomp-engine/api-key \
   --volume "$validation_root/model-key:/run/decomp-engine/api-key:ro" \
   --volume "$validation_root/output:/output" \

@@ -43,6 +43,8 @@ class SecureRepairRuntimeSurfaceTest {
             listOf(String::class.java, Path::class.java, RepairResourceBudget::class.java, String::class.java, List::class.java),
             type.constructors.filterNot { it.isSynthetic }.single { it.parameterCount == 5 }.parameterTypes.toList(),
         )
+        val history = createTempDirectory("repair-configuration-").resolve("unused/../history.json")
+        assertEquals(history.toAbsolutePath().normalize(), RepairRuntimeConfiguration("profile", history).historyPath)
     }
 
     @Test
