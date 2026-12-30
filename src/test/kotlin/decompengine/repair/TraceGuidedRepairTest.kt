@@ -8,6 +8,7 @@ import decompengine.agent.AgentExecutionException
 import decompengine.agent.AgentExecutionEvent
 import decompengine.agent.AgentExecutionLimits
 import decompengine.agent.AgentExecutionOutcome
+import decompengine.agent.AgentExecutionProviderEvidence
 import decompengine.agent.AgentExecutionReceipt
 import decompengine.agent.AgentExecutionRequest
 import decompengine.agent.AgentExecutionRequestBinding
@@ -22,6 +23,9 @@ import decompengine.agent.AgentPathRule
 import decompengine.agent.AgentStopReason
 import decompengine.agent.AgentWorkspacePath
 import decompengine.project.MakeProjectBuilder
+import decompengine.project.AcpPermissionAuditReceiptFixture
+import decompengine.project.UNSUPPORTED_PROVIDER_EVIDENCE_MESSAGE
+import decompengine.project.UnsupportedProviderEvidenceException
 import decompengine.project.RecoveredFunction
 import decompengine.project.RecoveredProgramModel
 import decompengine.project.SourceTreeGenerator
@@ -52,7 +56,11 @@ import kotlin.test.assertFails
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.jsonObject
 
 class TraceGuidedRepairTest {
     @Test
@@ -138,6 +146,59 @@ class TraceGuidedRepairTest {
             assertEquals(expectedTerminal, history.all().single().agentInvocation?.terminalOutcome)
             assertEquals(expectedTerminal,
                 RepairHistory(project.resolve("reports/repair_history.json")).all().single().agentInvocation?.terminalOutcome)
+        }
+    }
+
+    @Test
+    fun `provider evidence of an unsupported route rejects the attempt at once and leaves nothing pending`() {
+        val project = createProject(
+            createTempDirectory("trace-unsupported-provider-evidence-").resolve("project"),
+            reconstructedSource = "int decomp_engine_main(void) {\n",
+        )
+        val history = RepairHistory(project.resolve("reports/repair_history.json"))
+        val compileFailure = collectCompileFailure(project)
+        val headBefore = ModuleRevisionGraph.open(project, GeneratedCRepairIndexProfile).use { it.snapshot.headId }
+        val sourceBefore = filesOutsideReports(project)
+        val acpEvidence = requireNotNull(AcpPermissionAuditReceiptFixture.receipt().providerEvidence)
+        val harness = unfinishedOutcomeHarness(
+            AgentExecutionOutcome.Returned(AgentExecutionResult(AgentStopReason.COMPLETED)),
+            acpEvidence,
+        )
+
+        val failure = assertFailsWith<UnsupportedProviderEvidenceException> {
+            generatedCRepairLoop(harness, history).repairCompileError(project, compileFailure, emptyList())
+        }
+        assertEquals(UNSUPPORTED_PROVIDER_EVIDENCE_MESSAGE, failure.message)
+        assertTrue(failure.suppressed.isEmpty(), "rejecting the attempt failed: ${failure.suppressed.toList()}")
+
+        // Before any reopen, which would recover a pending attempt: the stored graph already has
+        // the attempt as a rejected node, and both views of the history have its iteration.
+        val storedGraph = Json.parseToJsonElement(
+            project.resolve("reports/repair-revisions/graph.json").readText(),
+        ).jsonObject
+        assertEquals(JsonNull, storedGraph.getValue("pending"))
+        val inMemory = history.all().single()
+        assertEquals("unsupported-provider-evidence", inMemory.after?.kind)
+        assertFalse(inMemory.succeeded)
+        assertNull(inMemory.agentInvocation)
+        val stored = RepairHistory(project.resolve("reports/repair_history.json")).all().single()
+        assertEquals("unsupported-provider-evidence", stored.after?.kind)
+        assertNull(stored.agentInvocation)
+        assertFalse(
+            Files.list(project.resolve("reports/repair-revisions")).use { files ->
+                files.anyMatch { it.fileName.toString().endsWith(".acp-receipt.json") }
+            },
+        )
+
+        val sourceAfter = filesOutsideReports(project)
+        assertEquals(sourceBefore.keys, sourceAfter.keys)
+        sourceBefore.forEach { (path, bytes) -> assertContentEquals(bytes, sourceAfter.getValue(path), path) }
+        ModuleRevisionGraph.open(project, GeneratedCRepairIndexProfile).use { graph ->
+            assertEquals(headBefore, graph.snapshot.headId)
+            assertNull(graph.snapshot.pendingAttemptId)
+            assertEquals(ModuleRevisionStatus.REJECTED, graph.snapshot.nodes.last().status)
+            // Rejected by the repair loop itself, not by restart recovery.
+            assertEquals("unsupported-provider-evidence", graph.derivedRepairIterations().single().after?.kind)
         }
     }
 
@@ -1324,7 +1385,10 @@ class TraceGuidedRepairTest {
                 .toSortedMap()
         }
 
-    private fun unfinishedOutcomeHarness(outcome: AgentExecutionOutcome): CapturedRepairAgentHarness =
+    private fun unfinishedOutcomeHarness(
+        outcome: AgentExecutionOutcome,
+        providerEvidence: AgentExecutionProviderEvidence = unfinishedBuiltinInvocationEvidence(outcome),
+    ): CapturedRepairAgentHarness =
         object : CapturedRepairAgentHarness {
             override fun execute(
                 request: AgentExecutionRequest,
@@ -1346,7 +1410,7 @@ class TraceGuidedRepairTest {
             ): AgentExecutionReceipt = AgentExecutionReceipt(
                 AgentExecutionRequestBinding.capture(request),
                 outcome,
-                unfinishedBuiltinInvocationEvidence(outcome),
+                providerEvidence,
             )
         }
 

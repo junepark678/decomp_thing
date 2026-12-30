@@ -25,6 +25,7 @@ import decompengine.validation.BehaviorComparisonReport
 import decompengine.validation.ProcessInput
 import decompengine.project.sha256
 import decompengine.project.AcpExecutionReceiptDocument
+import decompengine.project.UnsupportedProviderEvidenceException
 import decompengine.project.BoundedAgentExecutionEventRecorder
 import decompengine.project.DeclaredRoleMutationPolicy
 import decompengine.project.ProjectFileRole
@@ -1251,15 +1252,22 @@ class TraceGuidedRepairLoop private constructor(
         }
         taskProgress.complete(stagedExecution.receipt)
         progress?.state(graph, decompengine.agent.AgentWorkflowPhase.POLICY_CHECKING, attempt.id)
-        val executionEvidence = AcpExecutionReceiptDocument.captureOrNull(
-            request = agentRequest,
-            promptSha256 = sha256(receiptCommitmentBytes(invocationPrompt)),
-            receipt = stagedExecution.receipt,
-            events = eventRecorder.receiptSnapshot(),
-            evidenceKind = TRACE_REPAIR_ACP_RECEIPT_KIND,
-            taskIdentityField = TRACE_REPAIR_ACP_TASK_FIELD,
-            taskId = attempt.id,
-        )
+        val executionEvidence = try {
+            AcpExecutionReceiptDocument.captureOrNull(
+                request = agentRequest,
+                promptSha256 = sha256(receiptCommitmentBytes(invocationPrompt)),
+                receipt = stagedExecution.receipt,
+                events = eventRecorder.receiptSnapshot(),
+                evidenceKind = TRACE_REPAIR_ACP_RECEIPT_KIND,
+                taskIdentityField = TRACE_REPAIR_ACP_TASK_FIELD,
+                taskId = attempt.id,
+            )
+        } catch (failure: UnsupportedProviderEvidenceException) {
+            // The invocation has no receipt and never will: reject the attempt now instead of
+            // leaving it pending until a restart recovers it.
+            abortPendingGraph(graph, attempt, failure, "unsupported-provider-evidence")
+            throw failure
+        }
         if (executionEvidence == null && !allowTestOnlyValidation) {
             val failure = IllegalStateException(
                 "repair agent invocation lacks schema-v2 ACP provider evidence",
