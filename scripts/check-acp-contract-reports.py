@@ -3,8 +3,8 @@
 
 Every containment suite must leave a report, and every one of its cases must have executed. A missing report,
 a suite that ran only part of its cases, a suite the inventory does not name, a failure and a skip are each a
-refusal. The inventory lists the exact number of cases per suite, so a case that silently stops being
-discovered is noticed the same way as a deleted one.
+refusal. The inventory names every case of a suite, so a case that silently stops being discovered, or that
+another case replaces, is noticed the same way as a deleted one.
 """
 
 import argparse
@@ -18,30 +18,33 @@ REPOSITORY = pathlib.Path(__file__).resolve().parents[1]
 INVENTORY = REPOSITORY / "scripts/acp-contract-suites.json"
 PACKAGES = ("decompengine.acp.", "decompengine.agent.")
 FIELDS = ("tests", "failures", "errors", "skipped")
+OUTCOMES = {"failures": "failure", "errors": "error", "skipped": "skipped"}
 
 
 def load_inventory(path=INVENTORY):
     document = json.loads(pathlib.Path(path).read_text(encoding="utf-8"))
     suites = document.get("suites")
-    if document.get("schemaVersion") != 1 or not isinstance(suites, dict) or not suites or any(
-        not isinstance(name, str) or not name.startswith(PACKAGES)
-        or not isinstance(count, int) or isinstance(count, bool) or count < 1
-        for name, count in suites.items()
+    if document.get("schemaVersion") != 2 or not isinstance(suites, dict) or not suites or any(
+        not name.startswith(PACKAGES) or not isinstance(cases, list) or not cases
+        or not all(isinstance(case, str) and case for case in cases) or len(set(cases)) != len(cases)
+        for name, cases in suites.items()
     ):
         raise ValueError("containment suite inventory is malformed")
     return suites
 
 
 def read_reports(directory):
-    """Return one record per report: the declared totals and the cases counted from the report body."""
+    """Return one record per report: the declared totals, and the names and outcomes found in the report body."""
     suites = []
     for path in sorted(pathlib.Path(directory).glob("TEST-*.xml")):
         suite = ET.parse(path).getroot()
         cases = suite.findall("testcase")
         record = {"name": suite.attrib["name"]}
         record.update({field: int(suite.attrib.get(field, 0)) for field in FIELDS})
-        record["cases"] = len(cases)
-        record["executed"] = sum(1 for case in cases if case.find("skipped") is None)
+        record["found"] = {"tests": len(cases)} | {
+            field: sum(1 for case in cases if case.find(element) is not None) for field, element in OUTCOMES.items()}
+        record["foreign"] = sum(1 for case in cases if case.attrib.get("classname") != record["name"])
+        record["executed"] = [case.attrib.get("name", "") for case in cases if case.find("skipped") is None]
         suites.append(record)
     return suites
 
@@ -62,13 +65,22 @@ def evaluate(suites, inventory):
         if name not in inventory:
             problems.append(f"suite is not in the inventory: {name}")
             continue
-        if suite["cases"] != suite["tests"]:
-            problems.append(f"report body and totals disagree: {name} lists {suite['cases']} of {suite['tests']} cases")
-        if suite["executed"] != inventory[name]:
-            problems.append(f"executed case count differs: {name} executed {suite['executed']}, expected {inventory[name]}")
-        for field in ("failures", "errors", "skipped"):
-            if suite[field]:
-                problems.append(f"{field}: {name} has {suite[field]}")
+        for field in FIELDS:
+            if suite["found"][field] != suite[field]:
+                problems.append(f"report body and totals disagree: {name} has {suite['found'][field]} {field}, declares {suite[field]}")
+        if suite["foreign"]:
+            problems.append(f"cases of another class: {name} has {suite['foreign']}")
+        executed = suite["executed"]
+        for case in sorted({case for case in executed if executed.count(case) > 1}):
+            problems.append(f"case reported more than once: {name} {case}")
+        for case in sorted(set(inventory[name]) - set(executed)):
+            problems.append(f"required case was not executed: {name} {case}")
+        for case in sorted(set(executed) - set(inventory[name])):
+            problems.append(f"case is not in the inventory: {name} {case}")
+        for field in OUTCOMES:
+            count = max(suite[field], suite["found"][field])
+            if count:
+                problems.append(f"{field}: {name} has {count}")
     missing = sorted(set(inventory) - set(seen))
     problems.extend(f"required suite left no report: {name}" for name in missing)
     totals = {field: sum(suite[field] for suite in suites) for field in FIELDS}
@@ -92,7 +104,7 @@ def main(arguments=None):
         "requiredLiveHost": True,
         "totals": totals,
         "requiredSuites": len(inventory),
-        "requiredCases": sum(inventory.values()),
+        "requiredCases": sum(map(len, inventory.values())),
         "missingRequiredSuites": missing,
         "problems": problems,
         "suites": suites,

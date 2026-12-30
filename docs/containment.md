@@ -23,7 +23,7 @@ does not mean that an Agent Client Protocol agent runs.
 | Web job store | `JobStore`, `WorkflowAttemptStore`, `UploadServer` | Web server | See [the recovery matrix](#reproducing-the-web-job-recovery-matrix) |
 
 The `required-contract` job of `.github/workflows/acp-contract.yml` runs the `decompengine.acp.*` and
-`decompengine.agent.*` suites on a live host. `scripts/acp-contract-suites.json` names every suite that must run there and how many cases each must execute.
+`decompengine.agent.*` suites on a live host. `scripts/acp-contract-suites.json` names every suite and every case that must run there.
 It fails when one of them is missing, fails or skips a case.
 
 ### Which callers are active
@@ -52,9 +52,13 @@ entry points, `requireAvailable` and `validateCandidate`, call it first, and it 
 `SandboxUnavailableException`. The sandbox document is therefore not loaded, no scheduler permit is taken and nothing
 is launched. `productionQualified()` reports the same answer to the web readiness check without launching anything.
 
-It follows that no production run starts a sandboxed process today. The sections on the sandbox boundary, the
-scheduler and the terminal broker describe code that is kept, tested on a live host by the `required-contract` job,
-and ready for those callers; they do not describe something a production run currently does.
+It follows that no production run starts a process through `LinuxBubblewrapBoundary` today. The sections on the
+sandbox boundary, the scheduler and the terminal broker describe code that is kept, tested on a live host by the
+`required-contract` job, and ready for those callers; they do not describe something a production run currently does.
+
+This guide does not cover the separate and simpler sandbox of the `patch` command. `BubblewrapBinaryExecutionBoundary`
+in `decompengine.mvp` runs the input and the rebuilt programs under bubblewrap without a network and with a cleared
+environment, and it is active.
 
 ## Production gate-helper artifact
 
@@ -121,8 +125,9 @@ generated-C validation, and the full-tree Ninja query.
 [None of them runs in production today](#which-callers-are-active). The sandbox document and the evidence format still
 use the word agent, as in `agentWorkingDirectory`, `agentRuntimeMounts` and `agentResourceLimits`.
 `agentResourceLimits` are the limits that generated-C validation passes to each of its launches.
-`agentRuntimeMounts` are added only to a launch with the purpose `OUTER_AGENT`, and `agentWorkingDirectory` must be
-`/tmp` but is read by no launch; no remaining caller uses that purpose. Below, a direct launch means a `launch` call
+`agentRuntimeMounts` add nothing to a launch by themselves: every launch names its own read-only mounts. For a launch
+with the purpose `OUTER_AGENT` the list says which of those mounts may cover a protected loader or helper destination.
+`agentWorkingDirectory` must be `/tmp` but is read by no launch. No remaining caller uses that purpose. Below, a direct launch means a `launch` call
 made by generated-C validation or the Ninja query, and a terminal launch means one made through the terminal broker.
 
 The configured agent/terminal executable and ordered argument vector are explicit and are never parsed as shell

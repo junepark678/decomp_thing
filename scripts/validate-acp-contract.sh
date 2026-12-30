@@ -15,8 +15,8 @@ python3 -B scripts/test-check-acp-contract-reports.py
 ./gradlew --no-daemon test --tests 'decompengine.acp.*' --tests 'decompengine.agent.*' \
   --exclude-task :gccCompilerEnginePlanningIsolated
 
-# scripts/acp-contract-suites.json names every containment suite and the exact number of cases it must execute.
-# A missing report, a partly executed or unlisted suite, a failure and a skip each refuse the qualification.
+# scripts/acp-contract-suites.json names every containment suite and every case it must execute.
+# A missing report or case, an unlisted suite or case, a failure and a skip each refuse the qualification.
 python3 -B scripts/check-acp-contract-reports.py \
   --reports build/test-results/test \
   --output build/acp-contract-qualification/summary.json

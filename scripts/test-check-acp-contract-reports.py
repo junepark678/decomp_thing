@@ -17,16 +17,21 @@ SPEC.loader.exec_module(CHECK)
 
 SCRATCH = REPOSITORY / "build"
 
-INVENTORY = {"decompengine.acp.FirstTest": 3, "decompengine.acp.SecondTest": 2, "decompengine.agent.ThirdTest": 1}
+FIRST, SECOND, THIRD = "decompengine.acp.FirstTest", "decompengine.acp.SecondTest", "decompengine.agent.ThirdTest"
+INVENTORY = {FIRST: ["a()", "b()", "c()"], SECOND: ["a()", "b()"], THIRD: ["a()"]}
 
 
-def write_report(directory, name, executed, skipped=0, failures=0, errors=0, declared=None):
-    cases = ['<testcase name="case %d" classname="%s"/>' % (index, name) for index in range(executed)]
-    cases += ['<testcase name="skipped %d" classname="%s"><skipped/></testcase>' % (index, name) for index in range(skipped)]
-    total = executed + skipped if declared is None else declared
+def write_report(directory, name, cases, outcomes=None, classname=None, **declared):
+    """`outcomes` gives a case the element failure, error or skipped. The totals follow the body unless declared."""
+    outcomes = outcomes or {}
+    body = "".join('<testcase name="%s" classname="%s">%s</testcase>'
+                   % (case, classname or name, f"<{outcomes[case]}/>" if case in outcomes else "") for case in cases)
+    found = list(outcomes.values())
+    totals = {"tests": len(cases), "skipped": found.count("skipped"), "failures": found.count("failure"),
+              "errors": found.count("error")} | declared
     (Path(directory) / f"TEST-{name}.xml").write_text(
-        '<testsuite name="%s" tests="%d" skipped="%d" failures="%d" errors="%d">%s</testsuite>'
-        % (name, total, skipped, failures, errors, "".join(cases)), encoding="utf-8")
+        '<testsuite name="%s" %s>%s</testsuite>' % (name, " ".join(f'{key}="{value}"' for key, value in totals.items()), body),
+        encoding="utf-8")
 
 
 def setUpModule():
@@ -41,10 +46,12 @@ class ReportControls(unittest.TestCase):
             return CHECK.evaluate(CHECK.read_reports(directory), INVENTORY)
 
     def complete(self, directory, without=(), override=None):
-        for name, count in INVENTORY.items():
-            if name in without:
-                continue
-            write_report(directory, name, **({"executed": count} | ((override or {}).get(name, {}))))
+        for name, cases in INVENTORY.items():
+            if name not in without:
+                write_report(directory, name, **({"cases": cases} | (override or {}).get(name, {})))
+
+    def problems(self, name, **report):
+        return self.evaluate(lambda directory: self.complete(directory, override={name: report}))[2]
 
     def test_complete_reports_qualify(self):
         totals, missing, problems = self.evaluate(self.complete)
@@ -53,52 +60,51 @@ class ReportControls(unittest.TestCase):
         self.assertEqual([], problems)
 
     def test_missing_suite_is_refused_by_name(self):
-        _, missing, problems = self.evaluate(lambda d: self.complete(d, without={"decompengine.acp.SecondTest"}))
-        self.assertEqual(["decompengine.acp.SecondTest"], missing)
-        self.assertEqual(["required suite left no report: decompengine.acp.SecondTest"], problems)
+        _, missing, problems = self.evaluate(lambda d: self.complete(d, without={SECOND}))
+        self.assertEqual([SECOND], missing)
+        self.assertEqual([f"required suite left no report: {SECOND}"], problems)
 
     def test_partly_executed_suite_is_refused(self):
         # One executed case used to be enough for a listed suite.
-        _, missing, problems = self.evaluate(
-            lambda d: self.complete(d, override={"decompengine.acp.FirstTest": {"executed": 1}}))
-        self.assertEqual([], missing)
-        self.assertEqual(["executed case count differs: decompengine.acp.FirstTest executed 1, expected 3"], problems)
+        self.assertEqual([f"required case was not executed: {FIRST} b()", f"required case was not executed: {FIRST} c()"],
+                         self.problems(FIRST, cases=["a()"]))
+
+    def test_another_case_cannot_stand_in_for_a_required_one(self):
+        # The number of cases is right in both reports.
+        self.assertEqual([f"case reported more than once: {FIRST} a()", f"required case was not executed: {FIRST} b()"],
+                         self.problems(FIRST, cases=["a()", "a()", "c()"]))
+        self.assertEqual([f"required case was not executed: {FIRST} b()", f"case is not in the inventory: {FIRST} other()"],
+                         self.problems(FIRST, cases=["a()", "other()", "c()"]))
 
     def test_skipped_case_counts_as_not_executed(self):
-        _, _, problems = self.evaluate(
-            lambda d: self.complete(d, override={"decompengine.acp.FirstTest": {"executed": 2, "skipped": 1}}))
-        self.assertEqual([
-            "executed case count differs: decompengine.acp.FirstTest executed 2, expected 3",
-            "skipped: decompengine.acp.FirstTest has 1",
-        ], problems)
+        self.assertEqual([f"required case was not executed: {FIRST} b()", f"skipped: {FIRST} has 1"],
+                         self.problems(FIRST, outcomes={"b()": "skipped"}))
 
     def test_additional_case_requires_an_inventory_update(self):
-        _, _, problems = self.evaluate(
-            lambda d: self.complete(d, override={"decompengine.agent.ThirdTest": {"executed": 2}}))
-        self.assertEqual(["executed case count differs: decompengine.agent.ThirdTest executed 2, expected 1"], problems)
+        self.assertEqual([f"case is not in the inventory: {THIRD} b()"], self.problems(THIRD, cases=["a()", "b()"]))
 
     def test_failures_and_errors_are_refused(self):
-        _, _, problems = self.evaluate(lambda d: self.complete(d, override={
-            "decompengine.acp.FirstTest": {"executed": 3, "failures": 1},
-            "decompengine.acp.SecondTest": {"executed": 2, "errors": 2},
-        }))
-        self.assertEqual(["failures: decompengine.acp.FirstTest has 1", "errors: decompengine.acp.SecondTest has 2"], problems)
+        self.assertEqual([f"failures: {FIRST} has 1"], self.problems(FIRST, outcomes={"a()": "failure"}))
+        self.assertEqual([f"errors: {SECOND} has 2"], self.problems(SECOND, outcomes={"a()": "error", "b()": "error"}))
+
+    def test_a_report_that_contradicts_itself_is_refused(self):
+        disagree = "report body and totals disagree"
+        self.assertEqual([f"{disagree}: {SECOND} has 2 tests, declares 5"], self.problems(SECOND, tests=5))
+        self.assertEqual([f"{disagree}: {FIRST} has 1 failures, declares 0", f"failures: {FIRST} has 1"],
+                         self.problems(FIRST, outcomes={"a()": "failure"}, failures=0))
+        self.assertEqual([f"{disagree}: {FIRST} has 0 errors, declares 1", f"errors: {FIRST} has 1"], self.problems(FIRST, errors=1))
+        self.assertEqual([f"cases of another class: {FIRST} has 3"], self.problems(FIRST, classname=SECOND))
 
     def test_unlisted_and_foreign_suites_are_refused(self):
         def populate(directory):
             self.complete(directory)
-            write_report(directory, "decompengine.acp.NewUnlistedTest", 4)
-            write_report(directory, "decompengine.web.ForeignTest", 1)
+            write_report(directory, "decompengine.acp.NewUnlistedTest", ["a()"])
+            write_report(directory, "decompengine.web.ForeignTest", ["a()"])
         _, _, problems = self.evaluate(populate)
         self.assertEqual([
             "suite is not in the inventory: decompengine.acp.NewUnlistedTest",
             "unexpected report outside the containment packages: decompengine.web.ForeignTest",
         ], problems)
-
-    def test_totals_that_disagree_with_the_report_body_are_refused(self):
-        _, _, problems = self.evaluate(
-            lambda d: self.complete(d, override={"decompengine.acp.SecondTest": {"executed": 2, "declared": 5}}))
-        self.assertEqual(["report body and totals disagree: decompengine.acp.SecondTest lists 2 of 5 cases"], problems)
 
     def test_empty_report_directory_is_refused(self):
         totals, missing, problems = self.evaluate(lambda d: None)
@@ -111,7 +117,7 @@ class ReportControls(unittest.TestCase):
             reports = Path(directory) / "reports"
             reports.mkdir()
             inventory = Path(directory) / "inventory.json"
-            inventory.write_text(json.dumps({"schemaVersion": 1, "suites": INVENTORY}), encoding="utf-8")
+            inventory.write_text(json.dumps({"schemaVersion": 2, "suites": INVENTORY}), encoding="utf-8")
             summary = Path(directory) / "out/summary.json"
             arguments = ["--reports", str(reports), "--inventory", str(inventory), "--output", str(summary)]
             self.complete(reports)
@@ -131,11 +137,13 @@ class ReportControls(unittest.TestCase):
         with tempfile.TemporaryDirectory(dir=SCRATCH) as directory:
             path = Path(directory) / "inventory.json"
             for document in (
-                {"schemaVersion": 2, "suites": INVENTORY},
-                {"schemaVersion": 1, "suites": {}},
-                {"schemaVersion": 1, "suites": {"decompengine.acp.FirstTest": 0}},
-                {"schemaVersion": 1, "suites": {"decompengine.acp.FirstTest": True}},
-                {"schemaVersion": 1, "suites": {"decompengine.web.ForeignTest": 1}},
+                {"schemaVersion": 1, "suites": INVENTORY},
+                {"schemaVersion": 2, "suites": {}},
+                {"schemaVersion": 2, "suites": {FIRST: 3}},
+                {"schemaVersion": 2, "suites": {FIRST: []}},
+                {"schemaVersion": 2, "suites": {FIRST: ["a()", "a()"]}},
+                {"schemaVersion": 2, "suites": {FIRST: [""]}},
+                {"schemaVersion": 2, "suites": {"decompengine.web.ForeignTest": ["a()"]}},
             ):
                 path.write_text(json.dumps(document), encoding="utf-8")
                 with self.assertRaises(ValueError):
@@ -143,20 +151,22 @@ class ReportControls(unittest.TestCase):
 
 
 class RepositoryInventory(unittest.TestCase):
-    """The checked-in inventory must name every containment test class that exists, and only those."""
+    """The checked-in inventory must name every containment test class and case that exists, and only those."""
 
-    def test_inventory_names_exactly_the_test_classes_in_the_containment_packages(self):
-        inventory = CHECK.load_inventory()
-        declared = set()
+    def test_inventory_names_exactly_the_cases_in_the_containment_packages(self):
+        declared = {}
         for package in ("acp", "agent"):
             for source in sorted((REPOSITORY / "src/test/kotlin/decompengine" / package).glob("*.kt")):
                 text = source.read_text(encoding="utf-8")
-                if not re.search(r"^\s*@(Test|ParameterizedTest|TestFactory|RepeatedTest)\b", text, re.MULTILINE):
-                    continue
-                for name in re.findall(r"^(?:internal |private |public )?class (\w+)", text, re.MULTILINE):
-                    if name.endswith("Test"):
-                        declared.add(f"decompengine.{package}.{name}")
-        self.assertEqual(sorted(declared), sorted(inventory))
+                # Only plain cases have a fixed name. Anything else needs a rule of its own here first.
+                self.assertIsNone(re.search(r"@(ParameterizedTest|TestFactory|RepeatedTest|DisplayName)\b", text), source.name)
+                cases = re.findall(r"^\s*@Test\b(?:\s*@\w+(?:\([^)]*\))?)*\s*(?:internal |public )?fun (`[^`]+`|\w+)\(\)", text, re.MULTILINE)
+                self.assertEqual(len(re.findall(r"^\s*@Test\b", text, re.MULTILINE)), len(cases), source.name)
+                classes = [name for name in re.findall(r"^(?:internal |public )?class (\w+)", text, re.MULTILINE) if name.endswith("Test")]
+                if cases:
+                    self.assertEqual(1, len(classes), source.name)
+                    declared[f"decompengine.{package}.{classes[0]}"] = sorted(case.strip("`") + "()" for case in cases)
+        self.assertEqual(declared, {name: sorted(cases) for name, cases in CHECK.load_inventory().items()})
 
     def test_validation_script_uses_the_check_and_keeps_its_required_host_rules(self):
         script = (REPOSITORY / "scripts/validate-acp-contract.sh").read_text(encoding="utf-8")

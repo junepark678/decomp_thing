@@ -405,10 +405,10 @@ adopted, and cleanup does not use a lazy unmount.
 
 On an already provisioned supported host, run `bash scripts/validate-acp-contract.sh`.
 `scripts/acp-contract-suites.json` names every suite of `decompengine.acp` and
-`decompengine.agent` with the exact number of cases it must execute, and
+`decompengine.agent` with the name of each case it must execute, and
 `scripts/check-acp-contract-reports.py` compares the JUnit XML with it. The gate
-rejects a suite without a report, a suite that executed more or fewer cases than
-listed, a suite the inventory does not name, failures and skipped tests, and retains
+rejects a suite without a report, a listed case that did not run, a suite or case
+that is not listed, a repeated case, failures and skipped tests, and retains
 JUnit XML plus `build/acp-contract-qualification/summary.json`. Adding or removing
 a containment case therefore needs the inventory changed in the same commit.
 `scripts/test-check-acp-contract-reports.py` holds the offline controls of that

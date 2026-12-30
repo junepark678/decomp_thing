@@ -3069,7 +3069,8 @@ class LinuxBubblewrapBoundaryTest {
             val supplied = mapOf(PUBLIC_PROBE_NAME to PUBLIC_PROBE_VALUE)
             // Inside the sandbox: canary absent by name and by value, the public value exact, every argument exact.
             assertEquals(0, exitCode(LITERAL_PROBE_ARGUMENTS, supplied))
-            // Each refusal is reachable, so the success above is a real observation and not a probe that cannot fail.
+            // These refusals are reachable, so the success above is a real observation and not a probe that cannot fail.
+            // Code 96, a file made by a shell that ran an argument, has no control here: nothing may create that file.
             assertEquals(90, exitCode(LITERAL_PROBE_ARGUMENTS, supplied + (PARENT_CANARY_NAME to "explicit")))
             assertEquals(91, exitCode(LITERAL_PROBE_ARGUMENTS, supplied + ("OTHER_NAME" to "x${PARENT_CANARY_VALUE}y")))
             assertEquals(92, exitCode(LITERAL_PROBE_ARGUMENTS, emptyMap()))
