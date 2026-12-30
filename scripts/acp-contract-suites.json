@@ -5,7 +5,7 @@
     "decompengine.acp.AcpCleanupFailureContextTest": 1,
     "decompengine.acp.AcpContainmentSurfaceTest": 2,
     "decompengine.acp.AcpExecutionSchedulerTest": 30,
-    "decompengine.acp.AcpFilesystemBrokerTest": 24,
+    "decompengine.acp.AcpFilesystemBrokerTest": 25,
     "decompengine.acp.AcpGateHelperArtifactTest": 1,
     "decompengine.acp.AcpHarnessFactoryTest": 16,
     "decompengine.acp.AcpHostMountChurnRestartReportTest": 2,

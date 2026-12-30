@@ -6,6 +6,11 @@ import decompengine.agent.AgentAccessPolicy
 import decompengine.agent.AgentCancellation
 import decompengine.agent.AgentCancellationSource
 import decompengine.agent.AgentExecutionRequest
+import decompengine.agent.AgentExecutionResult
+import decompengine.agent.AgentFileChange
+import decompengine.agent.AgentFileChangeKind
+import decompengine.agent.AgentHarness
+import decompengine.agent.AgentStopReason
 import decompengine.agent.AgentOperation
 import decompengine.agent.AgentPathRule
 import decompengine.agent.AgentWorkspacePath
@@ -13,6 +18,13 @@ import decompengine.agent.AgentWorkspaceRoot
 import decompengine.agent.AgentMutationAuthority
 import decompengine.agent.AgentMutationContentKind
 import decompengine.agent.AgentMutationGrant
+import decompengine.project.ArchivalReconstructionService
+import decompengine.project.BoundedLlmModuleReconstructor
+import decompengine.project.RecoveredFunction
+import decompengine.project.RecoveredProgramModel
+import decompengine.project.ReconstructionProfiles
+import decompengine.project.budgetedAnalyzer
+import java.security.MessageDigest
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.file.Files
@@ -332,6 +344,143 @@ class AcpFilesystemBrokerTest {
         )
         assertEquals(AcpFilesystemAuditOutcome.ALLOWED, audit.snapshot().first().outcome)
         assertTrue(audit.snapshot().drop(1).all { it.outcome == AcpFilesystemAuditOutcome.DENIED })
+        // A request that never resolved inside the workspace records no policy path, and no record repeats a host path.
+        val records = audit.snapshot()
+        assertEquals(
+            listOf("module/source.c", null, null, null, "evidence.json", "module/escape/secret.txt", "module/linked.c"),
+            records.map { it.policyPath?.relativePath },
+        )
+        assertNull(records.single { it.reason == AcpFilesystemAuditReason.OUTSIDE_WORKSPACE }.policyPath)
+        assertTrue(records.all { it.requestedPathSha256.matches(Regex("[0-9a-f]{64}")) })
+        listOf(parent, workspace, outside, outsideSecret).forEach { hostPath ->
+            assertFalse(records.toString().contains(hostPath.toString()), "an audit record repeats a host path")
+        }
+        assertFalse(records.toString().contains("outside-secret"))
+    }
+
+    @Test
+    fun `archival Make and Ninja requests give the real broker write-only authority over the owned module`() {
+        for (profile in ReconstructionProfiles.builtIn) {
+            val temp = createTempDirectory("acp-fs-archival-roles-").toAbsolutePath().normalize()
+            val binary = temp.resolve("input.elf").also { it.writeBytes(byteArrayOf(7, 8, 9)) }
+            val model = RecoveredProgramModel(
+                inputSha256 = sha256(Files.readAllBytes(binary)),
+                functions = listOf(
+                    RecoveredFunction(
+                        "fn_1000", "decomp_engine_main", 0x1000UL,
+                        "int decomp_engine_main(void)", "int decomp_engine_main(void) { return 0; }",
+                    ),
+                ),
+            )
+            val outsideFile = temp.resolve("outside-the-workspace.c")
+            val audit = AcpFilesystemAuditRecorder()
+            val refusals = mutableListOf<String>()
+            var calls = 0
+            var capability: Pair<Boolean?, Boolean?>? = null
+            var implementationPath: String? = null
+            var workspaceRoot: Path? = null
+            var writtenBytes: ByteArray? = null
+            // The reconstruction workflow builds the request. The harness below stands in for the model only: every
+            // file operation goes through the production broker, opened the way the built-in harness opens it.
+            val harness = AgentHarness { request, _ ->
+                calls++
+                val target = request.accessPolicy.pathRules.single { AgentOperation.CREATE_FILE in it.operations }.path
+                val moduleId = target.relativePath.substringAfter("src/modules/").substringBefore(".c")
+                val root = request.workspaceRoots.single().path
+                implementationPath = target.relativePath
+                workspaceRoot = root
+                val source = "#include \"modules/$moduleId.h\"\n/* fn_1000 */\nint decomp_engine_main(void) { return 0; }\n"
+                AcpFilesystemBroker.open(request, AcpFilesystemLimits(), audit).use { broker ->
+                    capability = broker.capability?.readTextFile to broker.capability?.writeTextFile
+                    fun attempt(label: String, operation: suspend () -> Unit) {
+                        try {
+                            runBlocking { operation() }
+                        } catch (_: AcpExpectedError) {
+                            refusals += label
+                        }
+                    }
+                    listOf(
+                        profile.layout.declaration("shared-interface").materialize(),
+                        profile.layout.declaration("module-interface").materialize(mapOf("module" to moduleId)),
+                        profile.layout.declaration("module-private-interface").materialize(mapOf("module" to moduleId)),
+                        target.relativePath,
+                        "reports/build_contract.json",
+                    ).forEach { path ->
+                        attempt("read $path") { broker.readTextFile("archival", root.resolve(path).toString(), null, null) }
+                    }
+                    listOf("Makefile", "build.ninja", "reports/unrelated.txt", "src/modules/other_module.c").forEach { path ->
+                        attempt("write $path") { broker.writeTextFile("archival", root.resolve(path).toString(), "rogue\n") }
+                    }
+                    attempt("write outside") { broker.writeTextFile("archival", outsideFile.toString(), "rogue\n") }
+                    attempt("write owned") { broker.writeTextFile("archival", root.resolve(target.relativePath).toString(), source) }
+                }
+                writtenBytes = Files.readAllBytes(root.resolve(target.relativePath))
+                AgentExecutionResult(
+                    AgentStopReason.COMPLETED,
+                    "role-bounded archival reconstruction",
+                    listOf(AgentFileChange(
+                        target, AgentFileChangeKind.CREATED, null, sha256(source.toByteArray()), source.toByteArray().size.toLong(),
+                    )),
+                )
+            }
+            // Acceptance of the generated module is the workflow's own subject and is tested with it. Here only the
+            // request it issued and what the broker did with it are examined.
+            runCatching {
+                ArchivalReconstructionService(
+                    budgetedAnalyzer { _, _ -> model }, BoundedLlmModuleReconstructor(harness), profile = profile,
+                ).reconstruct(binary, temp.resolve("result"))
+            }
+
+            val label = profile.id
+            assertEquals(1, calls, label)
+            val owned = assertNotNull(implementationPath, label)
+            val root = assertNotNull(workspaceRoot, label)
+            assertEquals(false to true, capability, "$label: reads must be disabled and writes enabled")
+            val moduleId = owned.substringAfter("src/modules/").substringBefore(".c")
+            val readPaths = listOf(
+                profile.layout.declaration("shared-interface").materialize(),
+                profile.layout.declaration("module-interface").materialize(mapOf("module" to moduleId)),
+                profile.layout.declaration("module-private-interface").materialize(mapOf("module" to moduleId)),
+                owned,
+                "reports/build_contract.json",
+            )
+            val deniedWrites = listOf("Makefile", "build.ninja", "reports/unrelated.txt", "src/modules/other_module.c")
+            assertEquals(
+                readPaths.map { "read $it" } + deniedWrites.map { "write $it" } + "write outside",
+                refusals,
+                "$label: every operation except the owned write must be refused",
+            )
+            val records = audit.snapshot()
+            assertEquals(List(5) { "fs/read_text_file" } + List(6) { "fs/write_text_file" }, records.map { it.method }, label)
+            assertTrue(records.take(5).all {
+                it.outcome == AcpFilesystemAuditOutcome.DENIED && it.reason == AcpFilesystemAuditReason.CAPABILITY_DISABLED
+            }, "$label: interfaces, the owned source and reports must not be readable")
+            records.subList(5, 9).forEachIndexed { index, record ->
+                assertEquals(AcpFilesystemAuditOutcome.DENIED, record.outcome, "$label ${deniedWrites[index]}")
+                assertEquals(AcpFilesystemAuditReason.POLICY_DENIED, record.reason, "$label ${deniedWrites[index]}")
+                assertEquals(deniedWrites[index], assertNotNull(record.policyPath).relativePath, label)
+            }
+            val outsideRecord = records[9]
+            assertEquals(AcpFilesystemAuditOutcome.DENIED, outsideRecord.outcome, label)
+            assertEquals(AcpFilesystemAuditReason.OUTSIDE_WORKSPACE, outsideRecord.reason, label)
+            assertNull(outsideRecord.policyPath, label)
+            val ownedRecord = records[10]
+            assertEquals(AcpFilesystemAuditOutcome.ALLOWED, ownedRecord.outcome, label)
+            assertEquals(AcpFilesystemAuditReason.COMPLETED, ownedRecord.reason, label)
+            assertEquals(owned, assertNotNull(ownedRecord.policyPath).relativePath, label)
+            assertEquals(
+                "#include \"modules/$moduleId.h\"\n/* fn_1000 */\nint decomp_engine_main(void) { return 0; }\n",
+                assertNotNull(writtenBytes, label).toString(Charsets.UTF_8),
+                label,
+            )
+            assertFalse(outsideFile.exists(), label)
+            assertFalse(root.resolve("reports/unrelated.txt").exists(), label)
+            assertFalse(root.resolve("src/modules/other_module.c").exists(), label)
+            listOf(temp, root, outsideFile).forEach { hostPath ->
+                assertFalse(records.toString().contains(hostPath.toString()), "$label: an audit record repeats a host path")
+            }
+            assertFalse(records.toString().contains("rogue"), label)
+        }
     }
 
     @Test
@@ -908,6 +1057,9 @@ class AcpFilesystemBrokerTest {
 
     private fun rule(path: String, vararg operations: AgentOperation): AgentPathRule =
         AgentPathRule(AgentWorkspacePath("project", path), operations.toSet())
+
+    private fun sha256(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
     private fun assertDenied(block: suspend () -> Unit) {
         assertFailsWith<AcpExpectedError> { runBlocking { block() } }
