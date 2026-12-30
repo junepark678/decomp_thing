@@ -1,6 +1,6 @@
-# ACP changes and workflow acceptance
+# Model changes and workflow acceptance
 
-ACP changes use the shared `AgentFileChange` contract. A change report describes
+Changes made by a model use the shared `AgentFileChange` contract. A change report describes
 observed bytes; the requesting workflow decides whether those bytes are an
 acceptable revision after its policy and validation checks.
 
@@ -14,7 +14,7 @@ than recreate an independent validator that is not connected to acceptance.
 
 ## Execution observations
 
-For an ordinary workspace invocation, `AcpAgentHarness` takes initial and final
+For an ordinary workspace invocation, the built-in harness takes initial and final
 regular-file snapshots for the request's declared path rules. It hashes file
 contents incrementally and checks the request's cancellation and wall deadline.
 Each snapshot has fixed implementation caps of 8,192 visited entries, 4,096 unique
@@ -85,7 +85,7 @@ agent bypassed the independent filesystem or protocol-frame limits.
 
 `CapturedRepairStagingAuthority` freezes the selected readable source bytes and
 exact writable paths and checks its file, directory, and staging-byte budgets.
-The ACP process sees an empty namespace anchor at
+The model route sees an empty namespace anchor at
 `/decomp-acp-captured/project`; this is not a mount of the canonical source tree.
 
 `AcpCapturedRepairFilesystem` serves the captured source through text callbacks.
@@ -93,12 +93,12 @@ It permits replacement of existing staged files under exact read/write rules.
 Each write reaches `BoundedRepairOutput` before becoming visible to a later read,
 so source-file, patch-file, aggregate-patch, and logical-workspace limits apply
 during the operation. After the session closes, its change report is derived from
-the initial and final captured bytes. The ACP bridge exposes no create, delete,
+the initial and final captured bytes. The captured route exposes no create, delete,
 move, or terminal capability in this workflow.
 
 `TraceGuidedRepairLoop` independently reconciles the returned receipt and change
 report with captured files. It requires a completed result and, for the production
-path, release-complete ACP invocation evidence; canonical unique reported paths;
+path, release-complete invocation evidence; canonical unique reported paths;
 the exact staged file set; agreement between actual and reported changes; and
 only authorized `MODIFIED` records with matching before/after hashes and byte
 sizes. A removed captured file is rejected even though the lower-level mutation
@@ -148,8 +148,8 @@ and preserve exact path, operation, revision, and evidence authority.
 
 Creation, deletion, and move support in a general profile must be specified and
 validated at the relevant acceptance boundary before a workflow exposes it.
-Current module reconstruction and captured ACP repair deliberately have narrower
+Current module reconstruction and captured repair deliberately have narrower
 operation sets. Ordinary valid-edit checks at those existing boundaries remain
 the relevant regression tests for removal of the unused helper.
 
-Final ordinary snapshot diff failures retain the ACP session reference and the `final-workspace-snapshot` phase for both metadata-policy and path-operation rejection. A benign completed text-edit test injects a permission change at the final observation boundary and verifies `WORKSPACE_VIOLATION`, session correlation, verified cleanup and absent complete execution evidence. This is host fault injection; it does not establish agent metadata access or workflow rollback.
+Final ordinary snapshot diff failures retain the session reference and the `final-workspace-snapshot` phase for both metadata-policy and path-operation rejection. A benign completed text-edit test injects a permission change at the final observation boundary and verifies `WORKSPACE_VIOLATION`, session correlation, verified cleanup and absent complete execution evidence. This is host fault injection; it does not establish agent metadata access or workflow rollback.

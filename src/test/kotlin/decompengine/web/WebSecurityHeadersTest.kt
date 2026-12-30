@@ -38,8 +38,8 @@ class WebSecurityHeadersTest {
         assertFalse(policy.contains(injectedSource),
             "a script discovered only in final HTML must not be authorized")
 
-        val changedScripts = document.trustedInlineScripts.map {
-            it.replace("authInspectionGeneration = 0", "authInspectionGeneration = 1")
+        val changedScripts = document.trustedInlineScripts.mapIndexed { index, script ->
+            if (index == 0) "$script " else script
         }
         assertFalse(webApplicationContentSecurityPolicy(changedScripts) == policy,
             "changing executable bytes must change the CSP source hash")

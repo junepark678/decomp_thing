@@ -48,7 +48,15 @@ import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 import java.util.Locale
 
+/** Commands that use the model route. Each one refuses settings of the removed routes before reading anything else. */
+private val MODEL_ROUTE_COMMANDS = setOf("doctor", "patch", "reconstruct", "repair", "web")
+
 fun main(args: Array<String>) {
+    if (selectsObsoleteRoute(args.asList(), System.getenv())) {
+        // The fixed text stands alone, so neither the old value nor another argument is repeated.
+        System.err.println(AcpHarnessFactory.OBSOLETE_ROUTE_MESSAGE)
+        kotlin.system.exitProcess(2)
+    }
     when (args.firstOrNull()) {
         "doctor" -> runDoctor(args.drop(1))
         "patch" -> runPatch(args.drop(1))
@@ -73,6 +81,11 @@ fun main(args: Array<String>) {
         }
     }
 }
+
+/** Any position counts: an option parser must not take `--harness` as the value of the option before it. */
+internal fun selectsObsoleteRoute(args: List<String>, environment: Map<String, String>): Boolean =
+    args.firstOrNull() in MODEL_ROUTE_COMMANDS &&
+        (args.any { it == "--harness" || it.startsWith("--harness=") } || AcpHarnessFactory.hasObsoleteSettings(environment))
 
 /** Reject an unknown selector without exposing its raw argument before workflow dispatch. */
 internal fun renderUnknownCommand(
@@ -201,7 +214,6 @@ private fun runReconstruct(args: List<String>) {
     var output: Path? = null
     var evidenceOnly = false
     var maximumContext = 120_000
-    var harnessOverride: String? = null
     var index = 0
     while (index < args.size) {
         when (args[index]) {
@@ -225,10 +237,6 @@ private fun runReconstruct(args: List<String>) {
                     ?: reconstructUsageError("--max-context-chars must be a number")
                 index += 2
             }
-            "--harness" -> {
-                if (index + 1 >= args.size) reconstructUsageError("--harness requires builtin, acp or legacy-openai")
-                harnessOverride = args[index + 1]; index += 2
-            }
             else -> {
                 if (args[index].startsWith("-") || binary != null) reconstructUsageError("unexpected argument: ${args[index]}")
                 binary = Path.of(args[index]); index++
@@ -240,14 +248,14 @@ private fun runReconstruct(args: List<String>) {
     val sensitiveValues = environmentSensitiveValues(environment)
     val exitCode = runReconstructionCliAction(sensitiveValues) { redactor ->
         val resolvedHarness = if (evidenceOnly) null else try {
-            AcpHarnessFactory.fromEnvironment(withHarnessOverride(environment, harnessOverride))
+            AcpHarnessFactory.fromEnvironment(environment)
         } catch (failure: IllegalArgumentException) {
             reconstructUsageError(failure.message ?: "invalid harness configuration")
         }
         withReconstructionCliProgress(output, sensitiveValues, inputPath = checkNotNull(binary)) { progress ->
             val strategy = try {
                 selectReconstructionStrategy(
-                    evidenceOnly, maximumContext, harnessOverride, environment, progress, profile, resolvedHarness,
+                    evidenceOnly, maximumContext, environment, progress, profile, resolvedHarness,
                     BuiltinUsageContext("reconstruct", listOf(output)),
                 )
             } catch (e: IllegalArgumentException) {
@@ -324,24 +332,19 @@ internal data class ReconstructionStrategy(
 internal fun selectReconstructionStrategy(
     evidenceOnly: Boolean,
     maximumContext: Int,
-    harnessOverride: String?,
     environment: Map<String, String>,
     progress: AgentWorkflowProgress = AgentWorkflowProgress.NONE,
     profile: ReconstructionProfile = ReconstructionProfiles.default,
     resolvedHarness: AcpHarnessSelection? = null,
     usageContext: BuiltinUsageContext? = null,
 ): ReconstructionStrategy {
-    require(!evidenceOnly || harnessOverride == null) {
-        "--harness cannot be used with --evidence-only"
-    }
     if (evidenceOnly) {
         val selectedProfile = ReconstructionAdapters.resolve(profile).evidenceOnlyProfile(profile)
         return ReconstructionStrategy(ReconstructionAdapters.resolve(selectedProfile).evidenceOnlyReconstructor(selectedProfile),
             null, selectedProfile)
     }
 
-    val effectiveEnvironment = withHarnessOverride(environment, harnessOverride)
-    val selection = resolvedHarness ?: AcpHarnessFactory.fromEnvironment(effectiveEnvironment)
+    val selection = resolvedHarness ?: AcpHarnessFactory.fromEnvironment(environment)
     return ReconstructionStrategy(
         BoundedLlmModuleReconstructor(
             selection.createHarness(usageContext),
@@ -423,7 +426,6 @@ private fun runRepair(args: List<String>) {
     var reports: Path? = null
     var maxIterations = 5
     var exploreInputs = false
-    var harnessOverride: String? = null
     var index = 0
     while (index < args.size) {
         when (args[index]) {
@@ -438,10 +440,6 @@ private fun runRepair(args: List<String>) {
                 index += 2
             }
             "--explore" -> { exploreInputs = true; index++ }
-            "--harness" -> {
-                if (index + 1 >= args.size) repairUsageError("--harness requires builtin, acp or legacy-openai")
-                harnessOverride = args[index + 1]; index += 2
-            }
             else -> {
                 if (args[index].startsWith("-")) repairUsageError("unexpected argument: ${args[index]}")
                 if (original == null) original = Path.of(args[index])
@@ -459,7 +457,7 @@ private fun runRepair(args: List<String>) {
     val sensitiveValues = environmentSensitiveValues(environment)
     val exitCode = runRepairCliAction(sensitiveValues) { redactor ->
         val configuration = prepareRepairCliConfiguration(
-            reportsDir.resolve("repair_history.json"), harnessOverride,
+            reportsDir.resolve("repair_history.json"),
             listOf(projectDirectory, reportsDir),
         )
         val result = SecureRepairRuntime.open(configuration).use { runtime ->
@@ -495,13 +493,11 @@ private fun runRepair(args: List<String>) {
 /** Only validation of the CLI's data-only configuration can produce a usage failure. */
 internal fun prepareRepairCliConfiguration(
     historyPath: Path,
-    harnessOverride: String?,
     protectedRoots: List<Path> = emptyList(),
 ): RepairRuntimeConfiguration = try {
     RepairRuntimeConfiguration(
         profileId = "generated-c-make-v1",
         historyPath = historyPath,
-        harnessOverride = harnessOverride,
         usageWorkflow = "repair".takeIf { protectedRoots.isNotEmpty() },
         usageProtectedRoots = protectedRoots,
     )
@@ -585,15 +581,15 @@ internal fun renderRepairUsageError(
 
 internal enum class WorkflowCliCommand(val usage: String, val failurePrefix: String) {
     RECONSTRUCT(
-        "usage: llm_bin_patch reconstruct <binary> --output <directory> [--profile generated-c-make-v1|generated-c-ninja-v1] [--evidence-only] [--max-context-chars <count>] [--harness builtin|acp|legacy-openai]",
+        "usage: llm_bin_patch reconstruct <binary> --output <directory> [--profile generated-c-make-v1|generated-c-ninja-v1] [--evidence-only] [--max-context-chars <count>]",
         "reconstruction failed",
     ),
     PATCH(
-        "usage: llm_bin_patch patch <input-elf> --output <directory> [--yes] [--case 01..10] [--profile generated-c-make-v1|generated-c-ninja-v1] [--harness builtin|acp|legacy-openai]",
+        "usage: llm_bin_patch patch <input-elf> --output <directory> [--yes] [--case 01..10] [--profile generated-c-make-v1|generated-c-ninja-v1]",
         "patch failed",
     ),
     REPAIR(
-        "usage: llm_bin_patch repair <original-binary> <project-dir> [--reports <directory>] [--max-iterations <count>] [--explore] [--harness builtin|acp|legacy-openai]",
+        "usage: llm_bin_patch repair <original-binary> <project-dir> [--reports <directory>] [--max-iterations <count>] [--explore]",
         "repair unavailable or failed",
     ),
 }
@@ -731,7 +727,6 @@ private fun runPatch(args: List<String>) {
     var assumeYes = false
     var vulnerabilityCase = MvpVulnerabilityCase.OUT_OF_BOUNDS_WRITE
     var caseSelected = false
-    var harnessOverride: String? = null
     var profile = ReconstructionProfiles.default
     var profileSelected = false
     var index = 0
@@ -748,10 +743,6 @@ private fun runPatch(args: List<String>) {
                     catch (failure: IllegalArgumentException) { patchUsageError(failure.message ?: "unsupported vulnerability case") }
                 caseSelected = true
                 index += 2
-            }
-            "--harness" -> {
-                if (index + 1 >= args.size) patchUsageError("--harness requires builtin, acp or legacy-openai")
-                harnessOverride = args[index + 1]; index += 2
             }
             "--profile" -> {
                 if (profileSelected || index + 1 >= args.size) patchUsageError("--profile requires one registered profile ID")
@@ -775,7 +766,7 @@ private fun runPatch(args: List<String>) {
     val exitCode = runPatchCliAction(sensitiveValues) { redactor ->
         val strategy = try {
             selectPatchStrategy(
-                harnessOverride, environment,
+                environment,
                 BuiltinUsageContext("patch", listOf(output)),
             )
         } catch (failure: IllegalArgumentException) {
@@ -821,27 +812,11 @@ internal data class PatchStrategy(
 )
 
 internal fun selectPatchStrategy(
-    harnessOverride: String?,
     environment: Map<String, String>,
     usageContext: BuiltinUsageContext? = null,
 ): PatchStrategy {
-    val selection = AcpHarnessFactory.fromEnvironment(withHarnessOverride(environment, harnessOverride))
+    val selection = AcpHarnessFactory.fromEnvironment(environment)
     return PatchStrategy(selection.createRepairHarness(usageContext), selection.provenance.stableDescriptor)
-}
-
-private fun withHarnessOverride(
-    environment: Map<String, String>,
-    harnessOverride: String?,
-): Map<String, String> = if (harnessOverride == null) {
-    environment
-} else {
-    object : Map<String, String> by environment {
-        override fun containsKey(key: String): Boolean =
-            key == "ACP_HARNESS" || environment.containsKey(key)
-
-        override fun get(key: String): String? =
-            if (key == "ACP_HARNESS") harnessOverride else environment[key]
-    }
 }
 
 private fun runRunner(args: List<String>) {
@@ -946,7 +921,7 @@ internal fun renderDoctorUsageError(
         return 2
     }
     val usage = "usage: llm_bin_patch doctor --tools-only [--output <directory>] [--profile <id>]\n" +
-        "   or: llm_bin_patch doctor [--output <directory>] [--profile <id>] [--harness builtin|acp|legacy-openai] [--workflow all|patch|reconstruct|repair|web] [--auth-methods]\n"
+        "   or: llm_bin_patch doctor [--output <directory>] [--profile <id>]\n"
     val detail = when {
         toolsOnly -> "invalid doctor configuration; check the options below"
         message.length > 16_384 - usage.length - 1 -> redactor.text(message, 0)
@@ -1041,16 +1016,16 @@ private fun printHelp() {
     println(
         """
         Usage:
-          llm_bin_patch doctor --tools-only [--output <directory>] [--profile <id>] [--auth-methods]
-          llm_bin_patch doctor [--output <directory>] [--profile <id>] [--harness builtin|acp|legacy-openai] [--workflow all|patch|reconstruct|repair|web] [--auth-methods]
-          llm_bin_patch patch <input-elf> --output <directory> [--yes] [--case 01..10] [--profile generated-c-make-v1|generated-c-ninja-v1] [--harness builtin|acp|legacy-openai]
+          llm_bin_patch doctor --tools-only [--output <directory>] [--profile <id>]
+          llm_bin_patch doctor [--output <directory>] [--profile <id>]
+          llm_bin_patch patch <input-elf> --output <directory> [--yes] [--case 01..10] [--profile generated-c-make-v1|generated-c-ninja-v1]
           llm_bin_patch runner [--control-dir <directory>] [--root <directory>]...
-          llm_bin_patch repair <original-binary> <project-dir> [--reports <directory>] [--max-iterations <count>] [--explore] [--harness builtin|acp|legacy-openai]
+          llm_bin_patch repair <original-binary> <project-dir> [--reports <directory>] [--max-iterations <count>] [--explore]
           llm_bin_patch repair-history <project-dir> [--page N] [--case-page N] [--graph SHA256]
           llm_bin_patch runs list|replay|follow <output-directory> [run-id]
           llm_bin_patch usage [--file <jsonl-file>]
           llm_bin_patch explore <binary> --reports <directory> [--arg <value>] [--stdin <value>]
-          llm_bin_patch reconstruct <binary> --output <directory> [--profile generated-c-make-v1|generated-c-ninja-v1] [--evidence-only] [--max-context-chars <count>] [--harness builtin|acp|legacy-openai]
+          llm_bin_patch reconstruct <binary> --output <directory> [--profile generated-c-make-v1|generated-c-ninja-v1] [--evidence-only] [--max-context-chars <count>]
           llm_bin_patch gcc-engine-plan <cc1|lto1> <stripped-binary> --profile <file> --ghidra-archive <file> --output <empty-private-directory> --scratch <provisioned-mount>
           llm_bin_patch gcc-engine-runtime-diagnostic cc1 <stripped-binary> --profile <file> --ghidra-archive <file> --output <empty-private-directory> --scratch <provisioned-mount>
           llm_bin_patch gcc-engine-full-export <cc1|driver> <stripped-binary> --profile <file> --ghidra-archive <file> --output <empty-private-directory> --scratch <provisioned-mount>
@@ -1058,14 +1033,10 @@ private fun printHelp() {
           llm_bin_patch llvm-native-runtime-measurement [--listener-continuity] <oci-layout> <fixed-client> <empty-config> <private-socket> <fresh-output>
           llm_bin_patch web [--host 127.0.0.1] [--port 8000] [--listen-backlog 64] [--data-dir .decomp_engine/jobs] [--ui legacy|spa] [--base-path /] [--dev-frontend-origin http://127.0.0.1:5173] [--git-import-root <directory>]
 
-        Agent harness selection for doctor, patch, reconstruction, and repair:
-          --harness builtin       use BASE_URL, API_KEY_FILE and MODEL (default)
-          --harness acp            use the ACP agent provisioned by ACP_CONFIG_FILE
-          --harness legacy-openai  use the deprecated direct OpenAI-compatible adapter
-          Doctor reports the built-in route, model and limits without a model request; ACP performs initialize-only preflight.
-          Doctor's --tools-only mode is agent-free and cannot be combined with agent selectors.
+        Model route for doctor, patch, reconstruction, repair and web:
+          Set BASE_URL, API_KEY_FILE and MODEL (optional: REASONING_EFFORT, API_USER_LABEL, API_RUN_ID).
+          Doctor reports the route, model and limits without a model request; its --tools-only mode reads no model setting.
           Doctor's --profile selects generated-c-make-v1 (default) or generated-c-ninja-v1.
-          Reconstruction's --evidence-only mode is agent-free and cannot be combined with --harness.
           gcc-engine-plan requires contained execution and retains scratch plus linked evidence; results remain incomplete and release-ineligible.
           gcc-engine-runtime-diagnostic retains a diagnostic execution journal without qualification, scoring, or release authority.
           gcc-engine-full-export runs a fresh contained full-recovery export and emits an authenticated structural profile binding; it does not score or certify structural truth.
@@ -1077,7 +1048,7 @@ private fun printHelp() {
           Override with --scratch-min-bytes, --scratch-max-bytes, --scratch-min-inodes, --scratch-max-inodes.
           llvm-native-runtime-measurement retains raw read-only evidence with all authority flags false.
           --listener-continuity records listener credentials; daemon and HTTP responder identities remain unapproved.
-          ACP remains read-only and never receives oracle write, validation, scoring, or certification authority.
+          Model output remains a candidate and never receives oracle write, validation, scoring, or certification authority.
         """.trimIndent(),
     )
 }

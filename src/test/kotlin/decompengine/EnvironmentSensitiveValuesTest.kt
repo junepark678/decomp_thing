@@ -39,7 +39,7 @@ class EnvironmentSensitiveValuesTest {
 
     @Test
     fun `public settings stay visible unless they hold something private`() {
-        val public = listOf("ACP_HARNESS", "MODEL", "REASONING_EFFORT", "API_USER_LABEL", "API_RUN_ID")
+        val public = listOf("MODEL", "REASONING_EFFORT", "API_USER_LABEL", "API_RUN_ID")
         public.forEach { name ->
             assertEquals(emptySet(), hidden(name to "public-value"), name)
             val address = "BASE_URL" to "https://api.example.invalid/v1"

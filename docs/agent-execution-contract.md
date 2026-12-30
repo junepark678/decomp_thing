@@ -53,28 +53,10 @@ An agent's `COMPLETED` stop reason reports turn completion. Workflow validation 
 may be accepted and what assurance that acceptance carries; a complete ACP receipt alone does not prove build,
 behavior or release qualification.
 
-## Current production and compatibility paths
+## Current production path
 
-`AcpHarnessFactory` selects the built-in model route when `ACP_HARNESS` is omitted. It requires an HTTPS `BASE_URL`, a
-`MODEL`, and an absolute private `API_KEY_FILE`; the key is not accepted through `API_KEY`. Optional
-`REASONING_EFFORT` is validated, sent to the adapter when configured, and retained in provenance. The built-in route
-allows 10 minutes per request, 10 minutes between stream events, 20 minutes overall, and up to 128,000 output tokens,
-subject to the workflow's stricter limits. CLI reconstruction, repair and patch, web reconstruction,
-and doctor use this selection. `ACP_HARNESS=acp` selects the strict private `ACP_CONFIG_FILE` document and binds its
-identity into factory provenance. Missing or invalid configuration and unknown route names fail before model-driven
-work. See [operator provisioning](acp-v1-client.md#operator-provisioning-and-preflight) for ACP host and agent
-capabilities.
+`AcpHarnessFactory` selects the built-in model route for CLI, web, reconstruction, repair, patch, and doctor. It requires an HTTPS `BASE_URL`, a `MODEL`, and an absolute private `API_KEY_FILE`; the key is not accepted through `API_KEY`. Optional `REASONING_EFFORT` is validated and retained in provenance. `ACP_HARNESS`, `ACP_CONFIG_FILE`, and `--harness` are rejected with one fixed message before configuration or work begins. See [execution containment](containment.md) for the host-side filesystem, terminal, staging, and job-store boundaries.
 
-Set `API_USER_LABEL` to enable private JSONL request usage recording for a workflow. `API_RUN_ID` optionally binds a
-caller-provided run identifier; otherwise one is generated for each workflow. The accounting file is stored under the
-user state directory, and its destination must stay outside the workflow's project and output folders. Doctor and web
-preflight report whether recording is enabled.
+Set `API_USER_LABEL` to enable private JSONL request usage recording for a workflow. `API_RUN_ID` optionally binds a caller-provided run identifier; otherwise one is generated for each workflow. The accounting file is stored under the user state directory, and its destination must stay outside the workflow's project and output folders. Doctor and web preflight report whether recording is enabled.
 
-`RepairClientAgentHarness` adapts the deprecated direct OpenAI-compatible one-shot client and requires the explicit
-`legacy-openai` selection. It interprets chat-returned replacement JSON, validates each target against the request, atomically
-replaces each authorized file with rollback on installation failure, and returns first-class `AgentFileChange`
-records. Its provenance remains explicitly deprecated and carries no ACP protocol, SDK or containment claim. It is
-available only through the explicit `ACP_HARNESS=legacy-openai` selection.
-
-The shared interface permits additional harnesses without moving provider response parsing into reconstruction or
-repair logic. Each adapter must still satisfy the consuming workflow's acceptance and evidence requirements.
+The shared interface keeps provider response parsing out of reconstruction and repair logic. Workflow validation and release evidence remain the acceptance authority.

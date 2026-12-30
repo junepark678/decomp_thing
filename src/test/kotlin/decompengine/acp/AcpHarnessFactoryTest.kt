@@ -5,7 +5,6 @@ import decompengine.selectPatchStrategy
 import decompengine.agent.AGENT_EXECUTION_CONTRACT_VERSION
 import decompengine.builtin.BuiltinAgentHarness
 import decompengine.builtin.BuiltinCapturedRepairHarness
-import decompengine.repair.RepairClientAgentHarness
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
@@ -26,55 +25,6 @@ import kotlin.test.assertTrue
 
 class AcpHarnessFactoryTest {
     @Test
-    fun `explicit ACP selection remains fully provisioned`() {
-        val config = writeConfig(validConfig())
-        val selection = AcpHarnessFactory.fromEnvironment(
-            mapOf(
-                "ACP_HARNESS" to "acp",
-                "ACP_CONFIG_FILE" to config.toString(),
-                "TEST_ACP_SECRET" to "first-secret-canary",
-            ),
-        )
-
-        assertEquals(AcpHarnessKind.ACP, selection.kind)
-        assertIs<AcpAgentHarness>(selection.createHarness())
-        val provisioned = assertNotNull(selection.configuration)
-        assertEquals(
-            listOf("--mode", "two words", "", "literal-\$()"),
-            provisioned.arguments,
-            "ordered argv must not be shell-split, trimmed, or interpreted",
-        )
-        assertFalse(provisioned.inheritParentEnvironment)
-        assertEquals(AcpEnvironmentProvenance.PUBLIC, provisioned.environment.getValue("PUBLIC_MODE").provenance)
-        assertEquals(AcpEnvironmentProvenance.SECRET, provisioned.environment.getValue("AGENT_TOKEN").provenance)
-        assertEquals("first-secret-canary", provisioned.environment.getValue("AGENT_TOKEN").value)
-        assertEquals(
-            setOf(AcpRequiredAgentCapability.LOAD_SESSION, AcpRequiredAgentCapability.PROMPT_EMBEDDED_CONTEXT),
-            provisioned.requiredAgentCapabilities,
-        )
-        assertEquals(1_200_000, provisioned.timeouts.request.toMillis())
-        assertEquals(1_048_576, provisioned.maximumFrameBytes)
-        assertEquals(1_024, provisioned.maximumProtocolFrames)
-        assertEquals(262_144, provisioned.maximumStderrBytes)
-        assertEquals(8 * 1024 * 1024, provisioned.filesystemLimits.maximumReadBytes)
-        assertNull(provisioned.sessionPreferences.modelId)
-        assertNull(provisioned.sessionPreferences.modeId)
-        assertTrue(provisioned.sessionPreferences.configOptions.isEmpty())
-        val sandbox = assertNotNull(provisioned.sandboxBoundary)
-        assertEquals(Path.of("/usr/bin/bwrap"), sandbox.bubblewrapExecutable)
-        assertEquals(Path.of("/tmp"), sandbox.agentWorkingDirectory)
-        assertEquals(1, sandbox.launcherRuntimeMounts.size)
-        assertEquals(1, sandbox.agentRuntimeMounts.size)
-        assertEquals(32, sandbox.agentResourceLimits.maximumProcesses)
-        assertNull(provisioned.terminalPolicy, "terminal authority must be derived by a workflow, not static JSON")
-        assertEquals("acp", selection.provenance.harness)
-        assertFalse(selection.provenance.deprecated)
-        assertTrue(selection.provenance.configurationSha256.orEmpty().matches(Regex("[0-9a-f]{64}")))
-        assertTrue(selection.provenance.stableDescriptor.startsWith("agent-harness-v1:acp:"))
-        assertFalse(selection.provenance.stableDescriptor.contains("first-secret-canary"))
-    }
-
-    @Test
     fun `omitted selection defaults to the built-in private-key route with its own provenance`() {
         val root = Files.createTempDirectory(Path.of(".").toAbsolutePath().normalize(), "builtin-factory-")
         val keyFile = root.resolve("model-key")
@@ -89,10 +39,9 @@ class AcpHarnessFactoryTest {
             )
             val selection = AcpHarnessFactory.fromEnvironment(environment)
 
-            assertEquals(AcpHarnessKind.BUILTIN, selection.kind)
             assertIs<BuiltinAgentHarness>(selection.createHarness())
             assertIs<BuiltinCapturedRepairHarness>(selection.createRepairHarness())
-            assertIs<BuiltinCapturedRepairHarness>(selectPatchStrategy(null, environment).harness)
+            assertIs<BuiltinCapturedRepairHarness>(selectPatchStrategy(environment).harness)
             val limits = assertNotNull(selection.builtinLimits)
             assertEquals(Duration.ofMinutes(10), limits.provider.requestTimeout)
             assertEquals(Duration.ofMinutes(10), limits.provider.streamIdleTimeout)
@@ -254,7 +203,7 @@ class AcpHarnessFactoryTest {
             listOf("fake-key", "x".repeat(4096)).forEach { key ->
                 keyFile.writeText(key + "\n")
                 makePrivate(keyFile)
-                assertEquals(AcpHarnessKind.BUILTIN, AcpHarnessFactory.fromEnvironment(environment).kind)
+                assertEquals("fixture-model", AcpHarnessFactory.fromEnvironment(environment).model)
             }
         } finally {
             Files.deleteIfExists(keyFile)
@@ -263,63 +212,71 @@ class AcpHarnessFactoryTest {
     }
 
     @Test
-    fun `secret resolution is explicit and excluded from stable configuration provenance`() {
-        val config = writeConfig(validConfig())
-        val first = AcpHarnessFactory.fromEnvironment(
-            mapOf("ACP_HARNESS" to "acp", "ACP_CONFIG_FILE" to config.toString(), "TEST_ACP_SECRET" to "secret-one"),
-        )
-        val second = AcpHarnessFactory.fromEnvironment(
-            mapOf("ACP_HARNESS" to "acp", "ACP_CONFIG_FILE" to config.toString(), "TEST_ACP_SECRET" to "secret-two"),
-        )
+    fun `missing model settings name the first setting`() {
+        val missing = assertFailsWith<IllegalArgumentException> { AcpHarnessFactory.fromEnvironment(emptyMap()) }
+        assertTrue(missing.message.orEmpty().contains("BASE_URL"))
+    }
 
-        assertNotEquals(
-            first.configuration?.environment?.getValue("AGENT_TOKEN")?.value,
-            second.configuration?.environment?.getValue("AGENT_TOKEN")?.value,
-        )
-        assertEquals(first.provenance.configurationSha256, second.provenance.configurationSha256)
-        assertEquals(first.provenance.stableDescriptor, second.provenance.stableDescriptor)
-        val missing = assertFailsWith<IllegalArgumentException> {
-            AcpHarnessFactory.fromEnvironment(mapOf("ACP_HARNESS" to "acp", "ACP_CONFIG_FILE" to config.toString()))
+    @Test
+    fun `obsolete route settings reject any value before configuration access and never echo values`() {
+        val secret = "PRIVATE_ROUTE_SETTING_VALUE"
+        for ((name, value) in listOf("ACP_HARNESS" to "builtin", "ACP_HARNESS" to "", "ACP_CONFIG_FILE" to secret, "ACP_CONFIG_FILE" to "")) {
+            val failure = assertFailsWith<IllegalArgumentException> {
+                AcpHarnessFactory.fromEnvironment(mapOf(name to value, "BASE_URL" to secret, "MODEL" to secret, "API_KEY_FILE" to secret))
+            }
+            assertEquals(AcpHarnessFactory.OBSOLETE_ROUTE_MESSAGE, failure.message)
+            assertFalse(failure.message.orEmpty().contains(secret))
         }
+    }
+
+    @Test
+    fun `private sandbox configuration parses into explicit bounded settings`() {
+        val config = writeConfig(validConfig())
+        val loaded = AcpHarnessProvisioning.load(config.toString(), mapOf("TEST_ACP_SECRET" to "first-secret-canary"))
+        val provisioned = loaded.configuration
+        assertEquals(
+            listOf("--mode", "two words", "", "literal-\$()"),
+            provisioned.arguments,
+            "ordered argv must not be shell-split, trimmed, or interpreted",
+        )
+        assertFalse(provisioned.inheritParentEnvironment)
+        assertEquals(AcpEnvironmentProvenance.PUBLIC, provisioned.environment.getValue("PUBLIC_MODE").provenance)
+        assertEquals(AcpEnvironmentProvenance.SECRET, provisioned.environment.getValue("AGENT_TOKEN").provenance)
+        assertEquals("first-secret-canary", provisioned.environment.getValue("AGENT_TOKEN").value)
+        assertEquals(
+            setOf(AcpRequiredAgentCapability.LOAD_SESSION, AcpRequiredAgentCapability.PROMPT_EMBEDDED_CONTEXT),
+            provisioned.requiredAgentCapabilities,
+        )
+        assertEquals(1_200_000, provisioned.timeouts.request.toMillis())
+        assertEquals(1_048_576, provisioned.maximumFrameBytes)
+        assertEquals(1_024, provisioned.maximumProtocolFrames)
+        assertEquals(262_144, provisioned.maximumStderrBytes)
+        assertEquals(8 * 1024 * 1024, provisioned.filesystemLimits.maximumReadBytes)
+        assertNull(provisioned.sessionPreferences.modelId)
+        assertNull(provisioned.sessionPreferences.modeId)
+        assertTrue(provisioned.sessionPreferences.configOptions.isEmpty())
+        val sandbox = assertNotNull(provisioned.sandboxBoundary)
+        assertEquals(Path.of("/usr/bin/bwrap"), sandbox.bubblewrapExecutable)
+        assertEquals(Path.of("/tmp"), sandbox.agentWorkingDirectory)
+        assertEquals(1, sandbox.launcherRuntimeMounts.size)
+        assertEquals(1, sandbox.agentRuntimeMounts.size)
+        assertEquals(32, sandbox.agentResourceLimits.maximumProcesses)
+        assertNull(provisioned.terminalPolicy, "terminal authority must be derived by a workflow, not static JSON")
+        assertTrue(loaded.canonicalSha256.matches(Regex("[0-9a-f]{64}")))
+    }
+
+    @Test
+    fun `secret resolution is explicit and excluded from the configuration digest`() {
+        val config = writeConfig(validConfig()).toString()
+        val first = AcpHarnessProvisioning.load(config, mapOf("TEST_ACP_SECRET" to "secret-one"))
+        val second = AcpHarnessProvisioning.load(config, mapOf("TEST_ACP_SECRET" to "secret-two"))
+
+        assertNotEquals(first.configuration.environment.getValue("AGENT_TOKEN").value,
+            second.configuration.environment.getValue("AGENT_TOKEN").value)
+        assertEquals(first.canonicalSha256, second.canonicalSha256)
+        val missing = assertFailsWith<IllegalArgumentException> { AcpHarnessProvisioning.load(config, emptyMap()) }
         assertTrue(missing.message.orEmpty().contains("unavailable secret source"))
         assertFalse(missing.message.orEmpty().contains("TEST_ACP_SECRET"))
-    }
-
-    @Test
-    fun `legacy OpenAI compatibility requires an explicit non-ACP selection`() {
-        val selection = AcpHarnessFactory.fromEnvironment(
-            mapOf(
-                "ACP_HARNESS" to "legacy-openai",
-                "BASE_URL" to "https://example.invalid/v1",
-                "API_KEY" to "legacy-key",
-                "MODEL" to "legacy-model",
-            ),
-        )
-
-        assertEquals(AcpHarnessKind.LEGACY_OPENAI, selection.kind)
-        assertNull(selection.configuration)
-        assertTrue(selection.provenance.deprecated)
-        assertEquals("legacy-openai", selection.provenance.harness)
-        assertIs<RepairClientAgentHarness>(selection.createHarness())
-    }
-
-    @Test
-    fun `legacy resolution reads only its explicit compatibility environment`() {
-        val allowed = mapOf(
-            "ACP_HARNESS" to "legacy-openai",
-            "BASE_URL" to "https://example.invalid/v1",
-            "API_KEY" to "legacy-key",
-            "MODEL" to "legacy-model",
-        )
-        val nonEnumerableEnvironment = object : AbstractMap<String, String>() {
-            override val entries: Set<Map.Entry<String, String>>
-                get() = error("legacy selection must not enumerate or retain the ambient environment")
-
-            override fun get(key: String): String? = allowed[key]
-        }
-
-        val selection = AcpHarnessFactory.fromEnvironment(nonEnumerableEnvironment)
-        assertIs<RepairClientAgentHarness>(selection.createHarness())
     }
 
     @Test
@@ -346,34 +303,6 @@ class AcpHarnessFactoryTest {
                 deprecated = true,
             )
         }
-    }
-
-    @Test
-    fun `old direct selection unknown values and blank selection fail closed`() {
-        listOf("direct", "unexpected", "ACP", " acp", "legacy-openai ", "").forEach { selected ->
-            val failure = assertFailsWith<IllegalArgumentException>(selected) {
-                AcpHarnessFactory.fromEnvironment(mapOf("ACP_HARNESS" to selected))
-            }
-            if (selected == "direct") assertTrue(failure.message.orEmpty().contains("no longer supported"))
-        }
-        val missing = assertFailsWith<IllegalArgumentException> { AcpHarnessFactory.fromEnvironment(emptyMap()) }
-        assertTrue(missing.message.orEmpty().contains("BASE_URL"))
-    }
-
-    @Test
-    fun `ACP rejects obsolete split environment configuration`() {
-        val config = writeConfig(validConfig())
-        val failure = assertFailsWith<IllegalArgumentException> {
-            AcpHarnessFactory.fromEnvironment(
-                mapOf(
-                    "ACP_HARNESS" to "acp",
-                    "ACP_CONFIG_FILE" to config.toString(),
-                    "ACP_AGENT_ARGS" to "--unsafe split value",
-                    "TEST_ACP_SECRET" to "secret",
-                ),
-            )
-        }
-        assertTrue(failure.message.orEmpty().contains("ACP_AGENT_ARGS is obsolete"))
     }
 
     @Test
@@ -410,7 +339,7 @@ class AcpHarnessFactoryTest {
                 {"id":"telemetry","type":"boolean","value":false}
               ]
             }
-        """.trimIndent()))).configuration!!.sessionPreferences
+        """.trimIndent()))).sessionPreferences
 
         assertEquals("model-safe", configured.modelId)
         assertEquals("mode-safe", configured.modeId)
@@ -424,7 +353,7 @@ class AcpHarnessFactoryTest {
 
         val explicitNull = select(writeConfig(validConfig(session = """
             {"modelId":null,"modeId":null,"configOptions":[]}
-        """.trimIndent()))).configuration!!.sessionPreferences
+        """.trimIndent()))).sessionPreferences
         assertNull(explicitNull.modelId)
         assertNull(explicitNull.modeId)
         assertTrue(explicitNull.configOptions.isEmpty())
@@ -495,7 +424,7 @@ class AcpHarnessFactoryTest {
             "\"implementationId\": \"fixture-\\u٠٠٤١cp\"",
         )
 
-        assertEquals("fixture-Acp", select(writeConfig(asciiEscape)).configuration?.implementationId)
+        assertEquals("fixture-Acp", select(writeConfig(asciiEscape)).implementationId)
         val failure = assertFailsWith<IllegalArgumentException> {
             select(writeConfig(malformedEscape))
         }
@@ -522,9 +451,7 @@ class AcpHarnessFactoryTest {
     @Test
     fun `configuration input is bounded private normalized and strict UTF-8`() {
         val relative = assertFailsWith<IllegalArgumentException> {
-            AcpHarnessFactory.fromEnvironment(
-                mapOf("ACP_HARNESS" to "acp", "ACP_CONFIG_FILE" to "relative.json", "TEST_ACP_SECRET" to "secret"),
-            )
+            AcpHarnessProvisioning.load("relative.json", mapOf("TEST_ACP_SECRET" to "secret"))
         }
         assertTrue(relative.message.orEmpty().contains("absolute normalized"))
 
@@ -634,7 +561,7 @@ class AcpHarnessFactoryTest {
         )))
         assertEquals(
             MAXIMUM_SANDBOX_MOUNTS,
-            assertNotNull(atLimit.configuration?.sandboxBoundary).launcherRuntimeMounts.size,
+            assertNotNull(atLimit.sandboxBoundary).launcherRuntimeMounts.size,
         )
 
         val overLimit = assertFailsWith<IllegalArgumentException> {
@@ -647,9 +574,8 @@ class AcpHarnessFactoryTest {
         assertTrue(overLimit.message.orEmpty().contains("combined ACP runtime mounts exceed"))
     }
 
-    private fun select(path: Path): AcpHarnessSelection = AcpHarnessFactory.fromEnvironment(
-        mapOf("ACP_HARNESS" to "acp", "ACP_CONFIG_FILE" to path.toString(), "TEST_ACP_SECRET" to "secret"),
-    )
+    private fun select(path: Path): AcpProcessConfiguration =
+        AcpHarnessProvisioning.load(path.toString(), mapOf("TEST_ACP_SECRET" to "secret")).configuration
 
     private fun writeConfig(payload: String): Path =
         createTempFile("acp-config-", ".json").toAbsolutePath().normalize().also { path ->

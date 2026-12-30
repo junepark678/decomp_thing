@@ -48,7 +48,7 @@ class WebSensitiveBoundaryTest {
         val diagnostics = CopyOnWriteArrayList<String>()
         val server = UploadServer("127.0.0.1", 0, root, JobAnalyzer { _, _ -> error("unexpected") },
             JobReconstructor { _, _ -> error("unexpected") }, uiMode = WebUiMode.SPA, basePath = "/workbench/",
-            sensitiveValues = listOf(canary), redactionEnvironment = mapOf("DECOMP_TEST_API_TOKEN" to canary),
+            sensitiveValues = listOf(canary), environment = mapOf("DECOMP_TEST_API_TOKEN" to canary),
             requestDiagnosticOutput = { diagnostics += it })
         val observed = mutableListOf<String>()
         fun record(response: HttpResponse<String>): HttpResponse<String> = response.also {
@@ -166,7 +166,7 @@ class WebSensitiveBoundaryTest {
         val root = Files.createTempDirectory(Files.createDirectories(Path.of("build/test-tmp/web-sensitive").toAbsolutePath()), "bounded-")
         val server = UploadServer("127.0.0.1", 0, root, JobAnalyzer { _, _ -> error("unexpected") },
             JobReconstructor { _, _ -> error("unexpected") }, uiMode = WebUiMode.SPA, basePath = "/workbench/",
-            sensitiveValues = listOf("shortish9"), redactionEnvironment = mapOf("TEST_TOKEN" to "shortish9"))
+            sensitiveValues = listOf("shortish9"), environment = mapOf("TEST_TOKEN" to "shortish9"))
         try {
             server.start()
             val session = establish(server)
@@ -217,7 +217,7 @@ class WebSensitiveBoundaryTest {
         val root = Files.createTempDirectory(Files.createDirectories(Path.of("build/test-tmp/web-sensitive").toAbsolutePath()), "preconditions-")
         val server = UploadServer("127.0.0.1", 0, root, JobAnalyzer { _, _ -> error("unexpected") },
             JobReconstructor { _, _ -> error("unexpected") }, uiMode = WebUiMode.SPA, basePath = "/workbench/",
-            sensitiveValues = listOf(canary), redactionEnvironment = mapOf("TEST_TOKEN" to canary))
+            sensitiveValues = listOf(canary), environment = mapOf("TEST_TOKEN" to canary))
         try {
             server.start()
             val session = establish(server)
@@ -252,7 +252,7 @@ class WebSensitiveBoundaryTest {
         val root = Files.createTempDirectory(Files.createDirectories(Path.of("build/test-tmp/web-sensitive").toAbsolutePath()), "legacy-")
         val server = UploadServer("127.0.0.1", 0, root, JobAnalyzer { _, _ -> error("unexpected") },
             JobReconstructor { _, _ -> error("unexpected") }, sensitiveValues = listOf(canary),
-            redactionEnvironment = mapOf("DECOMP_TEST_API_TOKEN" to canary))
+            environment = mapOf("DECOMP_TEST_API_TOKEN" to canary))
         try {
             server.start()
             val origin = "http://127.0.0.1:${server.serverPort}"
@@ -313,7 +313,7 @@ class WebSensitiveBoundaryTest {
         } finally { server.stop(); root.toFile().deleteRecursively() }
     }
 
-    @Test fun `legacy operator inspection refusals and cancellations are audited with their public reason`() {
+    @Test fun `removed operator inspection routes do not create audit entries`() {
         val root = Files.createTempDirectory(Files.createDirectories(Path.of("build/test-tmp/web-sensitive").toAbsolutePath()), "operator-")
         val server = UploadServer("127.0.0.1", 0, root, JobAnalyzer { _, _ -> error("unexpected") },
             JobReconstructor { _, _ -> error("unexpected") })
@@ -326,13 +326,9 @@ class WebSensitiveBoundaryTest {
                     .header("Content-Type", "application/json").header("Accept", "application/json")
                     .apply { headers.forEach { (k, v) -> header(k, v) } }
                     .POST(HttpRequest.BodyPublishers.ofString("{}")).build(), HttpResponse.BodyHandlers.ofString())
-                assertEquals(400, response.statusCode(), path)
+                assertEquals(404, response.statusCode(), path)
             }
-            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-            fun operator() = server.audit.read().entries.filter { it.action.wireName.startsWith("operator.") }
-            while (operator().size < 2 && System.nanoTime() < deadline) Thread.sleep(10)
-            assertEquals(setOf("operator.auth-inspection", "operator.auth-inspection-cancel"), operator().map { it.action.wireName }.toSet())
-            assertTrue(operator().all { it.outcome == WebAuditOutcome.REJECTED && it.reasonCode == "OPERATOR_INSPECTION_REJECTED" })
+            assertTrue(server.audit.read().entries.none { it.action.wireName.startsWith("operator.auth-inspection") })
         } finally { server.stop(); root.toFile().deleteRecursively() }
     }
 

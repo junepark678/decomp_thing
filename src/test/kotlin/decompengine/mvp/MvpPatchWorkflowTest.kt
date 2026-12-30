@@ -1394,7 +1394,7 @@ class MvpPatchWorkflowTest {
     }
 
     @Test
-    fun `explicit legacy provenance validates only as non release compatibility`() {
+    fun `legacy provenance also requires release evidence`() {
         val tempDir = createTempDirectory("mvp-legacy-non-release-")
         val input = compileC(tempDir, "original", originalSource())
         val output = tempDir.resolve("output")
@@ -1403,21 +1403,17 @@ class MvpPatchWorkflowTest {
             RepairResponse("bounded compatibility patch", listOf(SourcePatch("patched.c", patchedSource()))),
         )
 
-        MvpPatchWorkflow(
-            harness = RepairClientAgentHarness(client),
-            approve = { true },
-            decompiler = BinaryDecompiler { _, _, _, raw -> raw.writeText("int main(void) { /* ghidra */ }\n") },
-            binaryExecution = testExecutionBoundary(),
-            harnessProvenance = "agent-harness-v1:legacy-openai:contract-1:acp-none:sdk-none:" +
-                "implementation-legacy-openai-compatible:configuration-none:deprecated",
-        ).run(MvpPatchOptions(input, output))
-
+        assertFailsWith<MvpPatchException> {
+            MvpPatchWorkflow(
+                harness = RepairClientAgentHarness(client),
+                approve = { true },
+                decompiler = BinaryDecompiler { _, _, _, raw -> raw.writeText("int main(void) { /* ghidra */ }\n") },
+                binaryExecution = testExecutionBoundary(),
+                harnessProvenance = "agent-harness-v1:legacy-openai:contract-1:acp-none:sdk-none:" +
+                    "implementation-legacy-openai-compatible:configuration-none:deprecated",
+            ).run(MvpPatchOptions(input, output))
+        }
         assertFalse(output.resolve("patched_binary/patched_binary").exists())
-        val summary = output.resolve("summary/SUMMARY.md").readText()
-        assertTrue(summary.contains("Result: NON_RELEASE"))
-        assertTrue(summary.contains("legacy-openai"))
-        assertFalse(output.resolve("evidence/$RECONSTRUCTION_AGENT_EVIDENCE").exists())
-        assertFalse(output.resolve("evidence/$PATCH_AGENT_EVIDENCE").exists())
     }
 
     @Test

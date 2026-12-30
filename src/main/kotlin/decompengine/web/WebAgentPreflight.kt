@@ -1,6 +1,7 @@
 package decompengine.web
 
 import com.sun.net.httpserver.HttpExchange
+import decompengine.acp.AcpHarnessFactory
 import decompengine.acp.AcpHarnessSelection
 import decompengine.acp.AcpPreflightCancelledException
 import decompengine.agent.AgentCancellation
@@ -26,7 +27,7 @@ internal data class WebAgentRouteSummary(
 ) {
     companion object {
         fun from(selection: AcpHarnessSelection) = WebAgentRouteSummary(
-            selection.kind.name.lowercase(), selection.model, selection.reasoningEffort, selection.builtinLimits, selection.usageLabel,
+            "builtin", selection.model, selection.reasoningEffort, selection.builtinLimits, selection.usageLabel,
         )
     }
 
@@ -142,6 +143,34 @@ internal class WebAgentPreflight(
     }
 
     companion object { const val REASON_FAILED = "AGENT_PREFLIGHT_FAILED" }
+}
+
+/**
+ * Explicit inspection of the configured model route: its settings and private key file first, then host readiness.
+ * It never contacts the model. An invalid setting fails the inspection and withdraws earlier readiness answers;
+ * only a public identity is retained.
+ */
+internal class WebAgentRouteInspection(
+    private val environment: Map<String, String>,
+    private val readiness: WebHarnessReadinessProjector,
+) : (AgentCancellation) -> Unit {
+    private class Selected(val identity: String, val summary: WebAgentRouteSummary)
+    @Volatile private var selected: Selected? = null
+
+    override fun invoke(cancellation: AgentCancellation) {
+        selected = null
+        val selection = try {
+            AcpHarnessFactory.fromEnvironment(environment)
+        } catch (failure: Exception) {
+            readiness.invalidate()
+            throw failure
+        }
+        selected = Selected(selection.provenance.stableDescriptor, WebAgentRouteSummary.from(selection))
+        if (!cancellation.isCancellationRequested()) readiness.inspect()
+    }
+
+    fun configurationIdentity(): String? = selected?.identity
+    fun routeSummary(): WebAgentRouteSummary? = selected?.summary
 }
 
 /** This explicit inspection has no resource version or idempotent replay contract. */

@@ -68,7 +68,7 @@ class WebLegacyMigrationTest {
         Route("MIG-10", "HEAD", "/api/jobs/{J}", 200, 404, accept = "application/json", legacyType = "application/json", spaType = "application/json"),
         Route("MIG-11", "GET", "/api/jobs/{J}/events", 503, 404, accept = "application/json", legacyType = "application/json", spaType = "application/json"),
         Route("MIG-12", "GET", "/api/recovery", 200, 404, accept = "application/json", legacyType = "application/json", spaType = "application/json"),
-        Route("MIG-13", "GET", "/api/operator/auth-methods", 200, 404, accept = "application/json", legacyType = "application/json", spaType = "application/json"),
+        Route("MIG-13", "GET", "/api/operator/auth-methods", 404, 404, accept = "application/json", legacyType = "application/json", spaType = "application/json"),
         Route("MIG-14", "GET", "/jobs/{J}/explore", 404, 404, legacyType = "text/html", spaType = "application/json"),
         Route("MIG-15", "GET", "/jobs/{J}/reconstruct", 404, 404, legacyType = "text/html", spaType = "application/json"),
         Route("MIG-16", "GET", "/api/v1/jobs/{J}", 404, 200, accept = "application/json", legacyType = "application/json", spaType = "application/json"),
@@ -76,7 +76,7 @@ class WebLegacyMigrationTest {
     )
 
     /** Explicit execution requests. Only the legacy presentation still accepts them, and never from a GET. */
-    private val executionRoutes = listOf("/jobs", "/jobs/{J}/explore", "/jobs/{J}/reconstruct", "/api/operator/auth-methods")
+    private val executionRoutes = listOf("/jobs", "/jobs/{J}/explore", "/jobs/{J}/reconstruct")
 
     private class Fixture(val completed: String, val interrupted: String, val uploaded: String)
 

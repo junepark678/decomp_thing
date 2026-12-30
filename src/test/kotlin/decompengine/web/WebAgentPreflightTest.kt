@@ -1,5 +1,6 @@
 package decompengine.web
 
+import decompengine.agent.AgentCancellation
 import decompengine.builtin.BuiltinLoopLimits
 import decompengine.builtin.provider.ModelCallLimits
 import com.sun.net.httpserver.HttpServer
@@ -25,6 +26,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -200,20 +202,20 @@ class WebAgentPreflightTest {
         val sentinels = listOf("sentinel-key-9f31", "sentinel-host-9f31.invalid", "sentinel-model-9f31", "/sentinel-dir-9f31/acp.json")
         val helper = Files.createFile(root.resolve("sentinel-helper"))
         helper.toFile().setExecutable(true)
+        val keyFile = privateKeyFile(sentinels[0])
         val environments = listOf(
-            // Unreadable explicitly selected ACP configuration: the path and key must not be echoed.
+            // Obsolete selector settings: neither the path nor the key may be echoed.
             mapOf("ACP_HARNESS" to "acp", "ACP_CONFIG_FILE" to sentinels[3], "API_KEY" to sentinels[0]),
-            // A valid legacy selection: support is reported without its endpoint, key or model.
-            mapOf("ACP_HARNESS" to "legacy-openai", "BASE_URL" to "https://${sentinels[1]}/v1",
-                "API_KEY" to sentinels[0], "MODEL" to sentinels[2]),
-            // An unsupported selection echoes neither the selection text nor other settings.
-            mapOf("ACP_HARNESS" to "direct-${sentinels[2]}", "API_KEY" to sentinels[0]),
+            // A valid selection: support is reported without its address, key, key file or model.
+            mapOf("BASE_URL" to "https://${sentinels[1]}/v1", "API_KEY_FILE" to keyFile.toString(), "MODEL" to sentinels[2]),
+            // An unreadable key file is a fixed configuration failure.
+            mapOf("BASE_URL" to "https://${sentinels[1]}/v1", "API_KEY_FILE" to sentinels[3], "MODEL" to sentinels[2]),
         )
         // Expected (state, reason) before any inspection, then after one failed explicit inspection.
         val expected = listOf(
-            "unavailable" to "HARNESS_CONFIGURATION_INVALID" to ("unavailable" to "HARNESS_CONFIGURATION_INVALID"),
+            ("unsupported" to "HARNESS_UNSUPPORTED") to ("unsupported" to "HARNESS_UNSUPPORTED"),
             ("supported" to null) to ("unavailable" to "AGENT_PREFLIGHT_FAILED"),
-            "unsupported" to "HARNESS_UNSUPPORTED" to ("unsupported" to "HARNESS_UNSUPPORTED"),
+            ("unavailable" to "HARNESS_CONFIGURATION_INVALID") to ("unavailable" to "HARNESS_CONFIGURATION_INVALID"),
         )
         for ((index, environment) in environments.withIndex()) {
             val readiness = WebHarnessReadinessProjector(probe = {
@@ -223,9 +225,9 @@ class WebAgentPreflightTest {
             behavior = { throw IllegalStateException(environment.values.joinToString(" ")) }
             fun assertCapability(expectedPair: Pair<String, String?>, label: String) {
                 val capability = h.harnessCapability()
-                assertEquals(expectedPair.first, capability.getValue("state").jsonPrimitive.content, "$label state for $environment")
+                assertEquals(expectedPair.first, capability.getValue("state").jsonPrimitive.content, "state $label, case $index")
                 val reason = capability.getValue("reasonCode").let { if (it is kotlinx.serialization.json.JsonNull) null else it.jsonPrimitive.content }
-                assertEquals(expectedPair.second, reason, "$label reason for $environment")
+                assertEquals(expectedPair.second, reason, "reason $label, case $index")
             }
             val bootstrap = h.send("/w/api/v1/bootstrap", "GET", null, mapOf("Cookie" to h.cookie))
             assertEquals(200, bootstrap.statusCode())
@@ -236,10 +238,71 @@ class WebAgentPreflightTest {
             assertCapability(expected[index].second, "after inspection")
             val bodies = listOf(bootstrap.body(), started.body(), h.get().body(), h.harnessCapability().toString(),
                 h.send("/w/api/v1/bootstrap", "GET", null, mapOf("Cookie" to h.cookie)).body())
-            for (body in bodies) for (sentinel in sentinels + root.toString() + "ACP_CONFIG_FILE") {
-                assertFalse(body.contains(sentinel), "public response disclosed $sentinel for $environment")
+            // Name positions only: a failure message must not print the value that leaked.
+            for ((response, body) in bodies.withIndex()) {
+                for ((position, sentinel) in (sentinels + root.toString() + "ACP_CONFIG_FILE").withIndex()) {
+                    assertFalse(body.contains(sentinel), "response $response disclosed private value $position in case $index")
+                }
             }
         }
+    }
+
+    @Test
+    fun `route inspection fails on invalid settings and otherwise checks readiness without contacting the model`() {
+        val valid = mapOf("BASE_URL" to "https://example.invalid/v1", "MODEL" to "fixture-model",
+            "API_KEY_FILE" to privateKeyFile("fake-key").toString())
+        var readinessChecks = 0
+        val readiness = WebHarnessReadinessProjector(inspectionProbe = {
+            readinessChecks++
+            WebHarnessReadiness("supported", null, "")
+        }).also { closeables += AutoCloseable { it.close() } }
+        for (invalid in listOf(emptyMap(), valid - "MODEL", valid + ("API_KEY_FILE" to root.resolve("absent").toString()),
+            valid + ("API_KEY" to "fake-key"))) {
+            val inspection = WebAgentRouteInspection(invalid, readiness)
+            assertFailsWith<IllegalArgumentException> { inspection(AgentCancellation { false }) }
+            assertEquals(null, inspection.configurationIdentity()); assertEquals(null, inspection.routeSummary())
+        }
+        assertEquals(0, readinessChecks)
+        val inspection = WebAgentRouteInspection(valid, readiness)
+        assertEquals(null, inspection.routeSummary(), "nothing is read before an explicit inspection")
+        inspection(AgentCancellation { true })
+        assertEquals(0, readinessChecks)
+        inspection(AgentCancellation { false })
+        assertEquals(1, readinessChecks)
+        assertEquals("fixture-model", inspection.routeSummary()?.model)
+        assertTrue(inspection.configurationIdentity().orEmpty().startsWith("agent-harness-v1:builtin:"))
+    }
+
+    @Test
+    fun `a failed inspection withdraws the readiness an earlier inspection confirmed`() {
+        val keyFile = privateKeyFile("fake-key-0123456789")
+        val environment = mapOf("BASE_URL" to "https://example.invalid/v1", "MODEL" to "fixture-model",
+            "API_KEY_FILE" to keyFile.toString())
+        val helper = Files.createFile(root.resolve("helper")).also { it.toFile().setExecutable(true) }
+        fun passive() = WebHarnessReadinessProjector.passiveReadiness(environment, helper, helper, { true })
+        // The clock stands still, so only the failed inspection can end the earlier observation.
+        val readiness = WebHarnessReadinessProjector(probe = { passive() }, nanoTime = { 0L },
+            inspectionProbe = { passive().copy(state = "supported", reasonCode = null) })
+        val inspection = WebAgentRouteInspection(environment, readiness)
+        behavior = { inspection(AgentCancellation { false }) }
+        val h = Harness(readiness)
+        fun inspected(status: String): Pair<String, String?> {
+            assertEquals(202, h.post().statusCode())
+            h.awaitStatus(status)
+            val capability = h.harnessCapability()
+            return capability.getValue("state").jsonPrimitive.content to capability.getValue("reasonCode").let {
+                if (it is kotlinx.serialization.json.JsonNull) null else it.jsonPrimitive.content
+            }
+        }
+        assertEquals("SANDBOX_HELPER_UNCHECKED", h.harnessCapability().getValue("reasonCode").jsonPrimitive.content)
+        assertEquals("supported" to null, inspected("ready"))
+        Files.delete(keyFile)
+        assertEquals("unavailable" to "HARNESS_CONFIGURATION_INVALID", inspected("failed"))
+    }
+
+    private fun privateKeyFile(key: String): Path = Files.createTempFile(root.toRealPath(), "model-", "-file").also {
+        Files.writeString(it, key)
+        Files.setPosixFilePermissions(it, java.nio.file.attribute.PosixFilePermissions.fromString("rw-------"))
     }
 
     @Test

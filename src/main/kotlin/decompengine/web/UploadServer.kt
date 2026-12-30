@@ -131,9 +131,11 @@ internal data class WebReconstructionStrategy(
 )
 
 /** The agent route of an agent-mode reconstruction; null when the configured mode uses no agent. */
-private fun selectWebReconstructionHarness(environment: Map<String, String>): AcpHarnessSelection? =
-    if ((environment[WEB_RECONSTRUCTION_MODE_ENVIRONMENT] ?: WebReconstructionMode.AGENT.configurationValue) ==
-        WebReconstructionMode.AGENT.configurationValue) AcpHarnessFactory.fromEnvironment(environment) else null
+private fun selectWebReconstructionHarness(environment: Map<String, String>): AcpHarnessSelection? {
+    AcpHarnessFactory.rejectObsoleteSettings(environment)
+    val mode = environment[WEB_RECONSTRUCTION_MODE_ENVIRONMENT] ?: WebReconstructionMode.AGENT.configurationValue
+    return if (mode == WebReconstructionMode.AGENT.configurationValue) AcpHarnessFactory.fromEnvironment(environment) else null
+}
 
 /** Resolves exactly one web reconstruction mode without credential-based fallbacks. */
 internal fun selectWebReconstructionStrategy(
@@ -143,6 +145,8 @@ internal fun selectWebReconstructionStrategy(
     usageContext: BuiltinUsageContext? = null,
     harnessSelection: AcpHarnessSelection? = null,
 ): WebReconstructionStrategy {
+    // Either mode refuses settings of the removed routes; an evidence-only run would otherwise ignore them silently.
+    AcpHarnessFactory.rejectObsoleteSettings(environment)
     val configuredMode = environment[WEB_RECONSTRUCTION_MODE_ENVIRONMENT] ?: WebReconstructionMode.AGENT.configurationValue
     return when (configuredMode) {
         WebReconstructionMode.AGENT.configurationValue -> {
@@ -215,17 +219,18 @@ class UploadServer(
     port: Int,
     dataDir: Path,
     analyzer: JobAnalyzer = AutomaticJobAnalyzer(),
-    reconstructor: JobReconstructor = SourceTreeJobReconstructor(),
+    // Null selects the source tree reconstruction with this server's environment.
+    reconstructor: JobReconstructor? = null,
     executor: Executor? = null,
     uiMode: WebUiMode = WebUiMode.LEGACY,
     basePath: String = "/",
     devFrontendOrigin: String? = null,
     sourceProfiles: List<ReconstructionProfile> = defaultWebSourceProfiles(),
-    sensitiveValues: Collection<String> = System.getenv().values,
-    // Credential-named variables are redacted from every public representation (see WebRedactionPolicy).
-    redactionEnvironment: Map<String, String> = System.getenv(),
+    // The one source of settings for startup, reconstruction, workflows, readiness and inspection. Its
+    // credential-named variables are redacted from every public representation (see WebRedactionPolicy).
+    environment: Map<String, String> = System.getenv(),
+    sensitiveValues: Collection<String> = environment.values,
     private val listenBacklog: Int = 64,
-    private val authenticationInspector: (decompengine.agent.AgentCancellation) -> decompengine.acp.AcpAuthenticationInventory = defaultWebAuthenticationInspector(),
     private val requestShutdownTimeoutMs: Long = 1000,
     private val requestDiagnosticOutput: (String) -> Unit = System.err::println,
     // Test-owned clocks exercise expiry through the real HTTP/browser path; production uses the system clock.
@@ -241,6 +246,7 @@ class UploadServer(
     uploadAvailableBytes: (() -> Long)? = null,
 ) {
     init {
+        AcpHarnessFactory.rejectObsoleteSettings(environment)
         require(listenBacklog in 1..4096) { "HTTP listen backlog must be between 1 and 4096" }
         require(requestShutdownTimeoutMs in 0..5000) { "HTTP request shutdown wait must be between zero and five seconds" }
         check(!Thread.currentThread().isInterrupted && !startupCancellation()) { "Web server startup cancelled" }
@@ -249,14 +255,8 @@ class UploadServer(
     internal val capacity = WebCapacityMetrics()
     internal val logDownloadPhases = WebLogDownloadPhases()
     private val lastOverloadLog = java.util.concurrent.atomic.AtomicLong(Long.MIN_VALUE)
-    internal val redaction = WebRedactionPolicy.create(redactionEnvironment, sensitiveValues,
+    internal val redaction = WebRedactionPolicy.create(environment, sensitiveValues,
         WebRedactionPolicy.defaultPrivateRoots(dataDir))
-    private val authenticationInspectionLock = Any()
-    private var authenticationInspectionId: String? = null
-    private val authenticationInspectionCancellation = java.util.concurrent.atomic.AtomicBoolean(false)
-    private val authenticationInspectionResult = java.util.concurrent.atomic.AtomicReference(
-        "{\"status\":\"idle\",\"loginSupported\":false}")
-    private val authenticationInspectionWorker = java.util.concurrent.atomic.AtomicReference<Thread>()
     // Verify trusted application bytes before binding a listening socket.
     private val spaAssets = when (uiMode) {
         WebUiMode.SPA -> {
@@ -291,14 +291,14 @@ class UploadServer(
     }
     private val store = JobStore(dataDir)
     private val admittedSourceProfiles = sourceProfiles.toList()
-    private val jobs = WebJobService(store, analyzer, reconstructor, executor,
+    private val jobs = WebJobService(store, analyzer, reconstructor ?: SourceTreeJobReconstructor(environment), executor,
         attemptStoreFactory = { root ->
             // Storage creation is the upgrade point: claim the cross-JVM web lock as the root appears.
             ownership.ensureLockFile()
             WorkflowAttemptStore.open(root)
         },
         progressRetentionIntervalMs = if (uiMode == WebUiMode.SPA) 1000 else null,
-        durableAdapters = durableAdapters ?: if (uiMode == WebUiMode.SPA) productionDurableWebWorkflows(sensitiveValues = sensitiveValues) else emptyList(),
+        durableAdapters = durableAdapters ?: if (uiMode == WebUiMode.SPA) productionDurableWebWorkflows(environment, sensitiveValues) else emptyList(),
         shutdownTimeoutMs = 5000, failureDiagnostic = { diagnostic(it, "Background operation failed") },
         sourceProfiles = admittedSourceProfiles, listingRefusalDiagnosticOutput = requestDiagnosticOutput,
         uploadAvailableBytes = uploadAvailableBytes)
@@ -332,21 +332,11 @@ class UploadServer(
             System.err.println("Event stream cleanup did not release store ownership; recovery is required")
         }
     })
-    private val harnessReadiness = WebHarnessReadinessProjector()
-    private val agentPreflight = WebAgentPreflight(configurationIdentity = {
-        (authenticationInspector as? WebObservedAuthenticationInspector)?.configurationIdentity()
-    }, routeSummary = {
-        (authenticationInspector as? WebObservedAuthenticationInspector)?.routeSummary()
-    }) { cancellation ->
+    private val harnessReadiness = WebHarnessReadinessProjector(environment)
+    private val agentInspection = WebAgentRouteInspection(environment, harnessReadiness)
+    private val agentPreflight = WebAgentPreflight(agentInspection::configurationIdentity, agentInspection::routeSummary) { cancellation ->
         check(withActiveRequest {
-            authenticationInspector(decompengine.agent.AgentCancellation {
-                stopRequested.get() || cancellation.isCancellationRequested()
-            })
-            val selectedConfiguration =
-                (authenticationInspector as? WebObservedAuthenticationInspector)?.configurationIdentity()
-            if (selectedConfiguration != null && !stopRequested.get() && !cancellation.isCancellationRequested()) {
-                harnessReadiness.inspect()
-            }
+            agentInspection { stopRequested.get() || cancellation.isCancellationRequested() }
         }) { "Server is stopping" }
     }
     private val gitAvailability = decompengine.git.GitRuntime.detect()
@@ -572,7 +562,6 @@ class UploadServer(
     internal fun requestStop() {
         jobs.signalShutdown()
         stopRequested.set(true)
-        authenticationInspectionCancellation.set(true)
         agentPreflight.requestStop()
         jobs.beginShutdown()
     }
@@ -594,7 +583,7 @@ class UploadServer(
         // completion may be published after the stop signal is observable.
         requestStop()
         val callerWasInterrupted = Thread.currentThread().isInterrupted
-        val inspection = synchronized(lifecycleLock) {
+        synchronized(lifecycleLock) {
             stopping = true
             if (activeRequests == 0) requestsDrained.countDown()
             // JDK HttpServer.stop does not release a bound listener before start. Start its
@@ -604,8 +593,6 @@ class UploadServer(
                 server.start()
                 started = true
             }
-            authenticationInspectionCancellation.set(true)
-            authenticationInspectionWorker.get()
         }
         val streamsClosed = streamResources.shutdown()
         server.stop(delaySeconds)
@@ -627,16 +614,6 @@ class UploadServer(
             finally { restoreInterrupt = Thread.interrupted() || restoreInterrupt }
             gitRepositories.close()
             jobs.close()
-            try {
-                check(inspection === null || inspection !== Thread.currentThread()) { "Inspection cannot await its own shutdown" }
-                // The provider owns its cleanup deadlines. Do not truncate them with a web timeout,
-                // including when the shutdown caller is interrupted while cleanup is still running.
-                while (inspection?.isAlive == true) {
-                    try { inspection.join() } catch (_: InterruptedException) { restoreInterrupt = true }
-                }
-            } catch (exception: Exception) {
-                if (exception is InterruptedException) restoreInterrupt = true
-            }
             // Interrupting the executor does not mean admitted handlers have finished their finally blocks.
             // Admission is closed, so reaching zero here is permanent. Never hold lifecycleLock while waiting.
             val requestDeadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(requestShutdownTimeoutMs)
@@ -697,108 +674,6 @@ class UploadServer(
 
     private fun route(exchange: HttpExchange) {
         if (!withActiveRequest { routeAdmitted(exchange) }) exchange.close()
-    }
-
-    private fun handleAuthenticationInspection(exchange: HttpExchange) {
-        if (exchange.requestHeaders.getFirst("X-Decomp-Operator-Action") != "inspect-auth") {
-            sendCorrelatedLegacyJsonProblem(exchange, 400, "OPERATOR_INSPECTION_REJECTED",
-                "{\"error\":\"Explicit operator inspection is required.\"}", requestDiagnosticOutput)
-            return
-        }
-        val admission = synchronized(authenticationInspectionLock) {
-            if (authenticationInspectionResult.get() == AUTH_INSPECTION_RUNNING) {
-                409 to authenticationInspectionSnapshot()
-            } else {
-                authenticationInspectionId = java.util.UUID.randomUUID().toString()
-                authenticationInspectionResult.set(AUTH_INSPECTION_RUNNING)
-                try {
-                    synchronized(lifecycleLock) {
-                        authenticationInspectionCancellation.set(false)
-                        // requestStop signals outside this lock; never clear its signal after checking it.
-                        check(!stopping && !stopRequested.get()) { "Server is stopping" }
-                        val worker = Thread({
-                            var result = AUTH_INSPECTION_FAILED
-                            try {
-                                withActiveRequest { result = inspectAuthenticationMethods() }
-                            } catch (_: Exception) {
-                                result = AUTH_INSPECTION_FAILED
-                            } finally {
-                                synchronized(authenticationInspectionLock) {
-                                    authenticationInspectionResult.set(result)
-                                }
-                            }
-                        }, "decomp-web-auth-inspection").apply { isDaemon = true }
-                        authenticationInspectionWorker.set(worker)
-                        worker.start()
-                    }
-                    202 to authenticationInspectionSnapshot(AUTH_INSPECTION_RUNNING)
-                } catch (_: Exception) {
-                    authenticationInspectionResult.set(AUTH_INSPECTION_FAILED)
-                    503 to authenticationInspectionSnapshot()
-                }
-            }
-        }
-        if (admission.first >= 400) sendCorrelatedLegacyJsonProblem(exchange, admission.first,
-            if (admission.first == 503) "OPERATOR_INSPECTION_UNAVAILABLE" else "OPERATOR_INSPECTION_REJECTED",
-            admission.second, requestDiagnosticOutput)
-        else exchange.sendJson(admission.first, admission.second)
-    }
-
-    private fun authenticationInspectionSnapshot(result: String? = null): String = synchronized(authenticationInspectionLock) {
-        // Every payload here is an internally serialized object; identity is an application-generated UUID.
-        (result ?: authenticationInspectionResult.get()).dropLast(1) +
-            ",\"inspectionId\":" + (authenticationInspectionId?.let { "\"$it\"" } ?: "null") + "}"
-    }
-
-    private fun inspectAuthenticationMethods(): String = try {
-        val inventory = authenticationInspector(decompengine.agent.AgentCancellation {
-            stopRequested.get() || authenticationInspectionCancellation.get()
-        })
-        buildJsonObject {
-            put("status", "ready")
-            put("inventoryCommitment", inventory.commitment)
-            put("inventoryFormat", inventory.commitmentFormat)
-            put("inventoryScope", inventory.commitmentScope)
-            put("logoutAdvertised", inventory.logoutAdvertised)
-            put("logoutSupported", inventory.logoutSupported)
-            put("loginSupported", false)
-            put("methods", kotlinx.serialization.json.buildJsonArray {
-                inventory.methods.forEach { method -> add(buildJsonObject {
-                    put("idPreview", redaction.diagnostic(method.idPreview, 128))
-                    put("namePreview", redaction.diagnostic(method.namePreview, 128))
-                    put("descriptionPreview", redaction.diagnostic(method.descriptionPreview.orEmpty(), 256))
-                    put("variant", method.variant)
-                    put("loginSupported", false)
-                }) }
-            })
-        }.toString()
-    } catch (_: decompengine.acp.AcpPreflightCancelledException) { AUTH_INSPECTION_CANCELLED }
-      catch (_: Exception) { AUTH_INSPECTION_FAILED }
-
-    private fun handleAuthenticationCancellation(exchange: HttpExchange) {
-        if (exchange.requestHeaders.getFirst("X-Decomp-Operator-Action") != "cancel-auth-inspection") {
-            sendCorrelatedLegacyJsonProblem(exchange, 400, "OPERATOR_INSPECTION_REJECTED",
-                "{\"error\":\"Explicit operator cancellation is required.\"}", requestDiagnosticOutput)
-            return
-        }
-        val requestedId = exchange.requestHeaders["X-Decomp-Inspection-Id"]?.singleOrNull()
-        val response = synchronized(authenticationInspectionLock) {
-            when {
-                authenticationInspectionResult.get() != AUTH_INSPECTION_RUNNING ->
-                    409 to "{\"error\":\"No authentication inspection is running.\"}"
-                requestedId == null ->
-                    400 to "{\"error\":\"An exact inspection identity is required.\"}"
-                requestedId != authenticationInspectionId ->
-                    409 to "{\"error\":\"The selected inspection is no longer running.\"}"
-                else -> {
-                    authenticationInspectionCancellation.set(true)
-                    202 to authenticationInspectionSnapshot("{\"status\":\"cancellation-requested\",\"loginSupported\":false}")
-                }
-            }
-        }
-        if (response.first >= 400) sendCorrelatedLegacyJsonProblem(exchange, response.first,
-            "OPERATOR_INSPECTION_REJECTED", response.second, requestDiagnosticOutput)
-        else exchange.sendJson(response.first, response.second)
     }
 
     private fun routeAdmitted(exchange: HttpExchange) {
@@ -867,12 +742,6 @@ class UploadServer(
                     exchange.sendBytes(200, APP_CSS.toByteArray(), "text/css; charset=utf-8", cache = true)
                 exchange.requestMethod == "GET" && segments == listOf("api", "recovery") ->
                     exchange.sendJson(200, jobs.recoveryInventory().toJson().toString())
-                exchange.requestMethod == "POST" && segments == listOf("api", "operator", "auth-methods", "cancel") ->
-                    handleAuthenticationCancellation(exchange)
-                exchange.requestMethod == "GET" && segments == listOf("api", "operator", "auth-methods") ->
-                    exchange.sendJson(200, authenticationInspectionSnapshot())
-                exchange.requestMethod == "POST" && segments == listOf("api", "operator", "auth-methods") ->
-                    handleAuthenticationInspection(exchange)
                 exchange.requestMethod == "POST" && segments == listOf("jobs") -> handlePostJob(exchange)
                 exchange.requestMethod in setOf("GET", "HEAD") && segments.size == 2 && segments[0] == "jobs" ->
                     handleJob(exchange, publicSegment(exchange, segments, 1))
@@ -1583,9 +1452,3 @@ private fun contentType(path: Path): String = when (path.fileName.toString().sub
     "log", "txt", "c", "h", "md" -> "text/plain; charset=utf-8"
     else -> "application/octet-stream"
 }
-
-private const val AUTH_INSPECTION_FAILED = "{\"status\":\"failed\",\"loginSupported\":false,\"error\":\"Authentication inspection is unavailable. Check ACP configuration and cleanup.\"}"
-
-private const val AUTH_INSPECTION_RUNNING = "{\"status\":\"inspecting\",\"loginSupported\":false}"
-
-private const val AUTH_INSPECTION_CANCELLED = "{\"status\":\"cancelled\",\"loginSupported\":false}"

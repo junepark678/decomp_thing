@@ -226,7 +226,7 @@ class WebRepairAcceptanceTest {
         return WorkflowAttemptStore.open(store.storageRoot).use { owner ->
             val snapshot = (owner.inspect(job.id) as WorkflowJobInspection.Available).snapshot
             val queued = owner.create(job.id, snapshot.version, NewWorkflowAttempt(WorkflowKind.REPAIR,
-                WebWorkflowDefaults.REPAIR, "source_input", "agent-acp")).attempt
+                WebWorkflowDefaults.REPAIR, "source_input", "agent-builtin")).attempt
             val started = owner.transition(job.id, queued.runId, queued.version, WorkflowTransition.Start).attempt
             val project = store.runReportsDirectory(job.id, started.runId, create = true).resolve("source-tree")
             ReleaseAcceptanceFixture.writeSourceTree(project, "base")
@@ -287,7 +287,7 @@ class WebRepairAcceptanceTest {
         assertNull(verifyRepairAcceptance(f.context(), RepairAcceptanceReadLimits(reserved - 1, evidence.size)))
         assertNull(verifyRepairAcceptance(f.context(), RepairAcceptanceReadLimits(reserved, evidence.size - 1)))
         // The production adapter registers this verifier rather than a test-only seam.
-        val adapter = RepairWorkflowAdapter(NoEngines, BoundedWorkflowExecutor(), "agent-acp")
+        val adapter = RepairWorkflowAdapter(NoEngines, BoundedWorkflowExecutor(), "agent-builtin")
         assertEquals(reference, assertNotNull(adapter.publication).verify(f.context()))
     }
 
@@ -310,7 +310,7 @@ class WebRepairAcceptanceTest {
         val attempt = WorkflowAttemptStore.open(store.storageRoot).use { owner ->
             val snapshot = (owner.inspect(job.id) as WorkflowJobInspection.Available).snapshot
             val queued = owner.create(job.id, snapshot.version, NewWorkflowAttempt(WorkflowKind.REPAIR,
-                WebWorkflowDefaults.REPAIR, "source_input", "agent-acp")).attempt
+                WebWorkflowDefaults.REPAIR, "source_input", "agent-builtin")).attempt
             val started = owner.transition(job.id, queued.runId, queued.version, WorkflowTransition.Start).attempt
             val project = store.runReportsDirectory(job.id, started.runId, create = true).resolve("source-tree")
             ReleaseAcceptanceFixture.writeSourceTree(project, "base")
@@ -637,7 +637,7 @@ class WebRepairAcceptanceTest {
         override fun explore(binary: Path, reportsDirectory: Path, activity: () -> Unit) = throw AssertionError("executed")
         override fun reconstruct(binary: Path, reportsDirectory: Path, mode: WebReconstructionMode,
             progress: decompengine.agent.AgentWorkflowProgress) = throw AssertionError("executed")
-        override fun repair(project: Path, binary: Path, reportsDirectory: Path, harness: String,
+        override fun repair(project: Path, binary: Path, reportsDirectory: Path,
             owner: RepairPublicationOwner?): WebRepairResult = throw AssertionError("executed")
     }
 

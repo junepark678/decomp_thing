@@ -70,8 +70,7 @@ event evidence and qualification for intentionally high exit codes remain incomp
 ## Explicit production provisioning
 
 `GENERATED_C_REPAIR_CONFIG_FILE` names a bounded root-owned configuration file. The file and its
-ancestors must be canonical, without links or group/world write access. It is independent of
-`ACP_CONFIG_FILE` and `DECOMP_TEST_*`. The provider does not discover compiler tools, download a
+ancestors must be canonical, without links or group/world write access. It is independent of `DECOMP_TEST_*`. The qualification process selects the built-in route with a dummy local key file; no model request is made. The provider does not discover compiler tools, download a
 runtime, resolve agent secrets or accept an implementation/command/assurance switch.
 
 Schema version 1 has these exact fields:
@@ -158,8 +157,8 @@ construction. The production validation path has no host compiler fallback.
 
 `generatedCRepairQualification` runs a test-source CLI that first writes only data: audited runtime
 manifests, raw security-tool pins and the strict configuration document. The script installs the
-runtime/sandbox documents as root-owned immutable configuration, while the ACP factory document
-remains private to the application user. The CLI then calls `SecureRepairRuntime.open` and
+runtime/sandbox documents as root-owned immutable configuration, while the model settings name an
+offline placeholder key file that is private to the application user. The CLI then calls `SecureRepairRuntime.open` and
 `runRepair` through the registered production provider. It checks all retained stdin/argument
 cases, stderr, an ordinary nonzero exit and complete acceptance, then starts a separate process
 to reopen the graph and validate again while preserving the first receipt. It has no private

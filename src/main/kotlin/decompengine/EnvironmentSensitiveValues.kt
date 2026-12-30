@@ -2,7 +2,7 @@ package decompengine
 
 import java.net.URI
 
-private val publicNames = setOf("ACP_HARNESS", "MODEL", "REASONING_EFFORT", "API_USER_LABEL", "API_RUN_ID")
+private val publicNames = setOf("MODEL", "REASONING_EFFORT", "API_USER_LABEL", "API_RUN_ID")
 private val credentialName = Regex(
     "(?i)key|token|secret|credential|cookie|bearer|passw|passphrase|passcode|pass(?:_|$)|_pwd?(?:_|$)|" +
         "(?:^|_)(?:auth|authorization|pin|otp|pat|dsn|webhook|private|signing)(?:_|$)",

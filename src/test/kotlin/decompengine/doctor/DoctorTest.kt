@@ -26,6 +26,28 @@ import kotlin.test.assertTrue
 
 class DoctorTest {
     @Test
+    fun `obsolete route settings stop doctor before any tool probe or output directory work`() {
+        val secret = "PRIVATE_DOCTOR_ROUTE_SETTING"
+        val root = java.nio.file.Files.createTempDirectory(java.nio.file.Path.of("build").toAbsolutePath(), "doctor-obsolete-setting-")
+        try {
+            for ((index, pair) in listOf("ACP_HARNESS" to "builtin", "ACP_HARNESS" to "", "ACP_CONFIG_FILE" to secret, "ACP_CONFIG_FILE" to "").withIndex()) {
+                val (name, value) = pair
+                var probes = 0
+                val output = root.resolve("not-created-$index")
+                val failure = assertFailsWith<IllegalArgumentException> {
+                    Doctor(environment = mapOf(name to value, "BASE_URL" to "https://example.invalid/v1", "MODEL" to "m",
+                        "API_KEY_FILE" to secret), commandProbe = CommandProbe { _, _ -> probes++; CommandProbeResult(0, "ok") })
+                        .inspect(DoctorOptions(output))
+                }
+                assertEquals(decompengine.acp.AcpHarnessFactory.OBSOLETE_ROUTE_MESSAGE, failure.message)
+                assertFalse(failure.message.orEmpty().contains(secret))
+                assertEquals(0, probes)
+                assertFalse(java.nio.file.Files.exists(output))
+            }
+        } finally { root.toFile().deleteRecursively() }
+    }
+
+    @Test
     fun `ACP failure context reports an owned witness while withholding unknown receipt and private cause text`() {
         val observations: List<Triple<String, Int?, Int?>> = listOf(
             Triple("EVENT", 10, null), Triple("INVALID_DESCRIPTOR", 32, null),
@@ -138,8 +160,8 @@ class DoctorTest {
         assertEquals("", diagnostic.preview("public " + fragmentSecret.substring(5, 25)))
         diagnostic.include("  private-credential  ")
         assertFalse(diagnostic.projected("  private-credential  ", "private-credential").contains("private-credential"))
-        val quoted = quoteTerminalPreview(diagnostic.preview("private-literal\nAuthorization: Basic synthetic-wire-value", 256))
-        assertFalse(quoted.contains("private-literal") || quoted.contains("synthetic-wire-value"))
+        val preview = diagnostic.preview("private-literal\nAuthorization: Basic synthetic-wire-value", 256)
+        assertFalse(preview.contains("private-literal") || preview.contains("synthetic-wire-value"))
     }
 
     @Test
@@ -170,103 +192,16 @@ class DoctorTest {
     }
 
     @Test
-    fun `connectivity failure diagnostics omit raw header credentials and exception chains`() {
-        val secret = "synthetic-private-token-Ā"
-        val cause = IllegalStateException("private provider body")
-        val failure = IllegalArgumentException("invalid header value: \"Bearer $secret\"", cause)
-        val check = doctorConnectivityFailure("models.example.test", failure)
-        assertEquals("LLM connectivity", check.name)
-        assertFalse(check.passed)
-        assertTrue(check.detail.contains("models.example.test"))
-        assertTrue(check.detail.contains("Check BASE_URL, API_KEY, proxy, and network access."))
-        for (privateText in listOf(secret, "Bearer", "invalid header value", cause.message.orEmpty())) {
-            assertFalse(check.detail.contains(privateText))
-        }
-        assertSame(cause, failure.cause)
-        assertTrue(failure.message.orEmpty().contains(secret))
-    }
-
-    @Test
-    fun `connectivity diagnostic failures preserve interruption cancellation and fatal errors`() {
-        val interrupted = InterruptedException("private interruption")
-        assertSame(interrupted, assertFailsWith<InterruptedException> {
-            doctorConnectivityFailure("models.example.test", interrupted)
-        })
-        val cancelled = java.util.concurrent.CancellationException("private cancellation")
-        assertSame(cancelled, assertFailsWith<java.util.concurrent.CancellationException> {
-            doctorConnectivityFailure("models.example.test", cancelled)
-        })
-        val fatal = AssertionError("private fatal error")
-        assertSame(fatal, assertFailsWith<AssertionError> {
-            doctorConnectivityFailure("models.example.test", fatal)
-        })
-        val wasInterrupted = Thread.interrupted()
-        try {
-            Thread.currentThread().interrupt()
-            val ordinary = IllegalArgumentException("private ordinary failure")
-            val propagated = assertFailsWith<InterruptedException> {
-                doctorConnectivityFailure("models.example.test", ordinary)
-            }
-            assertSame(ordinary, propagated.cause)
-            assertTrue(Thread.currentThread().isInterrupted)
-        } finally {
-            Thread.interrupted()
-            if (wasInterrupted) Thread.currentThread().interrupt()
-        }
-    }
-
-    @Test
-    fun `authentication previews escape terminal controls and Unicode formatting`() {
-        val text = "login\u009b31m\u202ePASS\u2066\u2028\u2029\u001b\n\"\\"
-        val quoted = quoteTerminalPreview(text)
-        kotlin.test.assertEquals(text, kotlinx.serialization.json.Json.parseToJsonElement(quoted)
-            .let { it as kotlinx.serialization.json.JsonPrimitive }.content)
-        for (character in listOf('\u009b', '\u202e', '\u2066', '\u2028', '\u2029', '\u001b', '\n')) {
-            assertFalse(character in quoted)
-        }
-        assertTrue(quoted.contains("\\u202ePASS"))
-        kotlin.test.assertEquals("\"ordinary login\"", quoteTerminalPreview("ordinary login"))
-    }
-
-    @Test
-    fun `reports all tools output and authenticated connectivity independently`() {
-        val temp = createTempDirectory("doctor-ok-")
-        val commands = mutableListOf<List<String>>()
-        val doctor = Doctor(
-            environment = mapOf(
-                "BASE_URL" to "https://models.example.test/v1",
-                "API_KEY" to "must-not-appear",
-                "MODEL" to "test-model",
-            ),
-            commandProbe = CommandProbe { command, _ ->
-                commands += command
-                CommandProbeResult(0, "available")
-            },
-            connectivityProbe = ConnectivityProbe { baseUrl, apiKey ->
-                assertTrue(baseUrl == URI.create("https://models.example.test/v1"))
-                assertTrue(apiKey == "must-not-appear")
-                "authenticated probe succeeded"
-            },
-        )
-
-        val report = doctor.inspect(
-            DoctorOptions(temp.resolve("output"), harnessOverride = "legacy-openai"),
-        )
-
-        assertTrue(report.passed, report.checks.toString())
-        assertTrue(report.checks.any { it.name == "C sanitizers" && it.passed })
-        assertTrue(report.checks.any { it.name == "output directory" && it.passed })
-        assertTrue(report.checks.any { it.name == "LLM connectivity" && it.passed })
-        assertTrue(commands.any { "-fsanitize=address,undefined" in it })
-        assertFalse(report.checks.joinToString().contains("must-not-appear"))
-    }
-
-    @Test
     fun `retains actionable failures and skips credentials in tools only mode`() {
         val temp = createTempDirectory("doctor-fail-")
         val environment = object : AbstractMap<String, String>() {
             override val entries: Set<Map.Entry<String, String>>
                 get() = error("tools-only must not enumerate the ambient environment")
+
+            override fun containsKey(key: String): Boolean {
+                check(key == "ACP_HARNESS" || key == "ACP_CONFIG_FILE") { "tools-only inspected model setting $key" }
+                return false
+            }
 
             override fun get(key: String): String? {
                 check(!key.startsWith("ACP_") && key !in setOf("BASE_URL", "API_KEY", "MODEL")) {
@@ -284,7 +219,6 @@ class DoctorTest {
                     CommandProbeResult(127, "not found")
                 }
             },
-            connectivityProbe = ConnectivityProbe { _, _ -> error("must not connect") },
         )
 
         val report = doctor.inspect(DoctorOptions(temp.resolve("output"), toolsOnly = true))
@@ -301,88 +235,11 @@ class DoctorTest {
     }
 
     @Test
-    fun `tools only contract rejects agent selectors`() {
-        val output = createTempDirectory("doctor-tools-contract-")
-
-        assertFailsWith<IllegalArgumentException> {
-            DoctorOptions(output, toolsOnly = true, showAuthMethods = true)
-        }
-        assertFailsWith<IllegalArgumentException> {
-            DoctorOptions(output, toolsOnly = true, harnessOverride = "acp")
-        }
-        assertFailsWith<IllegalArgumentException> {
-            DoctorOptions(
-                output,
-                toolsOnly = true,
-                workflowOverride = decompengine.acp.AcpPreflightWorkflow.PATCH,
-            )
-        }
-    }
-
-    @Test
-    fun `authentication inspection rejects legacy without provider connectivity`() {
-        val output = createTempDirectory("doctor-auth-legacy-")
-        val doctor = Doctor(environment = emptyMap(),
-            commandProbe = CommandProbe { _, _ -> CommandProbeResult(0, "available") },
-            connectivityProbe = ConnectivityProbe { _, _ -> error("auth inspection must not connect to legacy provider") })
-        val report = doctor.inspect(DoctorOptions(output, harnessOverride = "legacy-openai", showAuthMethods = true))
-        assertTrue(report.checks.any { it.name == "ACP authentication methods" && !it.passed })
-        assertFalse(report.checks.any { it.name.startsWith("LLM") })
-    }
-
-    @Test
-    fun `doctor harness and workflow selectors are exact`() {
-        val output = createTempDirectory("doctor-selector-contract-")
-        val doctor = Doctor(
-            environment = emptyMap(),
-            commandProbe = CommandProbe { _, _ -> CommandProbeResult(0, "available") },
-            connectivityProbe = ConnectivityProbe { _, _ -> error("invalid selection must not connect") },
-        )
-
-        listOf("direct", "ACP", " acp", "legacy-openai ", "").forEach { selected ->
-            val report = doctor.inspect(DoctorOptions(output, harnessOverride = selected))
-            assertTrue(
-                report.checks.any { it.name == "agent harness" && !it.passed },
-                selected,
-            )
-            assertFalse(report.checks.any { it.name.startsWith("LLM") }, selected)
-        }
-        listOf("ALL", " patch", "repair ", "reconstruction", "").forEach { selected ->
-            assertFailsWith<IllegalArgumentException>(selected) {
-                decompengine.acp.AcpPreflightWorkflow.parse(selected)
-            }
-        }
-    }
-
-    @Test
-    fun `invalid configuration still records a connectivity result`() {
-        val temp = createTempDirectory("doctor-config-")
-        val doctor = Doctor(
-            environment = mapOf(
-                "ACP_HARNESS" to "legacy-openai",
-                "BASE_URL" to "not a URL",
-            ),
-            commandProbe = CommandProbe { command, _ ->
-                if (command.first().contains("probe")) CommandProbeResult(0, "") else CommandProbeResult(0, "ok")
-            },
-        )
-
-        val report = doctor.inspect(DoctorOptions(temp.resolve("output")))
-
-        assertFalse(report.passed)
-        assertTrue(report.checks.any { it.name == "LLM base URL" && !it.passed })
-        assertTrue(report.checks.any { it.name == "LLM API key" && !it.passed })
-        assertTrue(report.checks.any { it.name == "LLM model" && !it.passed })
-        assertTrue(report.checks.any { it.name == "LLM connectivity" && !it.passed })
-    }
-
-    @Test
     fun `default harness requires built-in settings and does not request legacy credentials`() {
         val temp = createTempDirectory("doctor-builtin-default-")
         val doctor = Doctor(
             environment = emptyMap(),
             commandProbe = CommandProbe { _, _ -> CommandProbeResult(0, "ok") },
-            connectivityProbe = ConnectivityProbe { _, _ -> error("ACP diagnostics must not probe a legacy API") },
         )
 
         val report = doctor.inspect(DoctorOptions(temp.resolve("output")))
@@ -420,7 +277,6 @@ class DoctorTest {
                     "REASONING_EFFORT" to "high",
                 ),
                 commandProbe = CommandProbe { _, _ -> CommandProbeResult(0, "ok") },
-                connectivityProbe = ConnectivityProbe { _, _ -> error("built-in doctor must not request a model") },
             )
 
             val report = doctor.inspect(DoctorOptions(root.resolve("output")))
@@ -435,23 +291,6 @@ class DoctorTest {
             Files.deleteIfExists(keyFile)
             root.toFile().deleteRecursively()
         }
-    }
-
-    @Test
-    fun `legacy API checks require explicit deprecated harness selection`() {
-        val temp = createTempDirectory("doctor-legacy-opt-in-")
-        val doctor = Doctor(
-            environment = mapOf("ACP_HARNESS" to "legacy-openai"),
-            commandProbe = CommandProbe { _, _ -> CommandProbeResult(0, "ok") },
-            connectivityProbe = ConnectivityProbe { _, _ -> error("invalid credentials must prevent connection") },
-        )
-
-        val report = doctor.inspect(DoctorOptions(temp.resolve("output")))
-
-        assertTrue(report.checks.any { it.name == "ACP harness" && it.passed && it.detail.contains("deprecated") })
-        assertTrue(report.checks.any { it.name == "LLM base URL" && !it.passed })
-        assertTrue(report.checks.any { it.name == "LLM API key" && !it.passed })
-        assertTrue(report.checks.any { it.name == "LLM model" && !it.passed })
     }
 
     @Test

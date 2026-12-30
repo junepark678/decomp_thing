@@ -208,7 +208,6 @@ class DoctorProbeBudgetTest {
     private fun doctor(probe: CommandProbe) = Doctor(
         environment = emptyMap(),
         commandProbe = probe,
-        connectivityProbe = ConnectivityProbe { _, _ -> error("tools-only must not connect") },
     )
 
     private data class ProbeCall(

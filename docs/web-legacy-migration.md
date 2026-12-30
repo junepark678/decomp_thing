@@ -42,7 +42,7 @@ still load. "SPA" means the SPA presentation (`--ui spa`) on the same data direc
 | MIG-10 | `HEAD /api/jobs/{J}` | 200 | 404 | As MIG-09, without a body. | PAR-17 |
 | MIG-11 | `GET /api/jobs/{J}/events` | 503 | 404 | Legacy presentation only; a D0 job has no retained journal, so `PROGRESS_UNAVAILABLE` (never an empty history). Successor `GET /api/v1/jobs/J/runs/R/events`. | PAR-07 |
 | MIG-12 | `GET /api/recovery` | 200 | 404 | Successor `GET /api/v1/recovery` (display-only). | PAR-08 |
-| MIG-13 | `GET /api/operator/auth-methods` | 200 | 404 | Legacy presentation only operator status; no SPA successor yet. | — |
+| MIG-13 | `GET /api/operator/auth-methods` | 404 | 404 | Removed with the operator authentication inspection surface. | — |
 | MIG-14 | `GET /jobs/{J}/explore` | 404 | 404 | Opening an execution URL is not a request to execute. | PAR-05 |
 | MIG-15 | `GET /jobs/{J}/reconstruct` | 404 | 404 | As MIG-14. | PAR-06 |
 | MIG-16 | `GET /api/v1/jobs/{J}` | 404 | 200 | The v1 job DTO exists only in the SPA presentation; legacy mode advertises no successor prematurely. | PAR-17 |
@@ -62,8 +62,8 @@ presentation); API, attachment and source requests never receive the SPA shell. 
 `updated_at` reports its `created_at`, and `metadata.entry_point` stays numeric. Legacy API failures use
 `{requestId, error: {code, message}}`.
 
-**Explicit execution routes.** `POST /jobs` (upload), `POST /jobs/J/explore`, `POST /jobs/J/reconstruct` and
-`POST /api/operator/auth-methods` remain explicit, session- and CSRF-guarded requests in the legacy presentation.
+**Explicit execution routes.** `POST /jobs` (upload), `POST /jobs/J/explore` and `POST /jobs/J/reconstruct`
+remain explicit, session- and CSRF-guarded requests in the legacy presentation.
 In the SPA presentation each answers 404 or 405 and starts nothing, even with a valid session and CSRF token;
 SPA uploads use `POST /api/v1/jobs` and SPA workflow starts use the v1 run API.
 

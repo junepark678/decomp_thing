@@ -39,12 +39,16 @@ public final class SecureRepairRuntime {
     /** Opens the sole production repair facade from immutable data-only configuration. */
     public static SecureRepairSession open(RepairRuntimeConfiguration configuration) {
         Objects.requireNonNull(configuration, "configuration");
+        // A setting of a removed model route is refused first, so that an unavailable sandbox cannot
+        // hide it. This checks two setting names and reads no value, key file or project.
+        AcpHarnessFactory.INSTANCE.rejectObsoleteSettings(System.getenv());
         RepairRuntimeProfileRegistry.ResolvedProfile resolved =
             PROFILE_REGISTRY.requireProfile(configuration.getProfileId());
         RepairValidationStrategy validation = resolved.createValidationStrategy();
 
-        // Capability availability and containment assurance fail before environment access,
-        // history construction, graph mutation, transport construction, or agent execution.
+        // Capability availability and containment assurance fail before model settings or
+        // credentials are read, and before history construction, graph mutation, transport
+        // construction, or agent execution.
         validation.requireAvailable();
         if (validation.getAssurance() != RepairValidationAssurance.STRICT_CONTAINED) {
             throw new SecurityException(
@@ -56,18 +60,8 @@ public final class SecureRepairRuntime {
             resolved.indexProfile()
         );
 
-        Map<String, String> hostEnvironment = Map.copyOf(System.getenv());
-        String harnessOverride = configuration.getHarnessOverride();
-        Map<String, String> effectiveEnvironment = hostEnvironment;
-        if (harnessOverride != null) {
-            LinkedHashMap<String, String> overridden = new LinkedHashMap<>(hostEnvironment);
-            overridden.put("ACP_HARNESS", harnessOverride);
-            effectiveEnvironment = Map.copyOf(overridden);
-        }
-        // This is the sole repair harness selection. The caller supplies at most an exact string;
-        // it never receives or injects a transport, filesystem authority, or constructed harness.
         AcpHarnessSelection harnessSelection = AcpHarnessFactory.INSTANCE.fromEnvironment(
-            effectiveEnvironment
+            Map.copyOf(System.getenv())
         );
         BuiltinUsageContext usageContext = configuration.getUsageWorkflow() == null
             ? null

@@ -22,7 +22,7 @@ import decompengine.project.ReconstructionProfile
 import decompengine.project.ReconstructionProfiles
 import decompengine.project.sha256
 import decompengine.repair.CapturedRepairStagingAuthority
-import decompengine.repair.RepairClientAgentHarness
+import decompengine.repair.FAILURE_KIND_CONTEXT_ID
 import decompengine.repair.RepairRequest
 import decompengine.repair.RepairResourceBudget
 import decompengine.repair.RepairResponse
@@ -57,7 +57,7 @@ data class MvpPatchOptions(
 )
 /** [code] is the fixed reason of an agent turn that ended without a usable replacement. */
 class MvpPatchException(message: String, val code: String? = null) : RuntimeException(message)
-enum class MvpPublicationMode { REQUIRE_ACP_RELEASE, TEST_ONLY_NON_RELEASE }
+enum class MvpPublicationMode { REQUIRE_RELEASE_EVIDENCE, TEST_ONLY_NON_RELEASE }
 
 class MvpPatchWorkflow(
     private val harness: AgentHarness,
@@ -70,7 +70,7 @@ class MvpPatchWorkflow(
     private val agentLimits: AgentExecutionLimits = harness.defaultLimits().copy(
         maxOutputBytes = resourceBudget.maximumResponseBytes,
     ),
-    private val publicationMode: MvpPublicationMode = MvpPublicationMode.REQUIRE_ACP_RELEASE,
+    private val publicationMode: MvpPublicationMode = MvpPublicationMode.REQUIRE_RELEASE_EVIDENCE,
     private val persistAgentEvidence: (Path, String) -> Unit = ::writeRepairEvidenceAtomically,
 ) {
     fun run(options: MvpPatchOptions) = run(options, ReconstructionProfiles.default)
@@ -293,7 +293,7 @@ class MvpPatchWorkflow(
                     accepted = true,
                     execution = patchAgentEvidence,
                 )
-                val result = if (requiresAcpReleaseEvidence()) {
+                val result = if (requiresReleaseEvidence()) {
                     Files.copy(release, finalBinary, StandardCopyOption.REPLACE_EXISTING)
                     finalBinary.toFile().setExecutable(true, true)
                     it.info("completed: $finalBinary")
@@ -454,7 +454,7 @@ class MvpPatchWorkflow(
                     objective = objective,
                     workspaceRoots = listOf(root),
                     contextInputs = listOf(
-                        AgentContextInput(RepairClientAgentHarness.FAILURE_KIND_CONTEXT_ID, request.failureKind),
+                        AgentContextInput(FAILURE_KIND_CONTEXT_ID, request.failureKind),
                     ),
                     accessPolicy = AgentAccessPolicy(
                         rules,
@@ -515,7 +515,7 @@ class MvpPatchWorkflow(
                 "patch agent failed before returning a captured replacement",
             )
         }
-        if (requiresAcpReleaseEvidence() && executionEvidence == null) {
+        if (requiresReleaseEvidence() && executionEvidence == null) {
             reject("missing-acp-receipt", "ACP patch turn returned without invocation-bound evidence")
         }
         if (result.stopReason != AgentStopReason.COMPLETED) {
@@ -616,11 +616,7 @@ class MvpPatchWorkflow(
         persistAgentEvidence(path, payload)
     }
 
-    private fun requiresAcpReleaseEvidence(): Boolean = when {
-        publicationMode == MvpPublicationMode.TEST_ONLY_NON_RELEASE -> false
-        harnessProvenance?.startsWith("agent-harness-v1:legacy-openai:") == true -> false
-        else -> true
-    }
+    private fun requiresReleaseEvidence(): Boolean = publicationMode != MvpPublicationMode.TEST_ONLY_NON_RELEASE
 
     private fun decodeStrictUtf8(relativePath: String, bytes: ByteArray): String = try {
         StandardCharsets.UTF_8.newDecoder()
@@ -919,7 +915,7 @@ internal fun prepareMvpCapturedRequest(
     require(target in frozen.projectFiles) { "captured patch target is absent: $target" }
     val content = MvpContentBudget(budget.maximumRequestBytes, "captured patch request")
     content.charge("project")
-    content.charge(RepairClientAgentHarness.FAILURE_KIND_CONTEXT_ID)
+    content.charge(FAILURE_KIND_CONTEXT_ID)
     content.charge(frozen.failureKind)
     val staging = MvpContentBudget(budget.maximumStagingBytes, "captured patch staging")
     frozen.projectFiles.forEach { (path, text) ->

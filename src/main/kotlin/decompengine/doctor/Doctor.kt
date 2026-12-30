@@ -1,10 +1,7 @@
 package decompengine.doctor
 
 import decompengine.acp.AcpHarnessFactory
-import decompengine.acp.AcpHarnessKind
 import decompengine.acp.AcpHarnessSelection
-import decompengine.acp.AcpAgentHarness
-import decompengine.acp.AcpPreflightWorkflow
 import decompengine.acp.AcpInvocationEvidenceSnapshot
 import decompengine.acp.AcpMountEventWitness
 import decompengine.acp.validatedAcpMountTiming
@@ -16,13 +13,8 @@ import decompengine.project.ReconstructionAdapters
 import decompengine.project.ReconstructionHostSafetyLimits
 import decompengine.project.ReconstructionProfile
 import decompengine.project.ReconstructionProfiles
-import java.net.URI
-import java.net.http.HttpClient
-import java.net.http.HttpRequest
-import java.net.http.HttpResponse
 import java.nio.file.Files
 import java.nio.file.Path
-import java.time.Duration
 import java.util.Locale
 import java.util.concurrent.CancellationException
 import kotlin.io.path.createDirectories
@@ -32,20 +24,7 @@ import kotlin.io.path.pathString
 data class DoctorOptions(
     val outputDir: Path,
     val toolsOnly: Boolean = false,
-    val harnessOverride: String? = null,
-    val workflowOverride: AcpPreflightWorkflow? = null,
-    val showAuthMethods: Boolean = false,
-) {
-    init {
-        require(!toolsOnly || !showAuthMethods) { "doctor --tools-only cannot be combined with --auth-methods" }
-        require(!toolsOnly || harnessOverride == null) {
-            "doctor --tools-only cannot be combined with --harness"
-        }
-        require(!toolsOnly || workflowOverride == null) {
-            "doctor --tools-only cannot be combined with --workflow"
-        }
-    }
-}
+)
 
 data class DoctorCheck(
     val name: String,
@@ -88,14 +67,9 @@ fun interface CommandProbe {
 
 data class CommandProbeResult(val exitCode: Int, val output: String)
 
-fun interface ConnectivityProbe {
-    fun check(baseUrl: URI, apiKey: String): String
-}
-
 class Doctor(
     private val environment: Map<String, String> = System.getenv(),
     private val commandProbe: CommandProbe = SystemCommandProbe,
-    private val connectivityProbe: ConnectivityProbe = HttpConnectivityProbe(),
     private val sensitiveValues: Collection<String> = emptyList(),
 ) {
     fun inspect(options: DoctorOptions): DoctorReport = inspect(options, ReconstructionProfiles.default)
@@ -105,10 +79,11 @@ class Doctor(
         profile: ReconstructionProfile,
         hostSafetyLimits: ReconstructionHostSafetyLimits = ReconstructionHostSafetyLimits.DEFAULT,
     ): DoctorReport {
+        AcpHarnessFactory.rejectObsoleteSettings(environment)
         requireDoctorActive()
         val diagnostic = DoctorDiagnostics(sensitiveValues)
         val harnessSelection = if (options.toolsOnly) null else runCatching {
-            AcpHarnessFactory.fromEnvironment(withHarnessOverride(options.harnessOverride))
+            AcpHarnessFactory.fromEnvironment(environment)
         }.onFailure { requireDoctorActive(it) }
         hostSafetyLimits.requireAllows(profile.budgets)
         val diagnostics = ReconstructionAdapters.resolve(profile).diagnostics.prepare(profile)
@@ -158,15 +133,7 @@ class Doctor(
             .withToolsOnlyKind(DoctorToolKind.LIMITS)
         if (!options.toolsOnly) {
             val selection = checkNotNull(harnessSelection)
-            checks += agentHarnessChecks(
-                selection,
-                options.workflowOverride ?: AcpPreflightWorkflow.ALL,
-                options.showAuthMethods,
-                diagnostic,
-            )
-            if (selection.getOrNull()?.kind == AcpHarnessKind.LEGACY_OPENAI && !options.showAuthMethods) {
-                checks += llmChecks(diagnostic)
-            }
+            checks += agentHarnessChecks(selection)
         }
         requireDoctorActive()
         return diagnostic.report(DoctorReport(checks))
@@ -202,81 +169,23 @@ class Doctor(
         result
     }
 
-    private fun agentHarnessChecks(
-        selection: Result<AcpHarnessSelection>,
-        workflow: AcpPreflightWorkflow,
-        showAuthMethods: Boolean,
-        diagnostic: DoctorDiagnostics,
-    ): List<DoctorCheck> = selection.fold(
+    private fun agentHarnessChecks(selection: Result<AcpHarnessSelection>): List<DoctorCheck> = selection.fold(
         onSuccess = { resolved ->
-            when (resolved.kind) {
-                AcpHarnessKind.BUILTIN -> {
-                    val limits = checkNotNull(resolved.builtinLimits)
-                    val reasoning = resolved.reasoningEffort?.let { "; reasoning effort=$it" }.orEmpty()
-                    val usage = resolved.usageLabel?.let { "; usage recording enabled for $it" }
-                        ?: "; usage recording disabled"
-                    val route = DoctorCheck(
-                        "agent harness",
-                        true,
-                        "Selected builtin model ${resolved.model}$reasoning; context=${limits.maxContextBytes} bytes, " +
-                            "tool result=${limits.maxToolResultBytes} bytes, input=${limits.maxInputTokens} tokens, " +
-                            "output=${limits.maxOutputTokens} tokens, request timeout=${limits.provider.requestTimeout.toMillis()} ms, " +
-                            "stream idle=${limits.provider.streamIdleTimeout.toMillis()} ms, " +
-                            "overall timeout=${limits.provider.overallTimeout.toMillis()} ms$usage.",
-                    )
-                    val noRequest = DoctorCheck("model preflight", true, "Configuration is valid; no model request was sent.")
-                    if (showAuthMethods) listOf(route, noRequest, DoctorCheck(
-                        "ACP authentication methods", false,
-                        "--auth-methods requires the ACP harness; no login attempted.",
-                    )) else listOf(route, noRequest)
-                }
-                AcpHarnessKind.ACP -> {
-                    val selectionCheck = DoctorCheck(
-                        "ACP harness",
-                        true,
-                        "Selected ${resolved.provenance.stableDescriptor}",
-                    )
-                    val authChecks = mutableListOf<DoctorCheck>()
-                    val preflightCheck = try {
-                        val harness = resolved.createHarness() as? AcpAgentHarness
-                            ?: error("ACP factory returned a non-ACP harness")
-                        val result = harness.preflight(workflow)
-                        if (showAuthMethods) {
-                            if (result.authentication.methods.isEmpty()) authChecks += DoctorCheck(
-                                "ACP authentication methods", true, "No authentication methods advertised; no login attempted.")
-                            result.authentication.methods.forEachIndexed { index, method ->
-                                fun quoted(value: String) = quoteTerminalPreview(diagnostic.preview(value))
-                                authChecks += DoctorCheck("ACP authentication method ${index + 1}", true,
-                                    "id preview=${quoted(method.idPreview)}; variant=${method.variant}; " +
-                                        "name=${quoted(method.namePreview)}; " +
-                                        "description=${quoted(method.descriptionPreview.orEmpty())}; login unsupported; no login attempted.")
-                            }
-                        }
-                        DoctorCheck(
-                            "ACP preflight",
-                            true,
-                            result.stableDescriptor,
-                        )
-                    } catch (failure: Exception) {
-                        requireDoctorActive(failure)
-                        DoctorCheck(
-                            "ACP preflight",
-                            false,
-                            preflightFailureDetail(failure),
-                        )
-                    }
-                    listOf(selectionCheck, preflightCheck) + authChecks
-                }
-                AcpHarnessKind.LEGACY_OPENAI -> if (showAuthMethods) listOf(DoctorCheck(
-                    "ACP authentication methods", false, "--auth-methods requires the ACP harness; no login attempted."
-                )) else listOf(
-                    DoctorCheck(
-                        "ACP harness",
-                        true,
-                        "Selected ${resolved.provenance.stableDescriptor}; select builtin for the default route.",
-                    ),
-                )
-            }
+            val limits = checkNotNull(resolved.builtinLimits)
+            val reasoning = resolved.reasoningEffort?.let { "; reasoning effort=$it" }.orEmpty()
+            val usage = resolved.usageLabel?.let { "; usage recording enabled for $it" }
+                ?: "; usage recording disabled"
+            val route = DoctorCheck(
+                "agent harness",
+                true,
+                "Selected builtin model ${resolved.model}$reasoning; context=${limits.maxContextBytes} bytes, " +
+                    "tool result=${limits.maxToolResultBytes} bytes, input=${limits.maxInputTokens} tokens, " +
+                    "output=${limits.maxOutputTokens} tokens, request timeout=${limits.provider.requestTimeout.toMillis()} ms, " +
+                    "stream idle=${limits.provider.streamIdleTimeout.toMillis()} ms, " +
+                    "overall timeout=${limits.provider.overallTimeout.toMillis()} ms$usage.",
+            )
+            val noRequest = DoctorCheck("model preflight", true, "Configuration is valid; no model request was sent.")
+            listOf(route, noRequest)
         },
         onFailure = { failure ->
             requireDoctorActive(failure)
@@ -289,40 +198,6 @@ class Doctor(
             )
         },
     )
-
-    private fun withHarnessOverride(harnessOverride: String?): Map<String, String> =
-        if (harnessOverride == null) {
-            environment
-        } else {
-            object : Map<String, String> by environment {
-                override fun containsKey(key: String): Boolean =
-                    key == "ACP_HARNESS" || environment.containsKey(key)
-
-                override fun get(key: String): String? =
-                    if (key == "ACP_HARNESS") harnessOverride else environment[key]
-            }
-        }
-
-    private fun preflightFailureDetail(failure: Exception): String {
-        val execution = failure as? AgentExecutionException
-            ?: return "ACP preflight failed before a session was created; verify the authenticated provisioning and sandbox."
-        val safeDetails = execution.failure.details.entries
-            .filter { (name, value) -> name in PREFLIGHT_DIAGNOSTIC_FIELDS ||
-                (name == "reason" && value == "invalidAuthenticationInventory") }
-            .sortedBy { it.key }
-            .joinToString(",") { (name, value) -> "$name=$value" }
-        return buildString {
-            append("ACP preflight failed before a session was created: kind=")
-            append(execution.failure.kind.name.lowercase(Locale.ROOT))
-            if (safeDetails.isNotEmpty()) {
-                append("; ")
-                append(safeDetails)
-            }
-            append("; ")
-            append(acpDoctorFailureContext(execution))
-            append(". Verify the configured agent's stable-v1 support, required capabilities, and sandbox cleanup.")
-        }
-    }
 
     private fun ghidraCheck(limits: CommandProbeLimits): DoctorCheck = try {
         val budget = CommandProbeBudget(limits)
@@ -371,49 +246,9 @@ class Doctor(
         }
     }
 
-    private fun llmChecks(diagnostic: DoctorDiagnostics): List<DoctorCheck> {
-        val rawBaseUrl = environment["BASE_URL"].orEmpty()
-        val baseUrlText = rawBaseUrl.trim()
-        val apiKey = environment["API_KEY"].orEmpty()
-        diagnostic.include(apiKey)
-        val rawModel = environment["MODEL"].orEmpty()
-        val model = rawModel.trim()
-        val baseUrl = runCatching { URI.create(baseUrlText) }.getOrNull()
-        val validBaseUrl = baseUrl != null && baseUrl.scheme in setOf("http", "https") && !baseUrl.host.isNullOrBlank()
-        val checks = mutableListOf(
-            DoctorCheck("LLM base URL", validBaseUrl, if (validBaseUrl) "configured for ${diagnostic.projected(rawBaseUrl, "${baseUrl.scheme}://${baseUrl.host}")}" else "Set BASE_URL to an absolute HTTP(S) OpenAI-compatible API URL."),
-            DoctorCheck("LLM API key", apiKey.isNotBlank(), if (apiKey.isNotBlank()) "configured (value redacted)" else "Set API_KEY; its value will not be printed or persisted."),
-            DoctorCheck("LLM model", model.isNotBlank(), if (model.isNotBlank()) "configured as ${diagnostic.projected(rawModel, model)}" else "Set MODEL to an available model identifier."),
-        )
-        val rawReasoning = environment["REASONING_EFFORT"].orEmpty()
-        val reasoning = rawReasoning.trim()
-        if (reasoning.isNotEmpty()) {
-            val supported = reasoning in setOf("none", "minimal", "low", "medium", "high", "xhigh")
-            checks += DoctorCheck("reasoning effort", supported, if (supported) "configured as ${diagnostic.projected(rawReasoning, reasoning)}" else "Use none, minimal, low, medium, high, or xhigh.")
-        }
-        checks += if (validBaseUrl && apiKey.isNotBlank()) {
-            runCatching { connectivityProbe.check(requireNotNull(baseUrl), apiKey) }.fold(
-                onSuccess = { DoctorCheck("LLM connectivity", true, it) },
-                onFailure = { failure ->
-                    requireDoctorActive(failure)
-                    doctorConnectivityFailure(diagnostic.projected(rawBaseUrl, baseUrl.host), failure)
-                },
-            )
-        } else {
-            DoctorCheck("LLM connectivity", false, "Connectivity was not attempted because BASE_URL or API_KEY is invalid.")
-        }
-        return checks
-    }
 }
 
 private object SystemCommandProbe : BudgetedCommandProbe by BoundedSystemCommandProbe()
-
-internal fun doctorConnectivityFailure(host: String?, failure: Throwable): DoctorCheck {
-    requireDoctorActive(failure)
-    // HTTP header-validation exceptions can contain the entire Authorization value.
-    return DoctorCheck("LLM connectivity", false,
-        "Could not authenticate to $host. Check BASE_URL, API_KEY, proxy, and network access.")
-}
 
 internal fun requireDoctorActive(failure: Throwable? = null) {
     if (failure is InterruptedException || failure is CancellationException || failure is Error) throw failure
@@ -498,22 +333,6 @@ private fun chargeInjectedOutput(output: String, budget: CommandProbeBudget) {
     }
 }
 
-private class HttpConnectivityProbe(
-    private val client: HttpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build(),
-) : ConnectivityProbe {
-    override fun check(baseUrl: URI, apiKey: String): String {
-        val endpoint = URI.create(baseUrl.toString().trimEnd('/') + "/models")
-        val request = HttpRequest.newBuilder(endpoint)
-            .timeout(Duration.ofSeconds(10))
-            .header("Authorization", "Bearer $apiKey")
-            .GET()
-            .build()
-        val response = client.send(request, HttpResponse.BodyHandlers.discarding())
-        check(response.statusCode() in 200..299) { "GET /models returned HTTP ${response.statusCode()}" }
-        return "authenticated GET /models succeeded with HTTP ${response.statusCode()}"
-    }
-}
-
 /** Already-captured, failure-only scalars. Missing records never mean successful cleanup or process absence. */
 internal fun acpDoctorFailureContext(failure: AgentExecutionException): String = try {
     val evidence = failure.receipt?.providerEvidence as? AcpInvocationEvidenceSnapshot
@@ -568,25 +387,3 @@ private val DOCTOR_MOUNT_ADMISSION = Regex(
 )
 
 private fun String.firstLineOr(fallback: String): String = lineSequence().firstOrNull { it.isNotBlank() }?.trim() ?: fallback
-
-private val PREFLIGHT_DIAGNOSTIC_FIELDS = setOf(
-    "exitCode",
-    "missingCapabilities",
-    "offeredVersion",
-    "remainingPids",
-    "requestedVersion",
-    "sandboxCleanupVerified",
-    "supportedVersions",
-)
-
-/** Preserve JSON quoting while making terminal-active Unicode visible as escapes. */
-internal fun quoteTerminalPreview(value: String): String = buildString {
-    kotlinx.serialization.json.JsonPrimitive(value).toString().forEach { character ->
-        when (Character.getType(character)) {
-            Character.CONTROL.toInt(), Character.FORMAT.toInt(), Character.SURROGATE.toInt(),
-            Character.LINE_SEPARATOR.toInt(), Character.PARAGRAPH_SEPARATOR.toInt() ->
-                append("\\u").append(character.code.toString(16).padStart(4, '0'))
-            else -> append(character)
-        }
-    }
-}

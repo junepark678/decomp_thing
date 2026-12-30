@@ -1,6 +1,8 @@
 package decompengine.repair
 
+import decompengine.acp.AcpHarnessFactory
 import decompengine.testing.ChildJvm
+import decompengine.testing.ChildJvm.withRepositoryTemporary
 import decompengine.validation.SandboxUnavailableException
 import java.lang.reflect.Constructor
 import java.lang.reflect.InvocationTargetException
@@ -27,20 +29,44 @@ import kotlin.test.assertTrue
 
 class SecureRepairRuntimeSurfaceTest {
     @Test
-    fun `repair configuration accepts only the exact gate-owned harness selectors`() {
-        val history = createTempDirectory("repair-harness-selection-").resolve("history.json")
-
-        assertEquals(null, RepairRuntimeConfiguration("profile", history).harnessOverride)
-        assertEquals("builtin", RepairRuntimeConfiguration("profile", history, harnessOverride = "builtin").harnessOverride)
-        assertEquals("acp", RepairRuntimeConfiguration("profile", history, harnessOverride = "acp").harnessOverride)
+    fun `repair configuration contains no caller selected route`() {
+        val type = RepairRuntimeConfiguration::class.java
         assertEquals(
-            "legacy-openai",
-            RepairRuntimeConfiguration("profile", history, harnessOverride = "legacy-openai").harnessOverride,
+            setOf("getProfileId", "getHistoryPath", "getResourceBudget", "getUsageWorkflow", "getUsageProtectedRoots"),
+            type.declaredMethods.filter { Modifier.isPublic(it.modifiers) }.map { it.name }.toSet(),
         )
-        listOf("", "direct", "ACP", " acp", "legacy_openai").forEach { invalid ->
-            assertFailsWith<IllegalArgumentException>(invalid) {
-                RepairRuntimeConfiguration("profile", history, harnessOverride = invalid)
+        assertEquals(
+            setOf("profileId", "historyPath", "resourceBudget", "usageWorkflow", "usageProtectedRoots"),
+            type.declaredFields.filterNot { it.isSynthetic }.map { it.name }.toSet(),
+        )
+        assertEquals(
+            listOf(String::class.java, Path::class.java, RepairResourceBudget::class.java, String::class.java, List::class.java),
+            type.constructors.filterNot { it.isSynthetic }.single { it.parameterCount == 5 }.parameterTypes.toList(),
+        )
+        val history = createTempDirectory("repair-configuration-").resolve("unused/../history.json")
+        assertEquals(history.toAbsolutePath().normalize(), RepairRuntimeConfiguration("profile", history).historyPath)
+    }
+
+    @Test
+    fun `a removed route setting is refused before validation availability and project history`() {
+        val root = createTempDirectory("secure-repair-obsolete-")
+        for ((name, value) in listOf("ACP_HARNESS" to "", "ACP_CONFIG_FILE" to "PRIVATE_REPAIR_ROUTE_VALUE")) {
+            val history = root.resolve("$name/reports/repair_history.json")
+            val captured = root.resolve("$name.txt")
+            val process = ProcessBuilder(ChildJvm.command("-cp", System.getProperty("java.class.path"),
+                ObsoleteRouteRepairProbe::class.java.name, history.toString()))
+                .redirectErrorStream(true).redirectOutput(captured.toFile())
+                .apply { environment().clear(); environment()[name] = value }
+                .withRepositoryTemporary().start()
+            try {
+                process.outputStream.close()
+                assertTrue(process.waitFor(20, TimeUnit.SECONDS), "$name probe did not stop promptly")
+            } finally {
+                if (process.isAlive) process.destroyForcibly().waitFor(5, TimeUnit.SECONDS)
             }
+            assertEquals(0, process.exitValue(), "$name was not refused first")
+            assertEquals(0L, Files.size(captured), "$name probe printed text")
+            assertFalse(history.parent.exists())
         }
     }
 
@@ -486,5 +512,20 @@ class SecureRepairRuntimeSurfaceTest {
         assertTrue(process.waitFor(10, TimeUnit.SECONDS), "javap timed out")
         assertEquals(0, process.exitValue(), output)
         return output
+    }
+}
+
+/** Opens the production gate in a JVM that has a removed setting; the exit code says which check answered. */
+object ObsoleteRouteRepairProbe {
+    @JvmStatic fun main(args: Array<String>) {
+        val status = try {
+            SecureRepairRuntime.open(RepairRuntimeConfiguration("generated-c-make-v1", Path.of(args.single()))).close()
+            3
+        } catch (failure: IllegalArgumentException) {
+            if (failure.message == AcpHarnessFactory.OBSOLETE_ROUTE_MESSAGE) 0 else 4
+        } catch (_: Exception) {
+            5
+        }
+        kotlin.system.exitProcess(status)
     }
 }

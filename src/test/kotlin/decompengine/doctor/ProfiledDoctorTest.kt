@@ -63,7 +63,6 @@ class ProfiledDoctorTest {
                         }
                         CommandProbeResult(0, "fixture available")
                     },
-                    connectivityProbe = ConnectivityProbe { _, _ -> error("tools-only must not connect") },
                 )
 
                 val report = doctor.inspect(DoctorOptions(output, toolsOnly = true), selected)
@@ -119,7 +118,6 @@ class ProfiledDoctorTest {
                     probeCalls++
                     error("admission must precede probes")
                 },
-                connectivityProbe = ConnectivityProbe { _, _ -> error("admission must precede connectivity") },
             )
 
             val failure = assertFailsWith<IllegalArgumentException>(case.name) {
@@ -153,7 +151,6 @@ class ProfiledDoctorTest {
                     else -> CommandProbeResult(0, "fixture available")
                 }
             },
-            connectivityProbe = ConnectivityProbe { _, _ -> error("tools-only must not connect") },
         )
 
         val report = doctor.inspect(DoctorOptions(output, toolsOnly = true), ReconstructionProfiles.builtIn.last())
@@ -184,7 +181,6 @@ class ProfiledDoctorTest {
                 if (workingDirectory != null) runCalls++
                 CommandProbeResult(0, "fixture available")
             },
-            connectivityProbe = ConnectivityProbe { _, _ -> error("tools-only must not connect") },
         )
 
         val failure = assertFailsWith<InterruptedException> {
@@ -200,6 +196,11 @@ class ProfiledDoctorTest {
     private val toolsOnlyEnvironment = object : AbstractMap<String, String>() {
         override val entries: Set<Map.Entry<String, String>>
             get() = error("tools-only must not enumerate agent configuration")
+
+        override fun containsKey(key: String): Boolean {
+            check(key == "ACP_HARNESS" || key == "ACP_CONFIG_FILE") { "tools-only inspected model setting $key" }
+            return false
+        }
 
         override fun get(key: String): String? = when (key) {
             "ANGR_PYTHON" -> "fixture-python"

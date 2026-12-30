@@ -434,7 +434,7 @@ class WebRouteMatrixTest {
         Files.writeString(reports.resolve("exploration.json"), "{\"fixture\":\"inert route matrix\"}")
         val upload = UploadServer("127.0.0.1", 0, root, JobAnalyzer { _, _ -> error("analysis must remain inert") },
             JobReconstructor { _, _ -> error("reconstruction must remain inert") }, uiMode = WebUiMode.SPA, basePath = "/w/",
-            sensitiveValues = emptyList(), authenticationInspector = { error("inert fixture: no agent is launched") })
+            sensitiveValues = emptyList())
         upload.start()
         try {
             val server = Server(upload)

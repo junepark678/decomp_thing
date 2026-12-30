@@ -106,7 +106,7 @@ endianness, OS ABI, object type, machine, entry point, header counts) and **noth
 - **Start automatic exploration** runs the binary in the sandbox to generate validation inputs. It needs angr. On a host
   without angr, the attempt ends `FAILED`.
 - **Generate source tree** runs archival reconstruction. By default it uses the built-in model route selected by
-  `BASE_URL`, `MODEL`, and the private `API_KEY_FILE`. Set `ACP_HARNESS=acp` to use the explicit ACP route. To use the
+  `BASE_URL`, `MODEL`, and the private `API_KEY_FILE`. To use the
   evidence-only policy instead, start the launcher with `WEB_RECONSTRUCTION_MODE=evidence-only` in its environment.
   There is no fallback: a missing agent never silently switches to evidence-only.
 
@@ -207,7 +207,7 @@ attempts they need, so they were not reachable in the observed run):
 
 - **Capability-gated.** A workflow is offered only when the server reports a capability for it. The preview's Runtime
   status shows `harness: unavailable` with *"No agent harness is configured."* (`HARNESS_NOT_CONFIGURED`) when
-  `ACP_CONFIG_FILE` is unset. Other reasons include `HARNESS_CONFIGURATION_INVALID`, `SANDBOX_HELPER_MISSING` and
+  `BASE_URL`, `API_KEY_FILE`, or `MODEL` is not configured. Other reasons include `HARNESS_CONFIGURATION_INVALID`, `SANDBOX_HELPER_MISSING` and
   `GHIDRA_MISSING` (*"…reinstall the complete application."*) (read from the code). Reporting a harness never grants
   workflow authority, and opening a page never runs a probe.
 - **No silent fallback.** Agent and evidence-only reconstruction are selected explicitly. A missing agent makes the
@@ -307,7 +307,7 @@ Environment check failed (1 check(s)); resolve each [failed] item above.
 ```
 
 The exit status is non-zero when any check fails. `--tools-only` needs no agent. Plain `doctor` also checks the agent
-harness (see the README), and `doctor --workflow web` checks the web workflow's prerequisites.
+harness settings (see the README) without sending a model request.
 
 ## Collecting support information
 
@@ -326,7 +326,7 @@ Do **not** attach:
 - `job.json`, which records the host path of the input and may hold stored failure text;
 - report files and logs, which can contain host paths;
 - the session link or cookies;
-- ACP configuration or environment variables.
+- private model configuration or environment values.
 
 A scoped, previewable support export with shared redaction is coming in
 [#1704](https://github.com/minsago-elite/decomp_thing/pull/1704).

@@ -284,7 +284,7 @@ class WebRevisionSourceRoutesTest {
                 WorkflowAcceptanceReference(fixture.jobId, earlier.runId, expected.revisionId, expected.sourceSha256,
                     "original_graph", "original_artifact", expected.sourceSha256))
             val queued = owner.create(fixture.jobId, snapshot().version, NewWorkflowAttempt(
-                WorkflowKind.REPAIR, WebWorkflowDefaults.REPAIR, original.revisionId, "agent-acp")).attempt
+                WorkflowKind.REPAIR, WebWorkflowDefaults.REPAIR, original.revisionId, "agent-builtin")).attempt
             val started = owner.transition(fixture.jobId, queued.runId, queued.version, WorkflowTransition.Start).attempt
             val store = JobStore(fixture.root)
             val reports = store.runReportsDirectory(fixture.jobId, started.runId, create = true)

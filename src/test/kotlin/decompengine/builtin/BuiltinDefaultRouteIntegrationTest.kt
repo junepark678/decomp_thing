@@ -169,7 +169,7 @@ class BuiltinDefaultRouteIntegrationTest {
         api.enqueueTool("patched.c", BROKEN_SOURCE)
         api.enqueueStop()
         val env = environment(api, caseRoot, "run-broken-patch-2174")
-        val selection = selectPatchStrategy(null, env, BuiltinUsageContext("patch", listOf(output)))
+        val selection = selectPatchStrategy(env, BuiltinUsageContext("patch", listOf(output)))
         val captured = captureOutput {
             assertFailsWith<decompengine.mvp.MvpPatchException> {
                 MvpPatchWorkflow(
@@ -200,7 +200,7 @@ class BuiltinDefaultRouteIntegrationTest {
         val output = caseRoot.resolve("output")
         api.enqueueRefusal()
         val env = environment(api, caseRoot, "run-refusal-2174")
-        val selection = selectPatchStrategy(null, env, BuiltinUsageContext("patch", listOf(output)))
+        val selection = selectPatchStrategy(env, BuiltinUsageContext("patch", listOf(output)))
         val captured = captureOutput {
             val failure = assertFailsWith<decompengine.mvp.MvpPatchException> {
                 MvpPatchWorkflow(
@@ -326,7 +326,6 @@ class BuiltinDefaultRouteIntegrationTest {
         selectReconstructionStrategy(
             evidenceOnly = false,
             maximumContext = 64_000,
-            harnessOverride = null,
             environment = environment(api, fixture.caseRoot, runId),
             usageContext = BuiltinUsageContext("reconstruct", listOf(fixture.output)),
         )
@@ -455,7 +454,6 @@ class BuiltinDefaultRouteIntegrationTest {
         api.enqueueStop()
         val environment = environment(api, caseRoot, "run-patch-2174")
         val strategy = selectPatchStrategy(
-            null,
             environment,
             BuiltinUsageContext("patch", listOf(output)),
         )

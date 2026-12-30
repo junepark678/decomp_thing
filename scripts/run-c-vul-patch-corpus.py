@@ -33,6 +33,8 @@ FAILURE_CODES |= {"missing-acp-receipt", "incomplete-acp-receipt", "change-diges
                   "unchanged-target", "deleted-target", "unexpected-staging-files"}
 USAGE = {"requests", "inputTokens", "outputTokens", "estimatedRequests", "requestsWithUnknownUsage", "unknownCounts"}
 INTERRUPTED = False
+OBSOLETE_ROUTE_MESSAGE = ("The acp and legacy-openai routes were removed. Remove --harness, ACP_HARNESS and ACP_CONFIG_FILE, "
+                          "and set BASE_URL, API_KEY_FILE, MODEL and API_USER_LABEL (optional: REASONING_EFFORT).")
 
 
 def on_signal(_signum, _frame):
@@ -264,6 +266,12 @@ def clean_group(pgid):
 
 def main(argv=None):
     global INTERRUPTED
+    argv = sys.argv[1:] if argv is None else list(argv)
+    # As in the application, presence alone counts. Refuse before the parser can repeat a value in its own message.
+    if (any(a == "--harness" or a.startswith("--harness=") for a in argv)
+            or any(k in os.environ for k in ("ACP_HARNESS", "ACP_CONFIG_FILE"))):
+        print(OBSOLETE_ROUTE_MESSAGE, file=sys.stderr)
+        return 2
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cli", type=Path, default=Path("build/install/llm_bin_patch/bin/llm_bin_patch"))
     parser.add_argument("--input-dir", type=Path, required=True)
@@ -347,7 +355,7 @@ def main(argv=None):
         atomic_json(report_path, report)
         child_env = dict(os.environ, API_RUN_ID=attempt["runId"], XDG_STATE_HOME=str(state_home))
         cmd = [str(cli), "patch", str(copy), "--output", str(case_folder(output, number, repeat, attempt)), "--yes",
-               "--case", number, "--harness", "builtin"]
+               "--case", number]
         started = time.monotonic(); process = None
         try:
             # The application inherits the lock. If this runner is killed, no other one can start until the application ends.

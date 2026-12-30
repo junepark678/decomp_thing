@@ -3,9 +3,9 @@
 The target production architecture has two deliberately separate execution boundaries:
 
 1. Kotlin/JVM code generates, validates, reconciles, scores, and publishes authenticated oracle evidence.
-2. ACP v1 agents consume selected evidence and edit candidate reconstruction workspaces under bounded authority.
+2. Model-driven workflows consume selected evidence and edit candidate reconstruction workspaces under bounded authority.
 
-An ACP agent is never an oracle authority. Agent output is a candidate until deterministic host validation accepts it.
+A model route is never an oracle authority. Agent output is a candidate until deterministic host validation accepts it.
 The Kotlin oracle migration tracked by issue #136 is not complete, so the repository's remaining Python oracle
 entrypoints are migration/compatibility implementations and cannot authorize a new Kotlin-only release.
 
@@ -20,9 +20,9 @@ rich reference binary + authenticated source/build records
                          |
                          | immutable, authenticated evidence
                          v
-               ACP reconstruction/repair turn
+               built-in reconstruction/repair turn
                          |
-                         | candidate workspace changes + ACP evidence
+                         | candidate workspace changes + execution evidence
                          v
               deterministic Kotlin validation
                   build -> replay -> score
@@ -32,41 +32,16 @@ rich reference binary + authenticated source/build records
 ```
 
 Oracle truth, exclusions, source locks, artifact manifests, shard indexes, scores, and release manifests are never
-writable ACP inputs. A workflow may expose the minimum required subset as read-only context. The host independently
+writable model inputs. A workflow may expose the minimum required subset as read-only context. The host independently
 checks every digest and binding before using it and again before accepting a candidate.
 
-## First-class ACP contract
+## Built-in model route contract
 
-The built-in model route is the default for model-driven reconstruction and repair. It requires `BASE_URL`, `MODEL`,
-and a private `API_KEY_FILE`; `REASONING_EFFORT` is optional. `ACP_HARNESS=acp` explicitly selects the ACP production
-transport and its strict provisioning. Missing, malformed, unauthenticated, or unsupported configuration fails before
-a model-driven operation starts. Unknown harness names never fall back to another route.
+The built-in model route serves model-driven reconstruction and repair. It requires `BASE_URL`, `MODEL`, and a private `API_KEY_FILE`; `REASONING_EFFORT` is optional. `ACP_HARNESS`, `ACP_CONFIG_FILE`, and `--harness` are obsolete and fail with a fixed message before model-driven work. Evidence-only reconstruction is agent-free.
 
-The legacy OpenAI-compatible HTTP adapter is a deprecated compatibility mode. It requires an explicit
-`legacy-openai` selection, must pass the same workflow acceptance contract, and cannot claim ACP provenance. Evidence-
-only reconstruction is agent-free and is not a harness fallback.
+A trusted factory owns harness construction for CLI, web, reconstruction, repair, and patch workflows. The application validates model settings and records non-secret configuration identity. The runner for analyzed programs remains isolated from network access. The sandbox, broker, staging, validation, and rollback checks remain in force.
 
-One trusted factory owns harness selection and construction for CLI, web, reconstruction, repair, and patch workflows.
-Provisioning uses structured ordered arguments, explicit environment provenance, authenticated executable/runtime
-manifests, stable ACP v1 capability requirements, bounded lifecycle/resource settings, and the verified Linux
-bubblewrap/cgroup boundary. For contained provider-backed execution, an operator-controlled broker/relay owns provider
-credentials outside the ACP agent, analyzed program, candidate build and terminal children. The agent receives only an
-admitted invocation/session-bound model channel; provider connectivity supplies no oracle or acceptance authority.
-That separately qualified transport remains unavailable in the current network-free production deployment. See
-[provider credentials and current availability](acp-v1-client.md#provider-credentials-and-current-availability).
-
-Explicit secret environment bindings are forwarded to the agent, including during initialize preflight. They may
-describe non-provider agent secrets, but cannot hold provider credentials for this brokered contract. Agent-protocol
-authentication and provider-transport authentication retain their separate lifecycle and qualification requirements;
-neither a configured secret nor an advertised authentication method proves a usable provider channel.
-
-Accepted model-driven artifacts bind at least:
-
-- ACP protocol and SDK versions, agent implementation identity, and negotiated capabilities;
-- session and turn references, stop reason, bounded events, usage, and truncation state;
-- exact authorized changes and their before/after hashes;
-- filesystem, terminal, permission, and sandbox decisions and cleanup evidence; and
-- deterministic build, behavior, structural-score, acceptance, or rollback results.
+Accepted model-driven artifacts bind the execution request and outcome, exact authorized changes and their hashes, deterministic validation results, and release evidence. A completed model turn alone does not establish acceptance.
 
 ## Kotlin oracle contract
 

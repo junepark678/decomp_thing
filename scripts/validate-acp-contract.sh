@@ -9,7 +9,7 @@ fi
 : "${DECOMP_TEST_ACP_QUOTA_TMPFS:?provision the dedicated finite ACP quota fixture first}"
 export DECOMP_REQUIRE_LIVE_ACP_CONTRACT=1
 # The full oracle CI role owns GCC planning's isolated JVM. This qualifier's
-# required inventory below covers ACP and shared-agent suites only.
+# required inventory below covers the containment and shared-agent suites only.
 ./gradlew --no-daemon test --tests 'decompengine.acp.*' --tests 'decompengine.agent.*' \
   --exclude-task :gccCompilerEnginePlanningIsolated
 
@@ -21,13 +21,13 @@ import xml.etree.ElementTree as ET
 
 reports = pathlib.Path('build/test-results/test')
 expected = {
-    'AcpAgentHarnessTest', 'AcpCapturedRepairFilesystemTest', 'AcpDoctorPreflightTest',
+    'AcpAgentHarnessTest', 'AcpCapturedRepairFilesystemTest',
     'AcpExecutionSchedulerTest', 'AcpFilesystemBrokerTest', 'AcpGateHelperArtifactTest',
-    'AcpHarnessFactoryTest', 'AcpLiveContractHostTest', 'AcpOperatorSurfaceContractTest',
+    'AcpHarnessFactoryTest', 'AcpLiveContractHostTest',
     'AcpPermissionPolicyTest', 'AcpSandboxPolicyTest', 'AcpTerminalBrokerTest',
     'AcpV1WireContractGoldenTest', 'LinuxBoundedSessionProcessTest',
     'LinuxBubblewrapBoundaryTest', 'LinuxFilesystemSyscallsTest',
-    'MvpPatchAcpIntegrationTest', 'PinnedSystemdBusEndpointTest', 'AgentExecutionContractTest',
+    'PinnedSystemdBusEndpointTest', 'AgentExecutionContractTest',
     'AgentSessionJournalTest', 'CandidateValidationMountPolicyTest',
     'AcpThoughtProjectionTest', 'AcpContextUsageProjectionTest',
     'AcpCurrentConfigInventoryTest',
@@ -37,7 +37,7 @@ for path in sorted(reports.glob('TEST-*.xml')):
     suite = ET.parse(path).getroot()
     name = suite.attrib['name']
     if not name.startswith(('decompengine.acp.', 'decompengine.agent.')):
-        raise SystemExit(f'unexpected test report in ACP qualification: {name}')
+        raise SystemExit(f'unexpected test report in containment qualification: {name}')
     suites.append({'name': name, **{
         field: int(suite.attrib.get(field, 0))
         for field in ('tests', 'failures', 'errors', 'skipped')
@@ -59,5 +59,5 @@ output.mkdir(parents=True, exist_ok=True)
 (output / 'summary.json').write_text(json.dumps(record, indent=2) + '\n')
 print(json.dumps({'totals': totals, 'missingRequiredSuites': missing}))
 if missing or totals['tests'] == 0 or any(totals[field] for field in ('failures', 'errors', 'skipped')):
-    raise SystemExit('required ACP contract qualification has missing, failed or skipped tests')
+    raise SystemExit('required containment contract qualification has missing, failed or skipped tests')
 PY

@@ -174,11 +174,12 @@ internal class WebHarnessProbeAdmission {
  * and environment values are never copied into the projection.
  */
 internal class WebHarnessReadinessProjector(
-    private val probe: () -> WebHarnessReadiness = ::passiveEnvironment,
+    environment: Map<String, String> = System.getenv(),
+    private val probe: () -> WebHarnessReadiness = { passiveEnvironment(environment) },
     private val timeoutMillis: Long = 5_000,
     private val ttlNanos: Long = TimeUnit.SECONDS.toNanos(10),
     private val nanoTime: () -> Long = System::nanoTime,
-    private val inspectionProbe: () -> WebHarnessReadiness = ::inspectEnvironment,
+    private val inspectionProbe: () -> WebHarnessReadiness = { inspectEnvironment(environment) },
     private val sandboxProbe: () -> WebPrerequisite = ::inspectSandboxHelpers,
 ) {
     private var executor: ExecutorService = newExecutor()
@@ -226,6 +227,14 @@ internal class WebHarnessReadinessProjector(
             result.prerequisites?.sandbox?.let { rememberSandboxResult(it) }
         }
         return result
+    }
+
+    /** Forgets every observation, so that settings which stopped being valid cannot keep an earlier answer. */
+    @Synchronized
+    fun invalidate() {
+        cached = null
+        sandboxRefusal = null
+        inspected = null
     }
 
     /**
@@ -313,9 +322,7 @@ internal class WebHarnessReadinessProjector(
     @Synchronized
     fun close() {
         closed = true
-        cached = null
-        sandboxRefusal = null
-        inspected = null
+        invalidate()
         executor.shutdownNow()
     }
 
@@ -350,15 +357,15 @@ internal class WebHarnessReadinessProjector(
             bindObservation = true, repairValidatorQualified)
 
         /** Configuration and file metadata only; a page load cannot launch a helper or agent. */
-        private fun passiveEnvironment(): WebHarnessReadiness = environmentReadiness(
-            System.getenv(), BUBBLEWRAP, TIMEOUT, { null }, ::bundledGhidraPresent, bindObservation = true)
+        private fun passiveEnvironment(environment: Map<String, String>): WebHarnessReadiness = environmentReadiness(
+            environment, BUBBLEWRAP, TIMEOUT, { null }, ::bundledGhidraPresent, bindObservation = true)
 
         private fun inspectSandboxHelpers(): WebPrerequisite =
             if (Files.isExecutable(BUBBLEWRAP) && Files.isExecutable(TIMEOUT) && BwrapCapability.inspectJsonStatusSupported(BUBBLEWRAP))
                 WebPrerequisite.AVAILABLE else WebPrerequisite.SANDBOX_MISSING
 
-        private fun inspectEnvironment(): WebHarnessReadiness = environmentReadiness(
-            System.getenv(), BUBBLEWRAP, TIMEOUT, BwrapCapability::inspectJsonStatusSupported,
+        private fun inspectEnvironment(environment: Map<String, String>): WebHarnessReadiness = environmentReadiness(
+            environment, BUBBLEWRAP, TIMEOUT, BwrapCapability::inspectJsonStatusSupported,
             ::bundledGhidraPresent, bindObservation = true)
 
         private fun environmentReadiness(
@@ -370,6 +377,16 @@ internal class WebHarnessReadinessProjector(
             bindObservation: Boolean,
             repairValidatorQualified: () -> Boolean = decompengine.project.LinuxGeneratedCRepairValidationBoundary::productionQualified,
         ): WebHarnessReadiness {
+            if (runCatching { AcpHarnessFactory.rejectObsoleteSettings(environment) }.isFailure) {
+                // Startup names the settings to remove. A public response keeps the fixed text without setting names.
+                return WebHarnessReadiness("unsupported", "HARNESS_UNSUPPORTED",
+                    "The configured harness selection is not supported.",
+                    prerequisites = WebWorkflowPrerequisites(
+                        WebPrerequisite.HARNESS_UNSUPPORTED,
+                        WebPrerequisite.SANDBOX_UNCHECKED,
+                        WebPrerequisite.UNKNOWN,
+                    ))
+            }
             // Workflow facts are independent of the harness precedence below. Ghidra and helper
             // executability are file metadata only; helper capability (null = unchecked) is known only
             // from an explicit inspection, which runs after a configured agent starts.
@@ -382,23 +399,12 @@ internal class WebHarnessReadinessProjector(
                 helperStatus == null -> WebPrerequisite.SANDBOX_UNCHECKED
                 else -> WebPrerequisite.AVAILABLE
             }, ghidra, repairValidator)
-            val selected = environment["ACP_HARNESS"]
-            if (selected != null && selected !in setOf("builtin", "acp", "legacy-openai")) {
-                return WebHarnessReadiness("unsupported", "HARNESS_UNSUPPORTED", "The configured harness selection is not supported.",
-                    prerequisites = facts(WebPrerequisite.HARNESS_UNSUPPORTED, null))
-            }
-            if (selected == "acp" && environment["ACP_CONFIG_FILE"].isNullOrBlank()) {
-                return WebHarnessReadiness("unavailable", "HARNESS_NOT_CONFIGURED", "No agent harness is configured.",
-                    prerequisites = facts(WebPrerequisite.HARNESS_MISSING, null))
-            }
-            if (selected == null && listOf("BASE_URL", "API_KEY_FILE", "MODEL").none(environment::containsKey)) {
+            if (listOf("BASE_URL", "API_KEY_FILE", "MODEL").none(environment::containsKey)) {
                 return WebHarnessReadiness("unavailable", "HARNESS_NOT_CONFIGURED", "No agent harness is configured.",
                     prerequisites = facts(WebPrerequisite.HARNESS_MISSING, null))
             }
             val selection = try {
-                val configured = AcpHarnessFactory.fromEnvironment(environment)
-                configured.validateConfiguration()
-                configured
+                AcpHarnessFactory.fromEnvironment(environment)
             } catch (_: Exception) {
                 return WebHarnessReadiness("unavailable", "HARNESS_CONFIGURATION_INVALID", "The agent harness configuration is invalid.",
                     prerequisites = facts(WebPrerequisite.HARNESS_INVALID, null))
@@ -445,13 +451,8 @@ internal class WebHarnessReadinessProjector(
             } catch (_: Exception) { null }
         }
 
-        /** Stable public identity of the configured agent selection; never a path or configuration value. */
-        fun agentHarnessCapabilityId(environment: Map<String, String> = System.getenv()): String =
-            when (environment["ACP_HARNESS"]) {
-                "acp" -> "agent-acp"
-                "legacy-openai" -> "agent-legacy-openai"
-                else -> "agent-builtin"
-            }
+        /** Stable public identity of the model route in new records; never a path or configuration value. */
+        const val AGENT_HARNESS_CAPABILITY_ID = "agent-builtin"
 
         // Presence only: the analysis run re-verifies the bundle, and launching it here would not be bounded.
         private fun bundledGhidraPresent(): Boolean = try {
