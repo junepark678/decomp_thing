@@ -230,7 +230,7 @@ internal class AcpExecutionReceiptDocument private constructor(
             if (receipt.providerEvidence == null) return null
             // Only the built-in route records provider evidence. Anything else is a defect in the
             // caller: failing here keeps an invocation from continuing without its receipt.
-            throw IllegalStateException(UNSUPPORTED_PROVIDER_EVIDENCE_MESSAGE)
+            throw UnsupportedProviderEvidenceException()
         }
     }
 }
@@ -1299,6 +1299,13 @@ private val ACP_RECEIPT_BINDING_JSON_LIMITS = StrictJsonLimits(
 internal const val UNSUPPORTED_PROVIDER_EVIDENCE_MESSAGE =
     "internal error: execution receipt carries provider evidence that no supported route records; " +
         "only the built-in route can write an execution receipt"
+
+/**
+ * A receipt carried provider evidence of a route production does not record, whether the former
+ * ACP kind or an unknown one. The workflows restore what they staged and pass this on; none of
+ * them treats it as an ordinary agent failure that a fallback or a retry may absorb.
+ */
+internal class UnsupportedProviderEvidenceException : IllegalStateException(UNSUPPORTED_PROVIDER_EVIDENCE_MESSAGE)
 
 private const val MAXIMUM_ARCHIVED_AGENT_EVENTS = 8_192
 private const val MAXIMUM_ARCHIVED_RESULT_CHANGES = 8_192

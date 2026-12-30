@@ -20,6 +20,12 @@ import kotlinx.serialization.json.put
 internal object ScriptedBuiltinReconstruction {
     const val SOURCE_PATH = "src/modules/parse.c"
 
+    /** The synthetic program: one function, `parse_input`, in one module. */
+    fun model(): RecoveredProgramModel = RecoveredProgramModel(
+        inputSha256 = "a".repeat(64),
+        functions = listOf(RecoveredFunction("fn_0000000000401000", "parse_input", 0x401000UL, "int parse_input(void)")),
+    )
+
     fun source(returnValue: Int = 17): String =
         "#include \"modules/parse.h\"\n/* fn_0000000000401000 */\nint parse_input(void) { return $returnValue; }\n"
 
