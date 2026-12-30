@@ -47,42 +47,6 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 
-/** Caller-owned validation binding appended only after the generated artifact is inspected. */
-internal class AcpExecutionOutcomeBinding(
-    val evidenceKind: String,
-    val taskIdentityField: String,
-    val taskId: String,
-    val accepted: Boolean,
-    val artifactDigestField: String,
-    val artifactSha256: String,
-    issues: Collection<AcpExecutionOutcomeIssue> = emptyList(),
-) {
-    val issues: List<AcpExecutionOutcomeIssue> =
-        Collections.unmodifiableList(ArrayList(issues.sortedWith(compareBy(
-            AcpExecutionOutcomeIssue::code,
-            AcpExecutionOutcomeIssue::message,
-        ))))
-
-    init {
-        require(evidenceKind.matches(Regex("[a-z0-9][a-z0-9.-]{0,127}"))) {
-            "ACP execution evidence kind is invalid"
-        }
-        require(taskIdentityField.matches(Regex("[A-Za-z][A-Za-z0-9]{0,63}"))) {
-            "ACP execution task identity field is invalid"
-        }
-        require(taskId.matches(Regex("[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}"))) {
-            "ACP execution task identity is invalid"
-        }
-        require(artifactDigestField.matches(Regex("[A-Za-z][A-Za-z0-9]{0,63}"))) {
-            "ACP execution artifact digest field is invalid"
-        }
-        require(artifactSha256.isSha256()) { "ACP execution artifact digest is invalid" }
-        require(this.issues.size <= MAXIMUM_ARCHIVED_OUTCOME_ISSUES) {
-            "ACP execution outcome exceeds the issue-count limit"
-        }
-    }
-}
-
 internal class AcpExecutionOutcomeIssue(
     val code: String,
     val message: String,
@@ -1316,6 +1280,5 @@ private const val MAXIMUM_ARCHIVED_POLICY_AUDIT_RECORDS = 4_096
 private const val MAXIMUM_ARCHIVED_EVENT_COMPONENTS = 32_768
 private const val MAXIMUM_ARCHIVED_EVENT_PEER_BYTES = 16L * 1024 * 1024
 private const val MAXIMUM_ARCHIVED_EVIDENCE_BYTES = 64 * 1024 * 1024
-private const val MAXIMUM_ARCHIVED_OUTCOME_ISSUES = 4_096
 private const val MAXIMUM_ARCHIVED_OUTCOME_MESSAGE_BYTES = 64 * 1024
 private const val MAXIMUM_ARCHIVED_OUTCOME_ENTITY_IDS = 32_768
