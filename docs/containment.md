@@ -23,7 +23,7 @@ does not mean that an Agent Client Protocol agent runs.
 | Web job store | `JobStore`, `WorkflowAttemptStore`, `UploadServer` | Web server | See [the recovery matrix](#reproducing-the-web-job-recovery-matrix) |
 
 The `required-contract` job of `.github/workflows/acp-contract.yml` runs the `decompengine.acp.*` and
-`decompengine.agent.*` suites on a live host. `scripts/validate-acp-contract.sh` names the suites that must run there.
+`decompengine.agent.*` suites on a live host. `scripts/acp-contract-suites.json` names every suite that must run there and how many cases each must execute.
 It fails when one of them is missing, fails or skips a case.
 
 ## Production gate-helper artifact
