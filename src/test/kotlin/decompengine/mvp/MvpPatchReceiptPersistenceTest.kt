@@ -16,6 +16,7 @@ import decompengine.repair.BoundedRepairOutput
 import decompengine.repair.CapturedRepairAgentHarness
 import decompengine.repair.unfinishedBuiltinInvocationEvidence
 import decompengine.repair.writeRepairEvidenceAtomically
+import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.createTempDirectory
 import kotlin.io.path.exists
@@ -48,7 +49,7 @@ class MvpPatchReceiptPersistenceTest {
             val fixture = fixture("mvp-receipt-$expectedTerminal-")
             val harness = OutcomeHarness(outcome)
             assertFailsWith<MvpPatchException>(expectedTerminal) {
-                workflow(harness).run(MvpPatchOptions(fixture.input, fixture.output, assumeYes = true))
+                workflow(fixture, harness).run(MvpPatchOptions(fixture.input, fixture.output, assumeYes = true))
             }
 
             assertEquals(1, harness.invocations, expectedTerminal)
@@ -84,7 +85,7 @@ class MvpPatchReceiptPersistenceTest {
         val harness = OutcomeHarness(AgentExecutionOutcome.Returned(AgentExecutionResult(AgentStopReason.CANCELLED)))
         var writes = 0
         val failure = assertFailsWith<MvpPatchException> {
-            workflow(harness) { _, _ ->
+            workflow(fixture, harness) { _, _ ->
                 writes++
                 throw IllegalStateException("simulated raw receipt persistence failure")
             }.run(MvpPatchOptions(fixture.input, fixture.output, assumeYes = true))
@@ -103,7 +104,7 @@ class MvpPatchReceiptPersistenceTest {
         val harness = OutcomeHarness(AgentExecutionOutcome.Returned(AgentExecutionResult(AgentStopReason.CANCELLED)))
         var writes = 0
         assertFailsWith<MvpPatchException> {
-            workflow(harness) { path, content ->
+            workflow(fixture, harness) { path, content ->
                 writes++
                 if (writes == 2) throw IllegalStateException("simulated pending assessment persistence failure")
                 writeRepairEvidenceAtomically(path, content)
@@ -127,11 +128,21 @@ class MvpPatchReceiptPersistenceTest {
         )
 
         val failure = assertFailsWith<MvpPatchException> {
-            workflow(harness).run(MvpPatchOptions(fixture.input, fixture.output, assumeYes = true))
+            workflow(fixture, harness).run(MvpPatchOptions(fixture.input, fixture.output, assumeYes = true))
         }
 
         assertEquals(UNSUPPORTED_PROVIDER_EVIDENCE_MESSAGE, failure.message)
         assertEquals(1, harness.invocations)
+        // The fixture's own location is private: it is in no retained file and not in the failure.
+        val privateRoot = fixture.root.toString()
+        assertFalse(failure.message.orEmpty().contains(privateRoot))
+        val retained = Files.walk(fixture.output).use { paths ->
+            paths.filter { Files.isRegularFile(it) && it.fileName.toString() != "original" }.toList()
+        }
+        assertTrue(retained.any { it.startsWith(fixture.output.resolve("logs")) }, "no patch log was retained")
+        retained.forEach { file ->
+            assertFalse(String(Files.readAllBytes(file), Charsets.ISO_8859_1).contains(privateRoot), fixture.output.relativize(file).toString())
+        }
         assertFalse(fixture.output.resolve("evidence/$RECONSTRUCTION_AGENT_EVIDENCE").exists())
         assertFalse(fixture.output.resolve("evidence/$RECONSTRUCTION_AGENT_ASSESSMENT").exists())
         assertFalse(fixture.output.resolve("evidence/reconstruction-response.md").exists())
@@ -139,11 +150,14 @@ class MvpPatchReceiptPersistenceTest {
     }
 
     private fun workflow(
+        fixture: Fixture,
         harness: CapturedRepairAgentHarness,
         persistence: (Path, String) -> Unit = ::writeRepairEvidenceAtomically,
     ): MvpPatchWorkflow = MvpPatchWorkflow(
         harness = harness,
-        environment = emptyMap(),
+        // The fixture lives below this directory. Naming it as HOME makes the workflow treat the
+        // path as private, so it stays out of the log, the summary and the test output.
+        environment = mapOf("HOME" to fixture.root.toString()),
         approve = { true },
         decompiler = BinaryDecompiler { _, _, _, raw -> raw.writeText("int main(void) { return 0; }\n") },
         binaryExecution = executionBoundary(),
@@ -160,7 +174,7 @@ class MvpPatchReceiptPersistenceTest {
             "gcc", "-std=c11", "-Wall", "-Wextra", "-Werror", source.pathString, "-o", input.pathString,
         ).redirectErrorStream(true).start()
         check(process.waitFor() == 0) { process.inputStream.bufferedReader().readText() }
-        return Fixture(input, root.resolve("output"))
+        return Fixture(root, input, root.resolve("output"))
     }
 
     private fun executionBoundary() = BinaryExecutionBoundary { executable, directory, environment ->
@@ -176,7 +190,7 @@ class MvpPatchReceiptPersistenceTest {
         )
     }
 
-    private data class Fixture(val input: Path, val output: Path)
+    private data class Fixture(val root: Path, val input: Path, val output: Path)
 
     private class OutcomeHarness(
         private val outcome: AgentExecutionOutcome,
