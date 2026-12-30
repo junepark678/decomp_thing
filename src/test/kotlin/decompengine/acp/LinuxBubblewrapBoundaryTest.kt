@@ -3528,6 +3528,15 @@ class LinuxBubblewrapBoundaryTest {
                 }
             }
             assertTrue(validationCheckpoint.get(), "policy validation must checkpoint inside snapshot copying")
+
+            // Evidence construction passes the same checkpoint. A stop there leaves the boundary usable.
+            val evidenceCheckpoints = AtomicInteger()
+            val evidenceStop = IOException("injected evidence cancellation")
+            assertTrue(assertFailsWith<IOException> {
+                boundary.evidence(null, cancellationCheck = { evidenceCheckpoints.incrementAndGet(); throw evidenceStop })
+            } === evidenceStop)
+            assertEquals(1, evidenceCheckpoints.get())
+            assertTrue(boundary.evidence(null).launches.isEmpty())
         } finally {
             boundary.close()
             Files.deleteIfExists(validationSource.resolve("payload"))
