@@ -11,7 +11,7 @@ still run only after a successful build command.
 
 ## Observed failure
 
-[LLVM run 33937071376](https://github.com/minsago-elite/decomp_thing/actions/runs/33937071376)
+[LLVM run 33937071376](https://github.com/junepark678/decomp_thing/actions/runs/33937071376)
 started at 01:44:50 UTC on 2026-09-05 and was cancelled at 02:30:04 UTC while
 reproducing the image. Its log shows Ubuntu package downloads still in progress
 more than 2,500 seconds into the Dockerfile's installation step. LLVM's package

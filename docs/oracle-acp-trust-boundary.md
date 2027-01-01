@@ -160,5 +160,5 @@ unaccounted workspace changes, incomplete cleanup evidence, or validation/score 
 never acceptance evidence.
 
 The live work and acceptance criteria are tracked in GitHub issues
-[#72](https://github.com/minsago-elite/decomp_thing/issues/72) and
-[#136](https://github.com/minsago-elite/decomp_thing/issues/136).
+[#72](https://github.com/junepark678/decomp_thing/issues/72) and
+[#136](https://github.com/junepark678/decomp_thing/issues/136).

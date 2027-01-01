@@ -447,7 +447,7 @@ def public_environment(*, inspect_host=False):
     result = {name: text(os.environ.get(name), "MISSING_RUNNER_PROVENANCE", 1024) for name in PUBLIC_ENV}
     require(result["GITHUB_EVENT_NAME"] == "workflow_dispatch" and result["RUNNER_OS"] == "Linux"
             and result["RUNNER_ARCH"] == "X64", "DISPATCH_PLATFORM")
-    require(result["GITHUB_REPOSITORY"] == "minsago-elite/decomp_thing", "REPOSITORY")
+    require(result["GITHUB_REPOSITORY"] == "junepark678/decomp_thing", "REPOSITORY")
     for name in ("GITHUB_SHA", "GITHUB_WORKFLOW_SHA"):
         require(re.fullmatch(r"[0-9a-f]{40}", result[name]), "SOURCE_REVISION")
     for name in ("GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT"):

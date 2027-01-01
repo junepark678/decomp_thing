@@ -1,6 +1,6 @@
 # Compiled JUnit return-signature verification
 
-[Issue 1730](https://github.com/minsago-elite/decomp_thing/issues/1730) fixes a
+[Issue 1730](https://github.com/junepark678/decomp_thing/issues/1730) fixes a
 specific silent discovery omission: a Kotlin expression-body test may infer the
 exception returned by its final `assertFailsWith`, rather than `Unit`. JUnit's
 ordinary test annotation requires a method that does not return a value. Dynamic
@@ -76,7 +76,7 @@ JVM report artifacts retain this directory, including on failed runs. A guard
 failure prevents the dependent test task from claiming an executed suite.
 
 The historical partition evidence in
-[issue 1545](https://github.com/minsago-elite/decomp_thing/issues/1545) remains an
+[issue 1545](https://github.com/junepark678/decomp_thing/issues/1545) remains an
 account of the retained historical execution union. This guard neither rewrites
 that evidence nor treats it as proof that newly declared methods execute. Current
 JUnit XML must still show each expected denial control by exact name, and normal

@@ -71,4 +71,4 @@ digest against the model before reporting. Its summary and the downstream
 unresolved-symbol/generated-file reports now stream with independent byte and
 publication bounds. Complete phase bounds and the other consumer, role-permission
 and production qualification criteria remain
-[#84](https://github.com/minsago-elite/decomp_thing/issues/84) work.
+[#84](https://github.com/junepark678/decomp_thing/issues/84) work.

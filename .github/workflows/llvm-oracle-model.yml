@@ -954,17 +954,17 @@ jobs:
             /usr/bin/env -i PATH=/usr/bin:/bin HOME="$root/home" TMPDIR="$root/tmp" LANG=C LC_ALL=C \
             /usr/bin/curl --disable --fail --silent --show-error --location --max-redirs 3 \
               --proto '=https' --proto-redir '=https' --connect-timeout 5 --max-time 18 --max-filesize 524288 \
-              "https://raw.githubusercontent.com/minsago-elite/decomp_thing/$GITHUB_SHA/oracle/llvm/capture_reference_runtime.py" \
+              "https://raw.githubusercontent.com/junepark678/decomp_thing/$GITHUB_SHA/oracle/llvm/capture_reference_runtime.py" \
               --output "$GITHUB_WORKSPACE/oracle/llvm/capture_reference_runtime.py"
           bounded_source_file "$GITHUB_WORKSPACE/oracle/llvm/capture_reference_runtime.py"
           printf '%s  %s\n' \
-            36165fa3344000ea5965e56cb0c24075e9b1594b12ff3a885eb1f23d8b93cef7 \
+            99722eca27281f8d31382f7383a29cb3edbf2f75757d48414234c6441fecb31c \
             "$GITHUB_WORKSPACE/oracle/llvm/capture_reference_runtime.py" | /usr/bin/sha256sum --check --strict
           /usr/bin/prlimit --fsize=524288:524288 -- \
             /usr/bin/env -i PATH=/usr/bin:/bin HOME="$root/home" TMPDIR="$root/tmp" LANG=C LC_ALL=C \
             /usr/bin/curl --disable --fail --silent --show-error --location --max-redirs 3 \
               --proto '=https' --proto-redir '=https' --connect-timeout 5 --max-time 18 --max-filesize 524288 \
-              "https://raw.githubusercontent.com/minsago-elite/decomp_thing/$GITHUB_SHA/.github/workflows/llvm-oracle-model.yml" \
+              "https://raw.githubusercontent.com/junepark678/decomp_thing/$GITHUB_SHA/.github/workflows/llvm-oracle-model.yml" \
               --output "$GITHUB_WORKSPACE/.github/workflows/llvm-oracle-model.yml"
           bounded_source_file "$GITHUB_WORKSPACE/.github/workflows/llvm-oracle-model.yml"
           # Actual source/bootstrap tool hashes are UNQUALIFIED observations, not host approval.

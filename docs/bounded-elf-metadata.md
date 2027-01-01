@@ -96,4 +96,4 @@ use [bounded streaming and per-file atomic publication](bounded-report-publicati
 Their independent limits do not establish complete phase resource bounds,
 whole-parent RSS, production execution authority or release qualification; those
 remaining criteria stay open in
-[#84](https://github.com/minsago-elite/decomp_thing/issues/84).
+[#84](https://github.com/junepark678/decomp_thing/issues/84).

@@ -1,6 +1,6 @@
 # Full-tree data truth evidence contract v1
 
-This is a small fixture-scoped evidence record for [#129](https://github.com/minsago-elite/decomp_thing/issues/129). It records facts already present in the repository; it is not a production release certificate.
+This is a small fixture-scoped evidence record for [#129](https://github.com/junepark678/decomp_thing/issues/129). It records facts already present in the repository; it is not a production release certificate.
 
 ```yaml
 record: full-tree-data/global-layout-abi-reconciliation-v1

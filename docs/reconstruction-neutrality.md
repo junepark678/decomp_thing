@@ -1,7 +1,7 @@
 # Reconstruction neutrality regression gate
 
 `scripts/check-generic-leakage.sh` runs the lexical gate for
-[#84](https://github.com/minsago-elite/decomp_thing/issues/84). Findings are
+[#84](https://github.com/junepark678/decomp_thing/issues/84). Findings are
 errors, including C/Make policy that the previous shell check only warned about.
 
 ```sh

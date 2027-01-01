@@ -68,7 +68,7 @@ For a non-Docker angr installation, set `ANGR_PYTHON` to the Python executable t
 An embedded SPA preview is available with `web --ui spa`. It uploads binaries and browses jobs, attempts and runtime
 status, but does not yet start workflows; the default remains the existing workbench. Choose a `--data-dir` whose
 absolute path has no dot-prefixed component: bundled Ghidra rejects such project paths, including the default
-`.decomp_engine/jobs` ([#1785](https://github.com/minsago-elite/decomp_thing/issues/1785)). See the
+`.decomp_engine/jobs` ([#1785](https://github.com/junepark678/decomp_thing/issues/1785)). See the
 [workbench user guide](docs/workbench-user-guide.md) for launch, sessions, the end-to-end legacy walkthrough, data,
 support information and Git, and [packaging and preview usage](docs/web-packaging.md) for building it.
 
@@ -163,7 +163,7 @@ RUN_REAL_GHIDRA=true RUN_REAL_GHIDRA_CALL_SITES=true ./gradlew test \
   --tests 'decompengine.project.RecoveredCallSitesTest'
 ```
 
-This executes the Kotlin/JVM test suite. Project planning and progress are tracked in [GitHub milestones](https://github.com/minsago-elite/decomp_thing/milestones) and [issues](https://github.com/minsago-elite/decomp_thing/issues). `ROADMAP.md` is deprecated and retained only as a migration pointer.
+This executes the Kotlin/JVM test suite. Project planning and progress are tracked in [GitHub milestones](https://github.com/junepark678/decomp_thing/milestones) and [issues](https://github.com/junepark678/decomp_thing/issues). `ROADMAP.md` is deprecated and retained only as a migration pointer.
 
 Trace-guided repair iterates over compile and behavior failures while retaining every regression input in `repair_history.json`:
 

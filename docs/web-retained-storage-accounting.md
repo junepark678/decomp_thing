@@ -1,6 +1,6 @@
 # Retained-storage accounting
 
-Issue: [#162](https://github.com/minsago-elite/decomp_thing/issues/162).
+Issue: [#162](https://github.com/junepark678/decomp_thing/issues/162).
 
 `RetainedStorageUsage.measure` supplies a bounded, read-only snapshot for future
 storage admission. Streaming HTTP uploads use it through `WebUploadStorage`;

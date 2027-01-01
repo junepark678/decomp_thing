@@ -3,7 +3,7 @@
 This guide documents the host-side containment code: the sandbox gate helper, the Linux sandbox boundary, the admission
 scheduler, the workspace snapshot, the filesystem and terminal brokers and the web job store. The built-in model route
 is the only selectable route. No production code starts an external agent process; the client that did was removed in
-[#2188](https://github.com/minsago-elite/decomp_thing/issues/2188).
+[#2188](https://github.com/junepark678/decomp_thing/issues/2188).
 
 The code still lives in the `decompengine.acp` package. Its class names, audit method names, evidence files and schema
 names still begin with `Acp` or `acp`, because stored receipts, archives and histories use them. A name of that kind

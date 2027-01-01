@@ -253,6 +253,6 @@ passes under the declared policy and allowances.
 The remaining matrix must cover actual section/symbol/name complexity, recovered
 model size and structure, and real bundled export/integration at supported
 production sizes. These authored cases alone cannot complete
-[#825](https://github.com/minsago-elite/decomp_thing/issues/825) or the complete
+[#825](https://github.com/junepark678/decomp_thing/issues/825) or the complete
 phase/resource and production requirements in
-[#84](https://github.com/minsago-elite/decomp_thing/issues/84).
+[#84](https://github.com/junepark678/decomp_thing/issues/84).

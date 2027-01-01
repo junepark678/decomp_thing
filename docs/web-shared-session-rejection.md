@@ -1,6 +1,6 @@
 # Shared session rejection
 
-Tracking: [D4.4 #179](https://github.com/minsago-elite/decomp_thing/issues/179).
+Tracking: [D4.4 #179](https://github.com/junepark678/decomp_thing/issues/179).
 
 Private JSON and SSE transports in the application shell now report validated session rejection to the shared browser session. A correlated v1 error envelope with HTTP 401 and `SESSION_REQUIRED` or `SESSION_EXPIRED` clears credentials and publishes the corresponding session-required state. Existing session subscribers remove private views and abort their pending work. This includes job/history/attempt reads, activity, exploration evidence, uploads and progress-pin requests. Session bootstrap/exchange/logout keep their existing dedicated handling.
 

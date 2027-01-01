@@ -1,7 +1,7 @@
 # Structural call population v1
 
 This component implements the representability and conservation prerequisite in
-[#1726](https://github.com/minsago-elite/decomp_thing/issues/1726). It accepts a
+[#1726](https://github.com/junepark678/decomp_thing/issues/1726). It accepts a
 closed diagnostic ledger and derives deterministic zero-credit partitions. It
 does not authenticate call sources, enable the production `CALLS` domain, or
 establish the #681/#691 accuracy gate. The original internal, external and

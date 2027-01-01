@@ -1,6 +1,6 @@
 # Versioned client contract boundary
 
-This is the frontend portion of [#159](https://github.com/minsago-elite/decomp_thing/issues/159).
+This is the frontend portion of [#159](https://github.com/junepark678/decomp_thing/issues/159).
 It implements the representative schemas in [the shared v1 contract](../../../contracts/web/v1/contract.schema.json),
 not every endpoint reserved by [the API design](../../../docs/web-api.md). It does not implement
 HTTP controllers, durable jobs, event subscriptions, uploads, source reads or Git operations.
@@ -93,7 +93,7 @@ byte-budget overruns. The dashboard owns its independent entry/manual-refresh re
 aborts obsolete requests and treats missing or failed inspection as unknown state.
 
 The [shared path helpers](../app/paths.ts) implement the frontend URL portion of
-[#154](https://github.com/minsago-elite/decomp_thing/issues/154). `appPath` and `apiPath` normalize
+[#154](https://github.com/junepark678/decomp_thing/issues/154). `appPath` and `apiPath` normalize
 the configured prefix, capped at the contract's 256 characters. `apiPath(basePath, route, query)`
 takes a route relative to `/api/v1` and decoded query values. Query construction encodes values
 once; an already encoded query in `route` is validated and preserved byte for byte. Mixing both

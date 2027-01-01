@@ -526,8 +526,8 @@ tasks to regenerate them from the final build outputs, then verify the installat
 
 Every Gradle invocation that reaches `jar`, including a focused `test` run, currently
 rebuilds the native helpers and changes the application JAR digest even when the
-source is unchanged ([#1789](https://github.com/minsago-elite/decomp_thing/issues/1789);
-[#1790](https://github.com/minsago-elite/decomp_thing/issues/1790) was closed as its
+source is unchanged ([#1789](https://github.com/junepark678/decomp_thing/issues/1789);
+[#1790](https://github.com/junepark678/decomp_thing/issues/1790) was closed as its
 duplicate). A focused `test` run refreshes `installDist`, but does not by itself
 rebuild `distZip` or `distTar`: an existing archive can still contain the earlier
 JAR. After the last focused test, run the distribution verification command above
@@ -560,8 +560,8 @@ the distribution, outside public UI assets. Review notices when shipped code or
 dependencies change.
 
 Record planned work, acceptance and verification status in the repository's
-[GitHub milestones](https://github.com/minsago-elite/decomp_thing/milestones) and
-[issues](https://github.com/minsago-elite/decomp_thing/issues), with exact source and
+[GitHub milestones](https://github.com/junepark678/decomp_thing/milestones) and
+[issues](https://github.com/junepark678/decomp_thing/issues), with exact source and
 artifact identities. `ROADMAP.md` remains a deprecated migration pointer. The
 [CI verification contract](ci.md#reporting-skipped-or-unrun-verification) explains
 how to report incomplete checks without converting them into passing evidence.

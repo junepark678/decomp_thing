@@ -91,4 +91,4 @@ Host budget admission does not establish diagnostic process resource bounds.
 `SystemCommandProbe` still reads complete command output and waits without a
 timeout. Bounding that executor, the MVP/repair and consumer migrations and
 production qualification remain open under
-[#84](https://github.com/minsago-elite/decomp_thing/issues/84).
+[#84](https://github.com/junepark678/decomp_thing/issues/84).

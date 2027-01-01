@@ -337,7 +337,7 @@ available; the canonical graph remains authoritative if projection persistence f
 
 The same four cases formerly also ran through a scripted agent of the external-agent client inside
 the sandbox, and a fifth case covered that agent's terminal outcomes. Those parts were removed with
-the client in [#2188](https://github.com/minsago-elite/decomp_thing/issues/2188). The sandbox itself
+the client in [#2188](https://github.com/junepark678/decomp_thing/issues/2188). The sandbox itself
 is covered by the suites listed in [the containment guide](containment.md#what-uses-this-code).
 
 The public session facade preserves invocation bindings and publication mode in detached returned

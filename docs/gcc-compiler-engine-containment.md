@@ -64,14 +64,14 @@ user-unit, current-boot, and start-time filters select at most 80 events in newe
 a long startup command cannot consume the 16 KiB capture before a later termination message.
 The existing three-second collection limit and one-second forced-exit grace remain unchanged.
 These diagnostics grant no lifecycle authority. In
-[CI run 33937775172](https://github.com/minsago-elite/decomp_thing/actions/runs/33937775172),
+[CI run 33937775172](https://github.com/junepark678/decomp_thing/actions/runs/33937775172),
 the exact unit journal reports both `Scope reached runtime time limit` and result `timeout`.
 Attachment returned after about 85.7 seconds, and the first subsequent BOOT revalidation found the
 scope absent. On that evidence, only the long retained-owner live lifecycle fixture now explicitly
 requests 300 seconds instead of 60 seconds. Its expected live receipt must bind exactly that budget;
 memory and PID limits are unchanged. Other fixtures retain their 60-second default, unsupported
 budgets still fail before journal creation, and no production maximum or admission rule changes.
-The subsequent [CI run 33940235344](https://github.com/minsago-elite/decomp_thing/actions/runs/33940235344)
+The subsequent [CI run 33940235344](https://github.com/junepark678/decomp_thing/actions/runs/33940235344)
 passed all 22 GCC live-controller tests with no skips, including the retained-owner lifecycle.
 
 The shared test-only journal collector also supports exact deterministic full-tree unit names.

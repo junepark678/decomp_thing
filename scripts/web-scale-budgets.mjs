@@ -10,7 +10,7 @@ export const SCALE_MEASUREMENT_VERSION = 'exact-requests-v1';
 const METRIC = /^[a-z][A-Za-z0-9]{0,63}$/;
 const FIXTURE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const UNITS = new Set(['bytes', 'milliseconds', 'count']);
-const FOLLOW_UP = /^(?:#|https:\/\/github\.com\/minsago-elite\/decomp_thing\/issues\/)[1-9][0-9]{0,6}$/;
+const FOLLOW_UP = /^(?:#|https:\/\/github\.com\/junepark678\/decomp_thing\/issues\/)[1-9][0-9]{0,6}$/;
 
 export function validateBudgets(document) {
   const fail = (message) => { throw new Error(`Invalid scale budget document: ${message}`); };

@@ -1,7 +1,7 @@
 # Frontend development
 
 This workspace implements the D1 embedded workbench shell in
-[#151](https://github.com/minsago-elite/decomp_thing/issues/151), with asset recovery
+[#151](https://github.com/junepark678/decomp_thing/issues/151), with asset recovery
 and build identity from #154/#157. The home and runtime
 pages render with Preact, accessible navigation and error recovery. They do not
 fetch private jobs or start workflows. The local session uses the versioned server API. Tool capability status remains

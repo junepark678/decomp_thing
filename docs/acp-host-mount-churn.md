@@ -30,7 +30,7 @@ staging-root admission and cleanup admission are separate point-in-time checks. 
 The passive observer (`docs/ci.md`) retained two `required-contract` occurrences on 2026-11-28. Both
 occurred in the runner's initial mount namespace (inode `4026531832`):
 
-- Run [46102066453](https://github.com/minsago-elite/decomp_thing/actions/runs/46102066453): an ext4
+- Run [46102066453](https://github.com/junepark678/decomp_thing/actions/runs/46102066453): an ext4
   mount from device `259:1` was added below parent mount 28 at 03:33:07.400 UTC and removed about
   2.4 ms later. Device `259:1` is the block device that backs the root filesystem, so the mount
   exposes a subtree of the root filesystem at a second path. The mount used shared propagation.
@@ -40,7 +40,7 @@ occurred in the runner's initial mount namespace (inode `4026531832`):
   `MvpPatchAcpIntegrationTest.ordinary refusal and process failure persist raw receipts before
   rejected assessment` is `calculateAcpRuntimeManifestSha256` → `checkpointLocked` → the latch
   above, during test provisioning. No sandbox existed at that point.
-- Run [46099187624](https://github.com/minsago-elite/decomp_thing/actions/runs/46099187624): the same
+- Run [46099187624](https://github.com/junepark678/decomp_thing/actions/runs/46099187624): the same
   pattern recurred at 03:54:35.16 UTC: an ext4 mount from device `259:1` on parent 28, target class
   `other`, was added and removed about 2.5 ms later. A tmpfs mount on parent 28 was also present.
   The failing `default ACP patch turns use captured filesystem callbacks and archive both
