@@ -23,7 +23,7 @@ metadata allocation model; a budget below its 8 MiB fixed reservation is rejecte
 before binding. The summary and supplemental reports have separate
 [streaming publication bounds](bounded-report-publication.md). These limits do
 not bound the entire parent JVM; complete phase bounds remain part of
-[#84](https://github.com/minsago-elite/decomp_thing/issues/84).
+[#84](https://github.com/junepark678/decomp_thing/issues/84).
 
 ## Focused verification
 

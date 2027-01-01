@@ -1,6 +1,6 @@
 # Activity interaction qualification
 
-Tracking: [#175](https://github.com/minsago-elite/decomp_thing/issues/175). This is an evidence assessment of the implemented observation view, not a replacement roadmap or a claim that D4 is complete. GitHub retains the authoritative issue status.
+Tracking: [#175](https://github.com/junepark678/decomp_thing/issues/175). This is an evidence assessment of the implemented observation view, not a replacement roadmap or a claim that D4 is complete. GitHub retains the authoritative issue status.
 
 | Acceptance criterion | Assessment | Evidence and limit |
 | --- | --- | --- |

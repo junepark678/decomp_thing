@@ -97,7 +97,7 @@ internal fun interface AgentSessionInspectionProbe {
  * could rename the lock inode over `session.json` between the alias check and the readable reopen, and closing
  * that handle would release the owner's POSIX lock; the owner protocol never renames its lock. A Resumable
  * result therefore authorizes nothing by itself: any live resume (#2020,
- * https://github.com/minsago-elite/decomp_thing/issues/2020) MUST revalidate the journal under the owner's own
+ * https://github.com/junepark678/decomp_thing/issues/2020) MUST revalidate the journal under the owner's own
  * lock, through [AgentSessionJournal.open] and [AgentSessionJournal.reconcileWorkspace], before acting on it.
  */
 internal object AgentSessionInspector {

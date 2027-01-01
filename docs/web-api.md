@@ -1,7 +1,7 @@
 # Embedded workbench API and evidence contract
 
-This is the D0.4 design contract for [#148](https://github.com/minsago-elite/decomp_thing/issues/148),
-within [D0](https://github.com/minsago-elite/decomp_thing/milestone/26). It specifies implementation
+This is the D0.4 design contract for [#148](https://github.com/junepark678/decomp_thing/issues/148),
+within [D0](https://github.com/junepark678/decomp_thing/milestone/26). It specifies implementation
 work; it does not declare `/api/v1`, durable web attempts, event storage or Git support implemented.
 Live scope remains in the owning GitHub issues. See [architecture](web-architecture.md),
 [navigation](web-navigation.md), and [browser trust](web-trust.md).
@@ -369,7 +369,7 @@ unregistered, so packaged builds report retry and resume unavailable. The agent
 reconstruction option declares the read-only `AgentSessionJournal` checkpoint
 policy (#2018) but registers no continuation, so its resume is still
 `RESUME_UNSUPPORTED`; live agent-session resume is pending B2 in
-[#2020](https://github.com/minsago-elite/decomp_thing/issues/2020) (#68).
+[#2020](https://github.com/junepark678/decomp_thing/issues/2020) (#68).
 
 `GET J/start-controls` returns `workflowStartControls`: the public job version it
 was computed for and, for each described workflow option, `available`, every
@@ -582,10 +582,10 @@ renames entries inside the owner's journal is out of scope, because it could alr
 rewrite anything there; for example, renaming the lock inode over `session.json`
 between the alias check and the read could release the owner's lock, and the owner
 protocol never does that. A verified result authorizes nothing by itself: any future
-live resume ([#2020](https://github.com/minsago-elite/decomp_thing/issues/2020), B2)
+live resume ([#2020](https://github.com/junepark678/decomp_thing/issues/2020), B2)
 must revalidate the journal under the owner's own lock before acting on it. Agent execution also stays fenced by module-compilation
 containment. Live agent-session resume is pending B2 in
-[#2020](https://github.com/minsago-elite/decomp_thing/issues/2020). An explicit retry starts a
+[#2020](https://github.com/junepark678/decomp_thing/issues/2020). An explicit retry starts a
 fresh linked attempt with the predecessor's own option and recorded (possibly
 lowered) limits; recovery never raises them. A new recovery command passes the same
 runtime-prerequisite admission as a fresh start, including the bounded sandbox check
@@ -2491,8 +2491,8 @@ do not establish that any job can start work; unavailable workflow adapters rema
 
 ## Job organization, retention and deletion
 
-Issues: [#172](https://github.com/minsago-elite/decomp_thing/issues/172) (#506–#509) and
-[#173](https://github.com/minsago-elite/decomp_thing/issues/173) (#510–#512).
+Issues: [#172](https://github.com/junepark678/decomp_thing/issues/172) (#506–#509) and
+[#173](https://github.com/junepark678/decomp_thing/issues/173) (#510–#512).
 
 **Organization (`PATCH J`).** The body may contain only `label` (1–120 printable characters
 without surrounding spaces, or `null` to clear) and `archived` (boolean); at least one is

@@ -231,7 +231,7 @@ replay. The authority limits of the standalone profile apply unchanged.
 
 ### Checked generic report and source provenance
 
-The checked capture is [Actions run 40207148298](https://github.com/minsago-elite/decomp_thing/actions/runs/40207148298)
+The checked capture is [Actions run 40207148298](https://github.com/junepark678/decomp_thing/actions/runs/40207148298)
 at source `41b56dcbb4f1cd44eb0baddb8c5e78426f42ede3`. Its 99 generic backend controls passed with no skips,
 then the actual locked Clang corpus passed both compile/execute repetitions and offline replay. Artifact
 `12604064847` has archive SHA-256 `b9a59e9953df0816ffc5653134194251e7b460e808c6c5af00f6de81ad403e9c`;

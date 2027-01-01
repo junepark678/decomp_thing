@@ -81,10 +81,10 @@ class CaptureRuntimeTest(unittest.TestCase):
 
     def test_dispatch_metadata_is_closed_and_does_not_copy_unknown_environment(self):
         env = {key: "authored" for key in capture.PUBLIC_ENV}
-        env.update(GITHUB_REPOSITORY="minsago-elite/decomp_thing", GITHUB_SHA="a" * 40,
+        env.update(GITHUB_REPOSITORY="junepark678/decomp_thing", GITHUB_SHA="a" * 40,
                    GITHUB_WORKFLOW_SHA="b" * 40, GITHUB_RUN_ID="12", GITHUB_RUN_ATTEMPT="1",
                    GITHUB_EVENT_NAME="workflow_dispatch", RUNNER_OS="Linux", RUNNER_ARCH="X64",
-                   GITHUB_WORKFLOW_REF="minsago-elite/decomp_thing/" + capture.WORKFLOW + "@refs/heads/authored",
+                   GITHUB_WORKFLOW_REF="junepark678/decomp_thing/" + capture.WORKFLOW + "@refs/heads/authored",
                    AUTHORED_SECRET_CANARY="never-retain-this")
         with patch.object(capture.os, "environ", env):
             observed = capture.public_environment()
@@ -374,7 +374,7 @@ class CaptureRuntimeTest(unittest.TestCase):
 
     def test_inspection_context_does_not_broaden_capture_context(self):
         env = {key: "authored" for key in capture.PUBLIC_ENV}
-        env.update(GITHUB_REPOSITORY="minsago-elite/decomp_thing", GITHUB_SHA="a" * 40,
+        env.update(GITHUB_REPOSITORY="junepark678/decomp_thing", GITHUB_SHA="a" * 40,
                    GITHUB_WORKFLOW_SHA="b" * 40, GITHUB_RUN_ID="12", GITHUB_RUN_ATTEMPT="1",
                    GITHUB_EVENT_NAME="workflow_dispatch", RUNNER_OS="Linux", RUNNER_ARCH="X64")
         with patch.object(capture.os, "environ", env):

@@ -1,7 +1,7 @@
 # Clean-checkout contributor replay
 
 This page records one literal run of the contributor instructions that
-[#229](https://github.com/minsago-elite/decomp_thing/issues/229) requires: *"Run the
+[#229](https://github.com/junepark678/decomp_thing/issues/229) requires: *"Run the
 contributor instructions from a clean checkout and check command names against actual
 Gradle/package scripts."* The instructions come from four documents:
 
@@ -82,7 +82,7 @@ four documents and `frontend/README.md` resolve.
 - The fixture guide did not say that `dev:fixtures` uses a strict port. It now documents `DECOMP_DEV_PORT` and warns that a page on 5173 may come from another server.
 - The fixture guide used `build/web-test-browser/chrome` without the install step. The step is now shown.
 - Packaging now states the checkout path length limit that Chrome's socket imposes on the browser driver.
-- Packaging now states that every Gradle invocation that reaches `jar` changes the application JAR digest. ZIP/TAR digests change only when those archive tasks run; a focused `test` refreshes the installed distribution but can leave older archives in place. The native-helper build records contain random scratch names and the absolute checkout path ([#1790](https://github.com/minsago-elite/decomp_thing/issues/1790), filed from this replay and closed as a duplicate of [#1789](https://github.com/minsago-elite/decomp_thing/issues/1789)).
+- Packaging now states that every Gradle invocation that reaches `jar` changes the application JAR digest. ZIP/TAR digests change only when those archive tasks run; a focused `test` refreshes the installed distribution but can leave older archives in place. The native-helper build records contain random scratch names and the absolute checkout path ([#1790](https://github.com/junepark678/decomp_thing/issues/1790), filed from this replay and closed as a duplicate of [#1789](https://github.com/junepark678/decomp_thing/issues/1789)).
 
 ## Not executed
 
@@ -91,4 +91,4 @@ four documents and `frontend/README.md` resolve.
 - Browser modes `upload`, `history` and `legacy`. Neither this replay nor the normal CI lane executes these modes, so their qualification remains missing here. The shared upload check in `metadata` does not replace the additional mode-gated `upload` journeys.
 - The complete Kotlin suite, opt-in live Ghidra cases, Docker, and the CI host's Python 3.12. This host used 3.14.9.
 - The fixture guide's original separate `GRADLE_USER_HOME`. It was replaced as described above.
-- The replay checkout path contained a dot-prefixed component (`.claude/worktrees/…`). Ghidra refuses such project paths ([#1785](https://github.com/minsago-elite/decomp_thing/issues/1785)), but no documented step here runs a Ghidra project analysis, so none failed for that reason.
+- The replay checkout path contained a dot-prefixed component (`.claude/worktrees/…`). Ghidra refuses such project paths ([#1785](https://github.com/junepark678/decomp_thing/issues/1785)), but no documented step here runs a Ghidra project analysis, so none failed for that reason.

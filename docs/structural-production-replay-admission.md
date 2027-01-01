@@ -1,6 +1,6 @@
 # Structural production replay admission checkpoint
 
-This is the focused evidence record for [#679](https://github.com/minsago-elite/decomp_thing/issues/679), recorded on 2026-09-08. It documents one contract boundary and does not claim production qualification.
+This is the focused evidence record for [#679](https://github.com/junepark678/decomp_thing/issues/679), recorded on 2026-09-08. It documents one contract boundary and does not claim production qualification.
 
 ## Input-profile implementation checkpoint — 2026-09-25
 

@@ -59,7 +59,7 @@ filesystem cannot be revoked by a deadline check, interruption or helper stop.
 The final move remains outside the enforced native staging guarantee. A timeout
 observed after that commit starts does not prove the previous target remained
 unchanged; complete in-flight publication remains open in
-[#1066](https://github.com/minsago-elite/decomp_thing/issues/1066).
+[#1066](https://github.com/junepark678/decomp_thing/issues/1066).
 
 This is ordinary application output in the supplied parent directory, not an
 oracle path-authority boundary. The supplied directory must remain stable while
@@ -183,4 +183,4 @@ are retained, with no additions, compared with the parent layer.
 This work does not qualify production-scale memory use, the whole parent JVM,
 other report renderers, the complete archive budget or production execution.
 Those remaining phase and consumer bounds stay open in
-[#84](https://github.com/minsago-elite/decomp_thing/issues/84).
+[#84](https://github.com/junepark678/decomp_thing/issues/84).

@@ -1,7 +1,7 @@
 # GCC driver behavior gate record
 
 This record is the bounded status of the GCC metadata and diagnostic gate for
-issue [#51](https://github.com/minsago-elite/decomp_thing/issues/51). It is
+issue [#51](https://github.com/junepark678/decomp_thing/issues/51). It is
 retained with the versioned GCC profile so a reference pass cannot be mistaken
 for reconstructed-candidate equivalence.
 

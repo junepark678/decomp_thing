@@ -1,7 +1,7 @@
 # Workbench delivery and measurement contract
 
-This document specifies [#150](https://github.com/minsago-elite/decomp_thing/issues/150).
-The [program issue](https://github.com/minsago-elite/decomp_thing/issues/144) and its
+This document specifies [#150](https://github.com/junepark678/decomp_thing/issues/150).
+The [program issue](https://github.com/junepark678/decomp_thing/issues/144) and its
 linked milestones/issues own live status. Numbers below are initial acceptance
 budgets, not measured performance claims. The fixtures are synthetic and provide
 no evidence about reconstruction quality, vulnerability behavior or model output.

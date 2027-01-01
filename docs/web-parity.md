@@ -1,7 +1,7 @@
 # Embedded workbench parity contract
 
-This is the implementation contract for [#145](https://github.com/minsago-elite/decomp_thing/issues/145),
-within [the D-series program](https://github.com/minsago-elite/decomp_thing/issues/144).
+This is the implementation contract for [#145](https://github.com/junepark678/decomp_thing/issues/145),
+within [the D-series program](https://github.com/junepark678/decomp_thing/issues/144).
 Issue and milestone status lives in GitHub. This document defines behavior and test
 identities; it is not a progress checklist. Baseline inspected: `27feba3`, including
 `UploadServer.kt`, `WebViews.kt`, `Jobs.kt`, `UploadServerTest`, `JobStoreTest`, the

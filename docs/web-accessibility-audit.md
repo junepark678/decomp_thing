@@ -1,6 +1,6 @@
 # Workbench accessibility audit
 
-This is the audit record for [#217](https://github.com/minsago-elite/decomp_thing/issues/217)
+This is the audit record for [#217](https://github.com/junepark678/decomp_thing/issues/217)
 and its children #615–#618. The target and machine/browser profiles are the ones in
 [delivery budgets](web-delivery.md#measurement-profiles-and-budgets): WCAG 2.2 AA, desktop
 1440×900 at 1×, narrow 390×844, a 320 CSS-pixel reflow check and 200%/400% zoom. GitHub issues

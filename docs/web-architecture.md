@@ -1,7 +1,7 @@
 # Embedded workbench architecture
 
-Decision authority: [#146](https://github.com/minsago-elite/decomp_thing/issues/146),
-within [D0](https://github.com/minsago-elite/decomp_thing/milestone/26).
+Decision authority: [#146](https://github.com/junepark678/decomp_thing/issues/146),
+within [D0](https://github.com/junepark678/decomp_thing/milestone/26).
 This records implementation decisions, not delivered SPA functionality. The
 inspected baseline is `27feba3`: Kotlin 2.4.0, JDK 21, Gradle wrapper 9.6.1,
 `UploadServer`, `JobStore`, server-rendered `WebViews`, and the existing thin-JAR

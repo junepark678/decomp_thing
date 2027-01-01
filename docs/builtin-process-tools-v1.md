@@ -59,7 +59,7 @@ its limit construction is also checked by the host-independent metadata test. Th
 configuration and does not weaken production limits. A new positive hosted result is still required.
 
 The corrected v1 run `33950445659` and expanded v2 run
-[33950508161](https://github.com/minsago-elite/decomp_thing/actions/runs/33950508161) subsequently passed.
+[33950508161](https://github.com/junepark678/decomp_thing/actions/runs/33950508161) subsequently passed.
 The latter qualifies exactly `2d2424f` with 65 required cases, zero failures/errors/skips, a clean
 source tree and forced test execution. Its six-suite XML totals and SHA-256 values were independently
 checked against the downloaded summary. Artifact `9964728215` has archive digest

@@ -1,8 +1,8 @@
 # Workbench browser support, capability fallbacks and offline policy
 
 This page is the qualification record for
-[#631](https://github.com/minsago-elite/decomp_thing/issues/631) and the offline/old-tab policy
-for [#632](https://github.com/minsago-elite/decomp_thing/issues/632), both under tracker #222.
+[#631](https://github.com/junepark678/decomp_thing/issues/631) and the offline/old-tab policy
+for [#632](https://github.com/junepark678/decomp_thing/issues/632), both under tracker #222.
 GitHub issues own live status.
 
 ## Qualification record
@@ -49,7 +49,7 @@ smoke/audit alone must not be reported as satisfying their full acceptance crite
   route heading.
 - **WebKit native downloads bypassed Playwright API interception.** The hosted run at
   `ecab8539a40715e3cade41e055f467ec0840710e`
-  ([run](https://github.com/minsago-elite/decomp_thing/actions/runs/40437211724)) failed with
+  ([run](https://github.com/junepark678/decomp_thing/actions/runs/40437211724)) failed with
   `download.path: Unauthorized`: the fixture-only audit had no real server session. The audit
   now serves the same bound API fixtures at an owned loopback HTTP boundary, including the
   attachment, while streaming packaged documents/assets and their CSP unchanged from the JVM.

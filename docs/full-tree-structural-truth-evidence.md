@@ -2,7 +2,7 @@
 
 Evidence record: `full-tree-structural-truth-control-v1`
 
-This is one narrow repository-backed slice of issue [#119](https://github.com/minsago-elite/decomp_thing/issues/119). It records the authenticated control-plane boundary that already exists; it does not close the full-tree structural-truth tracker.
+This is one narrow repository-backed slice of issue [#119](https://github.com/junepark678/decomp_thing/issues/119). It records the authenticated control-plane boundary that already exists; it does not close the full-tree structural-truth tracker.
 
 ## Existing contract
 
@@ -16,7 +16,7 @@ The primary implementation and focused contract tests are [FullTreeScopeControl.
 
 ## Production gap
 
-This record does not provide the unavailable production gates for #119: a fresh authenticated all-shard function/call/data/ABI regeneration, independent completeness reconciliation, two byte-identical production runs, and retained interruption/resource/recovery evidence. The tracker still depends on open issues [#120](https://github.com/minsago-elite/decomp_thing/issues/120), [#123](https://github.com/minsago-elite/decomp_thing/issues/123), [#128](https://github.com/minsago-elite/decomp_thing/issues/128), [#129](https://github.com/minsago-elite/decomp_thing/issues/129), and [#862](https://github.com/minsago-elite/decomp_thing/issues/862), with execution and Kotlin-authority gaps tracked by [#116](https://github.com/minsago-elite/decomp_thing/issues/116), [#136](https://github.com/minsago-elite/decomp_thing/issues/136), and [#138](https://github.com/minsago-elite/decomp_thing/issues/138).
+This record does not provide the unavailable production gates for #119: a fresh authenticated all-shard function/call/data/ABI regeneration, independent completeness reconciliation, two byte-identical production runs, and retained interruption/resource/recovery evidence. The tracker still depends on open issues [#120](https://github.com/junepark678/decomp_thing/issues/120), [#123](https://github.com/junepark678/decomp_thing/issues/123), [#128](https://github.com/junepark678/decomp_thing/issues/128), [#129](https://github.com/junepark678/decomp_thing/issues/129), and [#862](https://github.com/junepark678/decomp_thing/issues/862), with execution and Kotlin-authority gaps tracked by [#116](https://github.com/junepark678/decomp_thing/issues/116), [#136](https://github.com/junepark678/decomp_thing/issues/136), and [#138](https://github.com/junepark678/decomp_thing/issues/138).
 
 No production regeneration or release gate is claimed by this documentation change. It introduces no external `GHIDRA_HOME` or `analyzeHeadless` dependency; bundled Ghidra isolation and the authenticated oracle boundary remain unchanged.
 

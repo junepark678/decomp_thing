@@ -1,6 +1,6 @@
 # Recovered call-site candidates v1
 
-Issue [#128](https://github.com/minsago-elite/decomp_thing/issues/128) needs actual
+Issue [#128](https://github.com/junepark678/decomp_thing/issues/128) needs actual
 candidate call locations before recovered-model scoring can compare individual
 edges. The existing program-model schema-v1 `calls` set contains called-function
 IDs: repeated calls collapse and instruction/return locations are absent. That

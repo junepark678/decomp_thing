@@ -1,7 +1,7 @@
 # Full-tree ext4 scratch lease contract
 
 This document records the small contract currently established by the Kotlin
-disk authority for issue [#138](https://github.com/minsago-elite/decomp_thing/issues/138).
+disk authority for issue [#138](https://github.com/junepark678/decomp_thing/issues/138).
 It is an evidence map, not a completion claim for the dedicated-ext4 lifecycle.
 
 ## Evidence currently established
@@ -48,7 +48,7 @@ terminal release authority.
 ## Actual mounted admission qualification
 
 The focused admission outcome in
-[#930](https://github.com/minsago-elite/decomp_thing/issues/930) has a separate
+[#930](https://github.com/junepark678/decomp_thing/issues/930) has a separate
 hosted fixture and the 18 named controls in
 [`FullTreeDiskScratchAdmissionMountedTest.kt`](../src/test/kotlin/decompengine/oracle/fulltree/FullTreeDiskScratchAdmissionMountedTest.kt).
 These invoke the production admission API against real kernel state: pinned

@@ -1,9 +1,9 @@
 # Legacy route, API and persisted-job migration
 
-This is the migration contract and evidence for [#230](https://github.com/minsago-elite/decomp_thing/issues/230)
-([#662](https://github.com/minsago-elite/decomp_thing/issues/662),
-[#663](https://github.com/minsago-elite/decomp_thing/issues/663),
-[#664](https://github.com/minsago-elite/decomp_thing/issues/664)). Issue status lives in GitHub. The behavior
+This is the migration contract and evidence for [#230](https://github.com/junepark678/decomp_thing/issues/230)
+([#662](https://github.com/junepark678/decomp_thing/issues/662),
+[#663](https://github.com/junepark678/decomp_thing/issues/663),
+[#664](https://github.com/junepark678/decomp_thing/issues/664)). Issue status lives in GitHub. The behavior
 below is what `master` does today and is pinned by `src/test/kotlin/decompengine/web/WebLegacyMigrationTest.kt`;
 a test also checks that the route table below matches the tested table row for row.
 
@@ -18,7 +18,7 @@ inspection.
 **Compatibility window.** Legacy routes keep their documented behavior in the legacy presentation through the first
 D-series release and at least one subsequent minor release, as promised in
 [the API contract](web-api.md#legacy-compatibility). The sunset release and date are not yet published; they are
-owned by the legacy UI removal checkpoint ([#231](https://github.com/minsago-elite/decomp_thing/issues/231)),
+owned by the legacy UI removal checkpoint ([#231](https://github.com/junepark678/decomp_thing/issues/231)),
 which must publish successor links before removing any row below. Until then a user who depends on a row marked
 *legacy presentation only* starts the server without `--ui spa`.
 

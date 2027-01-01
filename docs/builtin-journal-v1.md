@@ -124,7 +124,7 @@ limitations above describe this journal's initial checkpoint; the continuation c
 is now implemented and what still requires workflow/source/archive integration.
 
 Journal v4 required-host run
-[33951760152](https://github.com/minsago-elite/decomp_thing/actions/runs/33951760152), at
+[33951760152](https://github.com/junepark678/decomp_thing/actions/runs/33951760152), at
 `41158e92fad44e30c0b7d15dec7c167445410348`, passed 81 cases with zero failures, errors or skips.
 Downloaded artifact `9965204620`, digest
 `sha256:59bb36124ba1bdbcf5f88cd89349bcaa5fa04d0615381385f9761f3ee03c72f8`, was independently checked

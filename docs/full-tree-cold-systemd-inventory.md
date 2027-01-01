@@ -66,7 +66,7 @@ before its well-known name is registered on the session bus. The reviewed
 [systemd v255 API setup](https://github.com/systemd/systemd/blob/v255/src/core/dbus.c)
 requests `org.freedesktop.systemd1` asynchronously. A local first busctl GetUnit
 query failed with that name absent while the next lookup succeeded. Completed
-[diagnostic CI at c7cea0b](https://github.com/minsago-elite/decomp_thing/actions/runs/33948511482)
+[diagnostic CI at c7cea0b](https://github.com/junepark678/decomp_thing/actions/runs/33948511482)
 confirms the same cause: the first GetUnit returned exit 1 with the manager name
 absent; all seven lookups/properties in the second identity observation succeeded.
 Features, unit, job and cgroup snapshots were unchanged, while identity presence

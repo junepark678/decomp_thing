@@ -291,7 +291,7 @@ production scoring. `complete`, `scored`, `productionVerified`, and
 
 ## Merged census evidence and post-merge boundary
 
-PR [#1456](https://github.com/minsago-elite/decomp_thing/pull/1456) was
+PR [#1456](https://github.com/junepark678/decomp_thing/pull/1456) was
 independently reviewed at candidate head
 `5818d52c5a554eb21b95bdb2d2b77030aa68e0f3`, based on
 `e9b1d817e3a3b129cac390827f26f1dd1820deff`. The qualification artifact's
@@ -305,14 +305,14 @@ All five required workflows passed for the reviewed PR candidate:
 
 | Workflow | Run |
 | --- | ---: |
-| [Full CI](https://github.com/minsago-elite/decomp_thing/actions/runs/37140200371) | 37140200371 |
-| [Built-in core](https://github.com/minsago-elite/decomp_thing/actions/runs/37140200374) | 37140200374 |
-| [ACP contract](https://github.com/minsago-elite/decomp_thing/actions/runs/37140200395) | 37140200395 |
-| [LLVM oracle](https://github.com/minsago-elite/decomp_thing/actions/runs/37140200361) | 37140200361 |
-| [GCC oracle](https://github.com/minsago-elite/decomp_thing/actions/runs/37140200393) | 37140200393 |
+| [Full CI](https://github.com/junepark678/decomp_thing/actions/runs/37140200371) | 37140200371 |
+| [Built-in core](https://github.com/junepark678/decomp_thing/actions/runs/37140200374) | 37140200374 |
+| [ACP contract](https://github.com/junepark678/decomp_thing/actions/runs/37140200395) | 37140200395 |
+| [LLVM oracle](https://github.com/junepark678/decomp_thing/actions/runs/37140200361) | 37140200361 |
+| [GCC oracle](https://github.com/junepark678/decomp_thing/actions/runs/37140200393) | 37140200393 |
 
 The retained GCC qualification artifact is
-[11280580825](https://github.com/minsago-elite/decomp_thing/actions/runs/37140200393).
+[11280580825](https://github.com/junepark678/decomp_thing/actions/runs/37140200393).
 Its archive SHA-256 is
 `8d9811c2777f22013e59c7384511ffdc00496783a649fd08b6c6bc3b7ceffdf7`; the
 contained evidence SHA-256 is
@@ -358,18 +358,18 @@ workflows completed successfully on that exact later default-branch revision:
 
 | Workflow | Push run |
 | --- | ---: |
-| [Full CI](https://github.com/minsago-elite/decomp_thing/actions/runs/37147427536) | 37147427536 |
-| [Built-in core](https://github.com/minsago-elite/decomp_thing/actions/runs/37147427585) | 37147427585 |
-| [ACP contract](https://github.com/minsago-elite/decomp_thing/actions/runs/37147427530) | 37147427530 |
-| [LLVM oracle](https://github.com/minsago-elite/decomp_thing/actions/runs/37147427576) | 37147427576 |
-| [GCC oracle](https://github.com/minsago-elite/decomp_thing/actions/runs/37147427554) | 37147427554 |
+| [Full CI](https://github.com/junepark678/decomp_thing/actions/runs/37147427536) | 37147427536 |
+| [Built-in core](https://github.com/junepark678/decomp_thing/actions/runs/37147427585) | 37147427585 |
+| [ACP contract](https://github.com/junepark678/decomp_thing/actions/runs/37147427530) | 37147427530 |
+| [LLVM oracle](https://github.com/junepark678/decomp_thing/actions/runs/37147427576) | 37147427576 |
+| [GCC oracle](https://github.com/junepark678/decomp_thing/actions/runs/37147427554) | 37147427554 |
 
 The opt-in retained-driver capture was skipped on that push. Its retained
 qualification remains the separate candidate/producer artifact recorded
 above. No checks are attributed to the original skipped merge `378a2266`.
 
-Issue [#1464](https://github.com/minsago-elite/decomp_thing/issues/1464) records
+Issue [#1464](https://github.com/junepark678/decomp_thing/issues/1464) records
 this completed post-merge verification boundary; the function-census foundation
-is tracked separately by [#1463](https://github.com/minsago-elite/decomp_thing/issues/1463).
+is tracked separately by [#1463](https://github.com/junepark678/decomp_thing/issues/1463).
 These references do not establish a native parent/sub-issue relationship. The
 evidence does not close #692 or #876 and grants no production or release authority.

@@ -1,6 +1,6 @@
 # Browser trust and deployment contract
 
-Design authority: [#149](https://github.com/minsago-elite/decomp_thing/issues/149).
+Design authority: [#149](https://github.com/junepark678/decomp_thing/issues/149).
 Implementation and qualification belong to D2 and D10. Both browser presentations now
 use the local session/request boundary; the broader contract remains partly unimplemented.
 Current access findings are in the [access audit](web-access-boundary-audit.md); historical

@@ -1,6 +1,6 @@
 # Embedded workbench navigation and interaction design
 
-This is the design contract for [D0.3 / #147](https://github.com/minsago-elite/decomp_thing/issues/147).
+This is the design contract for [D0.3 / #147](https://github.com/junepark678/decomp_thing/issues/147).
 It specifies the D3–D9 views and D11 accessibility work; the wireframes are synthetic design
 examples, not implemented screens or evidence that a workflow passed. GitHub issues remain the
 source of implementation and acceptance status. The inspected legacy baseline is `27feba3`,
@@ -92,7 +92,7 @@ destination after the common denied treatment; it does not bypass access control
 Unsupported route capabilities show an explanatory view with a Runtime link, rather than fabricated
 empty data or an execution button that cannot work. Unknown routes show **Page not found** and Jobs;
 unknown `/api/**`, asset or download routes never receive the SPA shell. Legacy route migration and
-old source/artifact links follow the parity contract and [#230](https://github.com/minsago-elite/decomp_thing/issues/230);
+old source/artifact links follow the parity contract and [#230](https://github.com/junepark678/decomp_thing/issues/230);
 the per-route outcomes are in [legacy migration](web-legacy-migration.md#route-matrix).
 The singular browser `artifact` prefix keeps detail HTML disjoint from the legacy
 `J/artifacts/{path}` attachment route. The plural catalog has no path suffix.
@@ -274,9 +274,9 @@ and the prospective API contract. They record expected behavior, not browser-tes
 | Unresolved source | Evidence entity → `v-01/sources?file=f-parser&line=2` → inspect unresolved provenance → open details on narrow screen → close → Back | Identity and line remain pinned; unresolved ownership is visible without hiding readable text or manufacturing confidence. Drawer returns focus; Back restores evidence selection. #188/#189/#191 must test lazy loading, long lines and accessible navigation. |
 | Failed archive verification | Artifact catalog filtered to `v-01` → archive detail → explicit Verify → failure result → inspect findings → optionally retry verification | Failure is persistent and bound to exact bytes; no verified-export wording/action. Available diagnostics remain accessible, and source review returns to `v-01`. #193 must test corrupt/missing entries and retain failure evidence. |
 
-Accessibility acceptance cases for [#217](https://github.com/minsago-elite/decomp_thing/issues/217),
-[#223](https://github.com/minsago-elite/decomp_thing/issues/223) and
-[#226](https://github.com/minsago-elite/decomp_thing/issues/226):
+Accessibility acceptance cases for [#217](https://github.com/junepark678/decomp_thing/issues/217),
+[#223](https://github.com/junepark678/decomp_thing/issues/223) and
+[#226](https://github.com/junepark678/decomp_thing/issues/226):
 
 1. Complete the upload journey using only keyboard; verify skip link, labels, first invalid field,
    upload announcement and focus on the newly created job heading.

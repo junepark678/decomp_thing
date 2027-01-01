@@ -94,7 +94,7 @@ retained protocol evidence, and standalone cleanup failure regressions.
 
 ### Parent-owned failure cleanup
 
-Completed [CI run 33944269759](https://github.com/minsago-elite/decomp_thing/actions/runs/33944269759)
+Completed [CI run 33944269759](https://github.com/junepark678/decomp_thing/actions/runs/33944269759)
 at `fc1b821` ran 1,388 tests: 1,331 passed, 32 skipped and 25 failed. The preserved
 first failure is `cannot open materialized class-path entry 0 through its pinned
 descriptor`. Its bounded trace observes BOOT at 28,982 ms, a worker

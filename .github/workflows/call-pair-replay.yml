@@ -54,7 +54,7 @@ jobs:
 
           # Resolve the sole driver profile from the verified producer tree before running repository code.
           producer=98597c5f1c2c5865d75a1338761af1715bc8ce77
-          if git fetch --no-tags --no-recurse-submodules --depth=1 https://github.com/minsago-elite/decomp_thing.git "$producer" >"$tmp/fetch.log" 2>&1 \
+          if git fetch --no-tags --no-recurse-submodules --depth=1 https://github.com/junepark678/decomp_thing.git "$producer" >"$tmp/fetch.log" 2>&1 \
             && [ "$(git rev-parse "$producer^{tree}" 2>/dev/null)" = 7dc2316e9f0d8d4a014feed10e4a0892c3ec7af5 ] \
             && profile=$(git ls-tree -r --full-tree --name-only "$producer" -- oracle/gcc | sed -n 's|/oracle-manifest\.json$||p') \
             && [[ "$profile" =~ ^oracle/gcc/[0-9]+\.[0-9]+\.[0-9]+$ ]]; then

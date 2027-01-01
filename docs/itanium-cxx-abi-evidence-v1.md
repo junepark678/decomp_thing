@@ -49,11 +49,11 @@ and thunk adjustments, RTTI `typeid`/`dynamic_cast`, or cross-module
 throw/catch/rethrow/destruction unwinding. The pinned-compiler ABI probe,
 strict-diagnostic, sanitizer, clean-link, and executable-runtime gates are also
 unavailable in this slice. Those requirements remain in #127's open children
-[#898](https://github.com/minsago-elite/decomp_thing/issues/898),
-[#899](https://github.com/minsago-elite/decomp_thing/issues/899),
-[#901](https://github.com/minsago-elite/decomp_thing/issues/901),
-[#902](https://github.com/minsago-elite/decomp_thing/issues/902), and
-[#903](https://github.com/minsago-elite/decomp_thing/issues/903), with the
+[#898](https://github.com/junepark678/decomp_thing/issues/898),
+[#899](https://github.com/junepark678/decomp_thing/issues/899),
+[#901](https://github.com/junepark678/decomp_thing/issues/901),
+[#902](https://github.com/junepark678/decomp_thing/issues/902), and
+[#903](https://github.com/junepark678/decomp_thing/issues/903), with the
 full-tree data truth and Kotlin authority gaps retained by #129 and #136.
 
 This record does not invoke Ghidra. Any future analysis must use the bundled

@@ -53,7 +53,7 @@ build/install/llm_bin_patch/bin/llm_bin_patch web --ui spa --data-dir /srv/decom
 > `.decomp_engine/jobs` (the default) and not anything under `~/.local`. Bundled Ghidra refuses such project paths, so
 > every reconstruction in that directory fails with *"Path element starting with '.' is not permitted"* in
 > `reports/analysis/reports/ghidra_stderr.log`. Uploading and browsing still work. Tracked in
-> [#1785](https://github.com/minsago-elite/decomp_thing/issues/1785).
+> [#1785](https://github.com/junepark678/decomp_thing/issues/1785).
 
 | Option | Default | Meaning |
 |---|---|---|
@@ -278,7 +278,7 @@ Exploration adds `reports/exploration.json`. Durable attempts (not created by a 
 - **Backups.** Stop the server first. Copy the whole data directory with its permissions and timestamps (for example
   `cp -a`), and restore it to the **same absolute path** before starting a server on it again. Do not copy a directory a
   live server owns. A tested procedure with hash verification is being added in
-  [#1794](https://github.com/minsago-elite/decomp_thing/pull/1794); until it lands, check a restored copy by comparing
+  [#1794](https://github.com/junepark678/decomp_thing/pull/1794); until it lands, check a restored copy by comparing
   file hashes with the original.
 
 ## Checking readiness
@@ -329,7 +329,7 @@ Do **not** attach:
 - private model configuration or environment values.
 
 A scoped, previewable support export with shared redaction is coming in
-[#1704](https://github.com/minsago-elite/decomp_thing/pull/1704).
+[#1704](https://github.com/junepark678/decomp_thing/pull/1704).
 
 ## When something goes wrong
 
@@ -343,7 +343,7 @@ that matters.
 | `the SPA preview currently requires a loopback host` | `--ui spa` was started with a non-loopback `--host`. Use the default `127.0.0.1`. |
 | `--base-path is supported by --ui spa` | `--base-path` was given to the legacy workbench. Add `--ui spa` or drop the option. |
 | `--help requires a value` | `web --help` is not an option. Use `llm_bin_patch --help`. |
-| Reconstruction ends `FAILED`; `ghidra_stderr.log` says *"Path element starting with '.' is not permitted"* | The data directory path has a dot-prefixed component ([#1785](https://github.com/minsago-elite/decomp_thing/issues/1785)). Stop the server and start it on a directory without one. Existing jobs stay where they are. |
+| Reconstruction ends `FAILED`; `ghidra_stderr.log` says *"Path element starting with '.' is not permitted"* | The data directory path has a dot-prefixed component ([#1785](https://github.com/junepark678/decomp_thing/issues/1785)). Stop the server and start it on a directory without one. Existing jobs stay where they are. |
 | Exploration ends `FAILED` on a host without angr | `doctor --tools-only` reports `[failed] angr`. Install angr or set `ANGR_PYTHON`, restart the launcher and start exploration again. |
 | *"Stored diagnostic details are withheld because they may contain private data."* | Expected for every failed legacy job. Use `doctor` and, if you must, the job's report logs on the server. |
 | `BOOTSTRAP_REQUIRED` / "Open a newly issued local browser link." | The link was already used (or does not match). Restart the launcher and open the new link. |
@@ -363,7 +363,7 @@ that matters.
 **`master` has no Git integration.** Runtime status shows **Git: Not reported**, neither interface has Git views, and the
 workbench never runs `git`. A data directory placed inside one of your repositories leaves its `HEAD`, refs, index and
 objects untouched (checked against `master` by the migration test in
-[#1787](https://github.com/minsago-elite/decomp_thing/pull/1787), not yet merged). Jobs need no Git to be fully usable.
+[#1787](https://github.com/junepark678/decomp_thing/pull/1787), not yet merged). Jobs need no Git to be fully usable.
 
 **To version reconstructed source today, do it yourself, outside the workbench:**
 
@@ -400,15 +400,15 @@ updated as each one lands.
 
 | Feature | Pull requests |
 |---|---|
-| Start exploration, reconstruction, build, validation and repair from the preview, with an explicit harness choice and limits | [#1700](https://github.com/minsago-elite/decomp_thing/pull/1700), [#1702](https://github.com/minsago-elite/decomp_thing/pull/1702), [#1706](https://github.com/minsago-elite/decomp_thing/pull/1706) |
-| Source-archive status and explicit archive verification in the preview; revision comparison | [#1712](https://github.com/minsago-elite/decomp_thing/pull/1712), [#1707](https://github.com/minsago-elite/decomp_thing/pull/1707) |
-| Revision-bound validation requests | [#1731](https://github.com/minsago-elite/decomp_thing/pull/1731) |
-| Job deletion and retention settings | [#1694](https://github.com/minsago-elite/decomp_thing/pull/1694) |
-| Shared redaction, sensitive-action audit and a scoped support export | [#1704](https://github.com/minsago-elite/decomp_thing/pull/1704) |
-| Managed Git: reads, commits, branches and work trees, remotes and fetch, integration and conflicts, push | [#1701](https://github.com/minsago-elite/decomp_thing/pull/1701), [#1705](https://github.com/minsago-elite/decomp_thing/pull/1705), [#1708](https://github.com/minsago-elite/decomp_thing/pull/1708), [#1760](https://github.com/minsago-elite/decomp_thing/pull/1760), [#1765](https://github.com/minsago-elite/decomp_thing/pull/1765), [#1767](https://github.com/minsago-elite/decomp_thing/pull/1767) |
-| Git workspace view; optional GitHub pull requests | [#1734](https://github.com/minsago-elite/decomp_thing/pull/1734), [#1771](https://github.com/minsago-elite/decomp_thing/pull/1771) |
-| Optional authenticated reverse-proxy deployment | [#1780](https://github.com/minsago-elite/decomp_thing/pull/1780) |
-| Legacy URL and saved-job migration record; backup, restore and operations guides | [#1787](https://github.com/minsago-elite/decomp_thing/pull/1787), [#1794](https://github.com/minsago-elite/decomp_thing/pull/1794) |
+| Start exploration, reconstruction, build, validation and repair from the preview, with an explicit harness choice and limits | [#1700](https://github.com/junepark678/decomp_thing/pull/1700), [#1702](https://github.com/junepark678/decomp_thing/pull/1702), [#1706](https://github.com/junepark678/decomp_thing/pull/1706) |
+| Source-archive status and explicit archive verification in the preview; revision comparison | [#1712](https://github.com/junepark678/decomp_thing/pull/1712), [#1707](https://github.com/junepark678/decomp_thing/pull/1707) |
+| Revision-bound validation requests | [#1731](https://github.com/junepark678/decomp_thing/pull/1731) |
+| Job deletion and retention settings | [#1694](https://github.com/junepark678/decomp_thing/pull/1694) |
+| Shared redaction, sensitive-action audit and a scoped support export | [#1704](https://github.com/junepark678/decomp_thing/pull/1704) |
+| Managed Git: reads, commits, branches and work trees, remotes and fetch, integration and conflicts, push | [#1701](https://github.com/junepark678/decomp_thing/pull/1701), [#1705](https://github.com/junepark678/decomp_thing/pull/1705), [#1708](https://github.com/junepark678/decomp_thing/pull/1708), [#1760](https://github.com/junepark678/decomp_thing/pull/1760), [#1765](https://github.com/junepark678/decomp_thing/pull/1765), [#1767](https://github.com/junepark678/decomp_thing/pull/1767) |
+| Git workspace view; optional GitHub pull requests | [#1734](https://github.com/junepark678/decomp_thing/pull/1734), [#1771](https://github.com/junepark678/decomp_thing/pull/1771) |
+| Optional authenticated reverse-proxy deployment | [#1780](https://github.com/junepark678/decomp_thing/pull/1780) |
+| Legacy URL and saved-job migration record; backup, restore and operations guides | [#1787](https://github.com/junepark678/decomp_thing/pull/1787), [#1794](https://github.com/junepark678/decomp_thing/pull/1794) |
 
 Screenshots in this guide were taken from the observed run (light theme, 1100–1280 CSS pixels wide) and cropped. The
 interface is still changing, so details may drift between releases; the text above takes precedence.

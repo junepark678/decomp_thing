@@ -220,9 +220,9 @@ after 14 days; retrieve the exact completed run before expiry. With `RUN_ID` set
 to its numeric Actions run ID and the repository-local cache paths above:
 
 ```sh
-gh run download "$RUN_ID" --repo minsago-elite/decomp_thing \
+gh run download "$RUN_ID" --repo junepark678/decomp_thing \
   --name frontend-verification --dir "$PWD/build/fixture-debug/actions-$RUN_ID/frontend"
-gh run download "$RUN_ID" --repo minsago-elite/decomp_thing \
+gh run download "$RUN_ID" --repo junepark678/decomp_thing \
   --name packaged-web-verification --dir "$PWD/build/fixture-debug/actions-$RUN_ID/packaged"
 ```
 

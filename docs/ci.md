@@ -38,7 +38,7 @@ classes enter exactly one group, and both selections fail if no tests match.
 entry point still selects the complete tagged suite. The `kotlin` aggregate
 requires all four jobs.
 
-The completed [7b29 main run](https://github.com/minsago-elite/decomp_thing/actions/runs/39109611472)
+The completed [7b29 main run](https://github.com/junepark678/decomp_thing/actions/runs/39109611472)
 reported 62 live executions in three XML suites: 36 full-tree cases totaling
 716.947 case-seconds and 26 other cases totaling 775.577 case-seconds. The live
 job took 2,034 seconds; its JVM/Kotlin step took 1,635 seconds. These historical
@@ -347,8 +347,8 @@ secrets and bootstrap fragments are redacted; extraction/browser working data is
 removed after confirmed process shutdown. No browser cache or frontend output
 cache supplies the release; the existing Gradle dependency cache remains enabled.
 
-These are checkpoints under [#225](https://github.com/minsago-elite/decomp_thing/issues/225)
-and [#227](https://github.com/minsago-elite/decomp_thing/issues/227). Expanded
+These are checkpoints under [#225](https://github.com/junepark678/decomp_thing/issues/225)
+and [#227](https://github.com/junepark678/decomp_thing/issues/227). Expanded
 upload/workflow/evidence/download journeys, accessibility/scale qualification,
 Git/provider gates and hosted clean/cache/failure evidence remain open. A schema
 fixture pass does not establish an implemented endpoint. Branch-protection
@@ -524,7 +524,7 @@ missing reports do not establish passing tests or verified cleanup. Ordinary loc
 integration skips do not satisfy a required no-skip contract. Retain the original
 failure and any later repeat separately, and state which checks were not repeated.
 
-Project planning is maintained in [GitHub milestones](https://github.com/minsago-elite/decomp_thing/milestones) and [issues](https://github.com/minsago-elite/decomp_thing/issues). `ROADMAP.md` is deprecated and is not generated or checked by CI.
+Project planning is maintained in [GitHub milestones](https://github.com/junepark678/decomp_thing/milestones) and [issues](https://github.com/junepark678/decomp_thing/issues). `ROADMAP.md` is deprecated and is not generated or checked by CI.
 
 ## Source-aligned compiler oracles
 

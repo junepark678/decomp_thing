@@ -1,8 +1,8 @@
 # Workbench failure states and recovery convergence
 
-This page covers [#628](https://github.com/minsago-elite/decomp_thing/issues/628),
-[#629](https://github.com/minsago-elite/decomp_thing/issues/629) and
-[#630](https://github.com/minsago-elite/decomp_thing/issues/630) under the D11 resilience
+This page covers [#628](https://github.com/junepark678/decomp_thing/issues/628),
+[#629](https://github.com/junepark678/decomp_thing/issues/629) and
+[#630](https://github.com/junepark678/decomp_thing/issues/630) under the D11 resilience
 tracker #221. GitHub issues own live status.
 
 ## Shared vocabulary and verified scope
